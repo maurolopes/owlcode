@@ -16,7 +16,7 @@ worktree `.claude/worktrees/loop-bump-SHORT` (SHORT: the first 12 hex digits of 
 what "In a worktree" says, commits (the message holds the commit range, the commit list and the changed files), installs the product's dependencies there
 (`mise run start:deps`, so the push hook's checks can run), pushes the branch, opens the pull request ready for review with the same lists, and prints its URL. A pin that stands at REF's commit
 prints `the pin stands at SHORT: nothing to do` and changes nothing. A failure after the branch exists (the install, the push, the pull
-request) prints what was done and the next step (the last lines of the failed command's output), and leaves the worktree as it is. A pull request of this kind needs no
+request) prints what was done and the next step (for the install and the push, the last lines of the command's output), and leaves the worktree as it is. A pull request of this kind needs no
 issue (the owner's call, 2026-11-26): the guards (`.workflow/start.py`, the push hook, the review's start) accept a branch
 `loop-bump-SHORT` whose diff changes only the pin and the listed files (`pure`, below).
 
