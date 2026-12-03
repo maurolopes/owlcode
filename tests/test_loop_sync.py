@@ -231,6 +231,18 @@ exit 0
 """
 
 
+FAKE_MISE = """#!/bin/sh
+echo "mise $* (in $PWD)" >> "$FAKE_LOG"
+case "$FAKE_MISE_FAIL" in 1) echo "mise: install broke" >&2; exit 1;; esac
+exit 0
+"""
+
+PRE_PUSH = """#!/bin/sh
+echo "sh: ruff: command not found" >&2
+exit 1
+"""
+
+
 @pytest.fixture
 def on_main(world, tmp_path: Path) -> tuple[Path, dict[str, str], list[str], Path]:
     """The product back on main, with a bare origin that holds main, and a fake `gh` that logs its calls."""
@@ -244,9 +256,11 @@ def on_main(world, tmp_path: Path) -> tuple[Path, dict[str, str], list[str], Pat
     fake.mkdir()
     (fake / "gh").write_text(FAKE_GH)
     (fake / "gh").chmod(0o755)
+    (fake / "mise").write_text(FAKE_MISE)
+    (fake / "mise").chmod(0o755)
     log = tmp_path / "gh.log"
     log.write_text("")
-    environ.update(PATH=f"{fake}:{environ['PATH']}", FAKE_LOG=str(log), FAKE_GH_FAIL="")
+    environ.update(PATH=f"{fake}:{environ['PATH']}", FAKE_LOG=str(log), FAKE_GH_FAIL="", FAKE_MISE_FAIL="")
     return product, environ, shas, log
 
 
@@ -293,6 +307,37 @@ def test_a_failed_push_prints_what_was_done_and_the_next_step_and_keeps_the_work
     assert f"git -C {tree} push -u origin loop-bump-{two[:12]}" in run.stderr
     assert tree.is_dir() and git(tree, environ, "log", "-1", "--format=%s").startswith("Bump the loop to")
     assert "gh pr create" not in log.read_text()
+
+
+def test_bump_installs_the_dependencies_in_the_new_worktree_before_the_push(on_main) -> None:
+    product, environ, (_, two), log = on_main
+    hook = product / ".git" / "hooks" / "pre-push"
+    hook.write_text(f"#!/bin/sh\ngrep -q 'mise run start:deps' {log} || {{ echo 'deps missing at push' >&2; exit 1; }}\n")
+    hook.chmod(0o755)
+    run = sync(product, environ, "bump")
+    assert run.returncode == 0, run.stderr
+    tree = product / ".claude" / "worktrees" / f"loop-bump-{two[:12]}"
+    assert f"mise run start:deps (in {tree.resolve()})" in log.read_text()
+
+
+def test_failed_dependencies_stop_the_bump_before_the_push_with_the_step(on_main) -> None:
+    product, environ, (_, two), log = on_main
+    environ["FAKE_MISE_FAIL"] = "1"
+    run = sync(product, environ, "bump")
+    tree = product / ".claude" / "worktrees" / f"loop-bump-{two[:12]}"
+    assert run.returncode == 1 and "the dependencies failed" in run.stderr and "mise: install broke" in run.stderr
+    assert f"mise run start:deps` in {tree}" in run.stderr
+    assert git(product, environ, "branch", "-r", "--list", "origin/loop-bump-*") == "", "not pushed"
+    assert "gh pr create" not in log.read_text()
+
+
+def test_a_failed_push_names_the_hook_s_error(on_main) -> None:
+    product, environ, _, _ = on_main
+    hook = product / ".git" / "hooks" / "pre-push"
+    hook.write_text(PRE_PUSH)
+    hook.chmod(0o755)
+    run = sync(product, environ, "bump")
+    assert run.returncode == 1 and "the push failed" in run.stderr and "sh: ruff: command not found" in run.stderr
 
 
 def test_a_failed_pull_request_names_the_next_step(on_main) -> None:

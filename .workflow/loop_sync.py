@@ -13,10 +13,10 @@ That repository is the source: a fix to a listed file is a pull request there, t
 
 One command. `bump [REF]` on main (REF: a ref of the loop's main, default `main`) pulls main, resolves REF and makes the
 worktree `.claude/worktrees/loop-bump-SHORT` (SHORT: the first 12 hex digits of the new pin) from origin/main. There it does
-what "In a worktree" says, commits (the message holds the commit range, the commit list and the changed files), pushes the
-branch, opens the pull request ready for review with the same lists, and prints its URL. A pin that stands at REF's commit
-prints `the pin stands at SHORT: nothing to do` and changes nothing. A failure after the branch exists (the push, the pull
-request) prints what was done and the next step, and leaves the worktree as it is. A pull request of this kind needs no
+what "In a worktree" says, commits (the message holds the commit range, the commit list and the changed files), installs the product's dependencies there
+(`mise run start:deps`, so the push hook's checks can run), pushes the branch, opens the pull request ready for review with the same lists, and prints its URL. A pin that stands at REF's commit
+prints `the pin stands at SHORT: nothing to do` and changes nothing. A failure after the branch exists (the install, the push, the pull
+request) prints what was done and the next step (for the install and the push, the last lines of the command's output), and leaves the worktree as it is. A pull request of this kind needs no
 issue (the owner's call, 2026-11-26): the guards (`.workflow/start.py`, the push hook, the review's start) accept a branch
 `loop-bump-SHORT` whose diff changes only the pin and the listed files (`pure`, below).
 
@@ -342,6 +342,12 @@ def last(run: subprocess.CompletedProcess[str]) -> str:
     return (run.stderr.strip().splitlines() or ["no message"])[-1]
 
 
+def tail(run: subprocess.CompletedProcess[str], lines: int = 8) -> str:
+    """The last lines of a command's output: a push hook's error is there, not in git's last line."""
+    text = (run.stderr.strip() or run.stdout.strip()).splitlines()[-lines:] or ["no message"]
+    return " | ".join(line.strip() for line in text)
+
+
 def message(repository: str, old: str, new: str, result: Result) -> str:
     """The text of the commit and of the pull request: the commit range, the commit list, the changed files."""
     lines = [f"The loop's files move from {old[:12]} to {new[:12]} ({repository}).", "", "Commits:",
@@ -395,9 +401,14 @@ def bump_pr(root: Path, ref: str) -> int:
     if committed.returncode != 0:
         return stopped(done, f"the commit failed ({last(committed)}): fix it in {tree}, commit, then push the branch")
     done.append("the commit")
+    deps = sh(tree, "sh", "-c", "mise trust -q >/dev/null 2>&1; mise run start:deps")
+    if deps.returncode != 0:
+        return stopped(done, f"the dependencies failed ({tail(deps)}): run `mise run start:deps` in {tree}, then `git -C {tree} push -u "
+                       f"origin {name}` and open the pull request (`gh pr create --head {name}` in {tree})")
+    done.append("the dependencies")
     pushed = sh(tree, "git", "push", "-q", "-u", "origin", name)
     if pushed.returncode != 0:
-        return stopped(done, f"the push failed ({last(pushed)}): run `git -C {tree} push -u origin {name}`, then open the "
+        return stopped(done, f"the push failed ({tail(pushed)}): run `git -C {tree} push -u origin {name}`, then open the "
                        f"pull request (`gh pr create --head {name}` in {tree})")
     done.append("the push")
     with tempfile.TemporaryDirectory() as tmp:
