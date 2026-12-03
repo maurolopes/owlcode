@@ -65,7 +65,7 @@ keys. That task and the check are the loop's own script, `.workflow/loop_sync.py
 `/usr/bin/python3 -I .workflow/loop_sync.py check`, and the product keeps its pin in `.workflow/loop.toml`
 (`repository = "OWNER/NAME"`, `commit = "FULL_SHA"`). One command makes a bump: `mise run loop:bump [REF]` (REF: a ref of
 this repository's main, default `main`), run in the product's main checkout, pulls main, makes the worktree
-`.claude/worktrees/loop-bump-SHORT`, copies the files, writes the pin, commits, pushes and opens the pull request, then
+`.claude/worktrees/loop-bump-SHORT`, copies the files, writes the pin, commits, installs the product's dependencies (`mise run start:deps`), pushes and opens the pull request, then
 prints its URL. A pin that stands at REF's commit prints `the pin stands at SHORT: nothing to do`. Such a pure bump needs
 no issue: its branch is `loop-bump-SHORT` (SHORT: the first 12 hex digits of the new pin), its diff changes only the pin and
 the listed files, and the owner reads it and merges it. A bump that also needs a product change is not pure: it needs an issue
