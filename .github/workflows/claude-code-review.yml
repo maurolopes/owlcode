@@ -107,6 +107,7 @@ jobs:
           client-id: ${{ vars.REVIEWER_APP_CLIENT_ID }}
           private-key: ${{ secrets.REVIEWER_APP_PRIVATE_KEY }}
           permission-checks: write
+          permission-contents: read  # `bump_extras` reads the loop's list at the head
           permission-pull-requests: ${{ github.event.action == 'labeled' && 'write' || 'read' }}
 
       # Only the repository owner's own label counts: the account that added it, and the account that started the run (a
