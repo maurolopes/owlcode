@@ -1547,6 +1547,40 @@ def test_a_bump_that_renames_a_product_file_into_a_listed_folder_is_not_pure():
     assert sync.pure(paths, "agents/\n.workflow/\n", "", removed) == ["src/app.py"], "only the product file that the rename removes"
 
 
+def test_the_start_token_has_contents_read_because_bump_extras_reads_the_list():
+    """OWL-101: `bump_extras` reads `.workflow/loop-files.txt` at the head, so the token of the step that runs
+    `review_jobs.py open` needs Contents read (without it the read got HTTP 403 and each pure bump failed)."""
+    steps = yaml.safe_load(REVIEW.read_text())["jobs"]["start"]["steps"]
+    step = next(t for t in steps if "review_jobs.py open" in t.get("run", ""))
+    assert step["env"]["GH_TOKEN"] == REVIEW_TOKEN
+    token = next(t for t in steps if t.get("id") == "token")
+    assert token["with"]["permission-contents"] == "read" and token["with"]["permission-checks"] == "write"
+
+
+def test_a_bump_read_that_fails_names_the_read_and_gh_error(monkeypatch):
+    """OWL-101: the failure text says which read failed (the files or the list), with the first line of gh's error."""
+    import importlib.util
+    import types
+    spec = importlib.util.spec_from_file_location("review_jobs_reads", REPO / ".github" / "review_jobs.py")
+    assert spec and spec.loader
+    jobs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(jobs)
+
+    def fake(files_rc: int, list_rc: int):
+        def gh(*args, **kwargs):
+            if "contents" in args[1]:
+                return types.SimpleNamespace(returncode=list_rc, stdout="", stderr="gh: Resource not accessible by integration (HTTP 403)\nmore")
+            return types.SimpleNamespace(returncode=files_rc, stdout="", stderr="gh: HTTP 500\n")
+        return gh
+
+    monkeypatch.setattr(jobs, "gh", fake(0, 1))
+    [text] = jobs.bump_extras("acme/product", "7", "abc123")
+    assert "the loop's list" in text and "HTTP 403" in text and "more" not in text
+    monkeypatch.setattr(jobs, "gh", fake(1, 0))
+    [text] = jobs.bump_extras("acme/product", "7", "abc123")
+    assert "the pull request's files" in text and "HTTP 500" in text
+
+
 OWNER_LINEAR = """import sys
 open("linear.log", "a").write(" ".join(sys.argv[1:]) + "\\n")
 if sys.argv[1] == "key-from":

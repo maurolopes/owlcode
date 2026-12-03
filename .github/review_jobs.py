@@ -83,10 +83,10 @@ def python(script: Path, *args: str, stdout: Any = subprocess.PIPE, stderr: Any 
 
 
 def gh(*args: str, stdout: Any = subprocess.PIPE, token: str | None = None,
-       check: bool = True) -> subprocess.CompletedProcess[str]:
+       check: bool = True, stderr: Any = None) -> subprocess.CompletedProcess[str]:
     """`gh` with the environment's token, or with `token` instead. Its stdout is the result, unless `stdout` says another."""
     run_env = {**os.environ, "GH_TOKEN": token} if token is not None else None
-    return subprocess.run(["gh", *args], stdout=stdout, text=True, check=check, env=run_env)
+    return subprocess.run(["gh", *args], stdout=stdout, stderr=stderr, text=True, check=check, env=run_env)
 
 
 FORK_NOTICE = ("::notice::the head of this pull request is in another repository (a fork), so no review: a fork's code never "
@@ -237,10 +237,13 @@ def bump_extras(repo: str, pr: str, head: str) -> list[str]:
         return ["(this repository has no .workflow/loop_sync.py)"]
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    files = gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100", "--paginate", "--jq", RENAME_JQ, check=False)
-    listing = gh("api", f"repos/{repo}/contents/.workflow/loop-files.txt?ref={head}", "-H", "Accept: application/vnd.github.raw", check=False)
-    if files.returncode != 0 or listing.returncode != 0:
-        return ["(the files or the list could not be read)"]
+    files = gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100", "--paginate", "--jq", RENAME_JQ, check=False, stderr=subprocess.PIPE)
+    listing = gh("api", f"repos/{repo}/contents/.workflow/loop-files.txt?ref={head}", "-H", "Accept: application/vnd.github.raw", check=False,
+              stderr=subprocess.PIPE)
+    for what, read in (("the pull request's files", files), ("the loop's list", listing)):
+        if read.returncode != 0:  # name the read that failed, with gh's own error line
+            error = (read.stderr or "").strip().splitlines()
+            return [f"({what} could not be read: {error[0] if error else 'gh failed with no message'})"]
     try:  # main's own list is the old one: a file that left the list is removed by the bump
         old = (HERE.parent / ".workflow" / "loop-files.txt").read_text()
     except OSError:
