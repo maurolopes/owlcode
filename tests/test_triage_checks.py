@@ -133,6 +133,9 @@ def test_paths_reads_files_and_leaves_out_documents_folders_urls_and_numbers():
     assert triage.paths(issue("ABC-1", "Todo", description=text)) == [
         "tracker/boards.py", "tests/test_boards.py", "mise.toml", ".github/triage.py"]
     assert triage.paths(issue("ABC-2", "Todo", title="Fix x/y.py", description="x/y.py again")) == ["x/y.py"]
+    dotted = "Change web/src/app.test.ts, vite.config.ts and docs/notes.v2.md."
+    assert triage.paths(issue("ABC-3", "Todo", description=dotted)) == ["web/src/app.test.ts", "vite.config.ts"], (
+        "a name with more dots keeps its whole extension, so a document stays a document")
 
 
 def test_related_missing_wants_a_link_between_issues_that_name_one_file():
