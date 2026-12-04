@@ -162,6 +162,18 @@ environment inside `agent_user.py run`, which clears the key variables of its ca
 lookup: a new `linear_key_env` takes effect after `owlcode install`, never after `owlcode restart` (a restart keeps the
 plist, and `install.py check` says so in its FAIL line for that key).
 
+**A team whose rounds fail** (OWL-113). While a team's round fails (`round failed (TEAM): ...`), the service starts, wakes and
+escalates nothing for that team, and another team's recent round makes the check of the service pass. So `owlcode check` prints one
+line for each team, from the state file: `ok   TEAM: last round passed 1 min ago`, or `FAIL TEAM: no round passed for 45 min; the
+last error: RuntimeError: gh pr list failed: ...` (error text cut to 200 characters) when its last passed round is older than
+three poll periods. After `alert_failed_rounds` (15) failed rounds in a row, the service also files one issue in that team's own
+Linear team for each kind of error (the exception's type and the first words of its message): title `The orchestrator's rounds fail:
+RuntimeError: gh pr list failed`, Triage, labels `hands-off` and (when the team has it) the Area label of the setup notice,
+priority Urgent, no size. The state file keeps the streak and the issue's key (`streak`, `alerts`), so a restart makes no second
+issue. The first passed round adds `Rounds pass again since TIME, after N failed rounds.` and moves the issue to Done. When Linear
+itself fails, the service logs `alert not written (TEAM): ERROR` once for each failed write and tries again in the next round; the
+FAIL line of `owlcode check` still shows the failure. A dry run counts and writes nothing.
+
 `dry_run` (the default) writes nothing to Linear or GitHub and starts nothing. Each round writes its plan as JSON to
 `state_file` (default `~/.local/state/orchestrator/state.json`): a GUI, `--check` and `--watch` read that file,
 never the text. The plan holds each open pull request's state, a stale one with its reason, and what waits on the owner with
