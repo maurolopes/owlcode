@@ -326,7 +326,8 @@ def step_policy(repo: str, info: dict[str, Any] | None, dry: bool) -> None:
     if not files:
         print(f"actions policy: nothing to do (no workflow of the default branch runs on {EVENT})")
         return
-    listed = gh(f"repos/{repo}/actions/policies", *API_VERSION, allow_404=True) or []
+    listed = gh(f"repos/{repo}/actions/policies", *API_VERSION, allow_404=True)
+    listed = [] if listed is None else listed  # not `or []`: an empty dict is an unknown shape
     if isinstance(listed, dict):
         if not isinstance(listed.get("policies"), list):
             raise Failed(f"gh api repos/{repo}/actions/policies: the reply has no list `policies`: {str(listed)[:200]}")
