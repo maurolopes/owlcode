@@ -333,6 +333,8 @@ def step_policy(repo: str, info: dict[str, Any] | None, dry: bool) -> None:
         listed = listed["policies"]
     elif not isinstance(listed, list):
         raise Failed(f"gh api repos/{repo}/actions/policies: unknown reply shape: {str(listed)[:200]}")
+    if not all(isinstance(p, dict) and "id" in p for p in listed):
+        raise Failed(f"gh api repos/{repo}/actions/policies: unknown reply shape: {str(listed)[:200]}")
     policies = [dict(gh(f"repos/{repo}/actions/policies/{p['id']}", *API_VERSION)) for p in listed]  # the list holds no rules
     current = next((p for p in policies if _allows_event(p)), None)
     include = current.get("conditions", {}).get("workflow_path", {}).get("include", []) if current else None

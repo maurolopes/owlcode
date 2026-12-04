@@ -242,7 +242,7 @@ def test_every_policy_call_sends_the_api_version_header(monkeypatch, capsys) -> 
 
 
 def test_an_unknown_reply_shape_of_the_policy_list_stops_with_failed(monkeypatch, capsys) -> None:
-    for reply in ({"message": "odd"}, {"policies": None}, "text"):
+    for reply in ({"message": "odd"}, {"policies": None}, "text", [{"message": "odd"}], ["x"]):
         fake, _said, code = policy_run(monkeypatch, capsys, {f"repos/{NAME}/actions/policies": reply})
         assert code != 0 and not [w for w in fake.writes if "policies" in w[1]]
 
