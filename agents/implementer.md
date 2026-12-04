@@ -120,7 +120,7 @@ The blocked-by link stays as it is: the start reads it, and the issue tracker sh
 
 ## While you work
 
-- An issue that a product's run files in the loop's team names no product: no product key, no product word, no product path. Its first line is `From: a product's run, DATE`, and it describes the change in the loop's own terms (the loop's files, its briefs, its workflows). The loop's issue holds no relation to the product's issue and no comment about it. The product's issue waits with no relation: it goes to Backlog with the line `Take it when: the loop bump that contains LOOP-ISSUE-URL merges`, right after its origin line (LOOP-ISSUE-URL: the loop issue's link).
+- An issue that a product's run files in the loop's team names no product: no product key, no product word, no product path. Its first line is `From: a product's run, DATE`, and it describes the change in the loop's own terms (the loop's files, its briefs, its workflows). The loop's issue holds no relation to the product's issue and no comment about it. When the product's issue needs the loop's change first, it waits with no relation: it goes to Backlog with the line `Take it when: the loop bump that contains LOOP-ISSUE-URL merges`, right after its origin line (LOOP-ISSUE-URL: the loop issue's link).
 - Keep to the issue's scope. Work you find on the way becomes a new issue, its first line `Found in KEY` (for an issue that a product's run files in the loop's team, the line above says otherwise), its one Area
   label, a priority, a size and the difficulty labels (`needs-judgment`, `intricate`, both or neither) as
   agents/planner.md "The issue" defines them, never part of this pull request and never labelled `follow-up` (that label
