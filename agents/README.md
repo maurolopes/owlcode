@@ -1036,7 +1036,7 @@ and their tests) are not in the copy: the machine's commands run from the loop's
    So it gets an app of its own, with the least reach:
    - Make the app under the owner's account (Settings, Developer settings, GitHub Apps), named `OWNER-orchestrator`.
      Repository permissions: Pull requests read and write, Issues read and write (a pull request's labels go through the
-     Issues API), Checks read, Commit statuses read (the service's `gh pr list --json ...statusCheckRollup` can need it), Metadata read, and nothing else. No webhook (clear "Active"). Install it on every
+     Issues API), Checks read, Commit statuses read (the service's `gh pr list --json ...statusCheckRollup` can need it), Actions read (`gh` reads each check's workflow run: `checkSuite { workflowRun { workflow { name } } }`), Contents read (`gh` reads a pull request's commits), Metadata read, and nothing else. Without Actions read or Contents read, each round of a team with an open pull request fails with `Resource not accessible by integration`. `owlcode check` compares the installation's permissions with this list and prints a FAIL line for each one that is missing or lower. No webhook (clear "Active"). Install it on every
      product's repository.
    - Its Client ID goes into the orchestrator's config, `[service] app_client_id = "CLIENT_ID"` (an ID is public).
    - Its private key goes into the orchestrator's keychain only, never a file that stays: make the key on the app's page
