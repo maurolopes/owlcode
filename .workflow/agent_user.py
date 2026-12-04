@@ -2142,7 +2142,7 @@ def main(argv: list[str]) -> int:
         "args", nargs=argparse.REMAINDER)
     sub.add_parser("git-credential").add_argument("action")
     sub.add_parser("gh").add_argument("args", nargs=argparse.REMAINDER)
-    sub.add_parser("app-check", help="whether the orchestrator's app reaches each product's repository (owlcode check)")
+    sub.add_parser("app-check", help="whether the orchestrator's app reaches each product's repository with the permissions that the service needs (owlcode check)")
     sub.add_parser("run", help="run -- CMD [ARGS...]").add_argument("args", nargs=argparse.REMAINDER)
     sub.add_parser("paseo-daemon", help="start Paseo's daemon with a session's keys").add_argument(
         "--profile", choices=sorted(PROFILES), help="the inference profile of its agents: only the one in force")
