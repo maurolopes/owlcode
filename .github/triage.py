@@ -10,7 +10,7 @@ Each check returns its cases, oldest key first: `{"key", "title", "reason"}`. St
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -24,7 +24,17 @@ FAST_LANE = "fast-lane"
 QUESTION = "Question:"
 FAST_SIZES = ("XS", "S")
 STALE_PUSH = timedelta(hours=24)
-STALE_QUESTION = timedelta(days=3)
+# A path of a file in an issue's text: folders and a name with an extension (`tracker/boards.py`, `.github/triage.py`). A
+# URL's host is no start (the character before it is `/`), and a folder alone (`tracker/web/`) is no file. A name with no
+# folder counts only with an extension of `NAME_ONLY` (`mise.toml`): else "e.g." and "3.11" would be files.
+PATH = re.compile(r"(?<![\w./:@-])((?:\.?[\w-]+/)*\.?[\w-]+\.[A-Za-z][A-Za-z0-9]{0,4})(?![\w/-])")
+NAME_ONLY = ("py", "ts", "tsx", "js", "mjs", "cjs", "json", "toml", "yaml", "yml", "sh", "typ", "css", "html", "txt", "lock", "sql")
+# A path only of documents: two issues that update one document do not conflict in the way the orchestrator must know (many
+# issues name a document only to update it), and a product's issue names the loop's briefs to cite them
+DOCUMENT = (".md",)
+# The states whose issues can run, or start, beside another one: a related link counts there (the orchestrator starts no
+# issue from Backlog, and an issue there gets its links when it comes out)
+ACTIVE = ("Triage", "Todo", "In Progress", "In Review", "Approved", "Escalated")
 NEEDS_OWNER = re.compile(r"^#+\s*Needs the owner\s*$", re.IGNORECASE)
 # The field written as a line (agents/planner.md "The issue": `**Needs the owner:** ...`), with an optional bullet and bold,
 # the colon inside or outside the bold: the text after it is the field
@@ -94,6 +104,13 @@ def needs_owner(issue: Mapping[str, Any]) -> str:
     text = "\n".join(line for line in held if line).strip()
     bare = text.lstrip("*-• ").strip()
     return "" if bare.casefold() in EMPTY_NEEDS else text
+
+
+def paths(issue: Mapping[str, Any]) -> list[str]:
+    """The paths of files that the issue's title and text name, documents left out, each once, in order."""
+    text = f"{issue.get('title') or ''}\n{issue.get('description') or ''}"
+    found = [p for p in PATH.findall(text) if "/" in p or p.rsplit(".", 1)[1] in NAME_ONLY]
+    return list(dict.fromkeys(p for p in found if not p.endswith(DOCUMENT)))
 
 
 def makes_pull_request(issue: Mapping[str, Any]) -> bool:
@@ -198,16 +215,6 @@ def backlog_untriggered(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
             if not issue.get("blocked_by") and not has_trigger(issue)]
 
 
-def escalated_stale(issues: Iterable[Mapping[str, Any]], now: datetime) -> list[Case]:
-    """An issue in Escalated for more than 3 days: `since` is when it entered the state (`linear.py list --since`)."""
-    found: list[Case] = []
-    for issue in in_state(issues, "Escalated"):
-        entered = when(issue.get("since") or issue.get("created"))
-        if entered is not None and now - entered > STALE_QUESTION:
-            found.append(case(issue, f"in Escalated for {(now - entered).days} days, since {entered.date().isoformat()}"))
-    return found
-
-
 def fast_lane_broken(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
     """An issue in Todo with `fast-lane` that fails a rule of agents/README.md "The fast lane" that data can check: its size
     XS or S (rule 3), no `hands-off` (rule 5), an origin line (rule 1), an empty "Needs the owner" (rule 4). Rule 2 (the
@@ -230,28 +237,85 @@ def fast_lane_broken(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
     return found
 
 
+def linked(issue: Mapping[str, Any]) -> set[str]:
+    """The keys that a blocked-by, blocks or related link joins to the issue."""
+    return {str(o.get("key")) for kind in ("blocked_by", "blocks", "related") for o in issue.get(kind) or []}
+
+
+def related_missing(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
+    """Issues that can run (`ACTIVE`, not `hands-off`, not a `Question:`) whose texts name a file in common (`paths`: no
+    document), with no link between them. The orchestrator runs two issues apart only by a blocked-by or related link and
+    by the Area: it reads no path. One case for each issue with the newer issues it shares a file with, so a group of N
+    issues gives N - 1 cases, not a case for each pair."""
+    near = sorted((i for i in issues if i.get("state") in ACTIVE and makes_pull_request(i)), key=number)
+    named = {str(i["identifier"]): set(paths(i)) for i in near}
+    found: list[Case] = []
+    for n, issue in enumerate(near):
+        key = str(issue["identifier"])
+        shared: dict[str, set[str]] = {}
+        for other in near[n + 1:]:
+            them = str(other["identifier"])
+            if (common := named[key] & named[them]) and them not in linked(issue) and key not in linked(other):
+                shared[them] = common
+        if shared:
+            files = ", ".join(f"`{p}`" for p in sorted(set().union(*shared.values())))
+            others = ", ".join(shared)
+            found.append(case(issue, f"names {files} as {others} {'does' if len(shared) == 1 else 'do'}, with no link: "
+                                     f"propose `related` to {others}"))
+    return found
+
+
+def wrong_team(issues: Iterable[Mapping[str, Any]], loop_file: Callable[[str], bool] | None) -> list[Case]:
+    """In a product, an issue in Triage or Todo whose text names a file of the loop (`loop_file`: the product's
+    `.workflow/loop-files.txt` names it): a change there is a pull request in the loop's repository, so the issue goes to
+    the loop's team (agents/implementer.md "While you work"). Only those two states: a wrong team comes in at the filing,
+    and an older issue that names such a file only to put it out of scope would come back at each triage. Whether the
+    issue changes the file is the session's judgment. None: the team is the loop's, or its repository is not known."""
+    if loop_file is None:
+        return []
+    found: list[Case] = []
+    for issue in sorted((i for i in issues if i.get("state") in ("Triage", "Todo")), key=number):
+        if own := [p for p in paths(issue) if loop_file(p)]:
+            files = ", ".join(f"`{p}`" for p in own)
+            found.append(case(issue, f"names the loop's files ({files}): when it changes them, file it in the loop's team "
+                                     "and cancel it here"))
+    return found
+
+
+def todo_large(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
+    """An issue in Todo of size L: no run starts it (agents/README.md "What can start now"), so it waits with no sign."""
+    return [case(issue, "size L: no run starts it; the planner splits it") for issue in in_state(issues, "Todo")
+            if issue.get("size") == "L" and makes_pull_request(issue)]
+
+
 CHECKS: dict[str, str] = {
     "triage_unset": "an issue in Triage with no priority, or no size when it becomes a pull request",
     "area_count": "an open issue with no Area label, or more than one",
     "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours",
     "backlog_unblocked": "an issue in Backlog whose blockers are all closed",
     "backlog_untriggered": "an issue in Backlog with no blocker and no `Take it when:` line",
-    "escalated_stale": "an issue in Escalated for more than 3 days",
     "fast_lane_broken": "an issue in Todo with `fast-lane` that fails a rule of the fast lane that data can check",
+    "related_missing": "two issues that can run and name a file in common (no document), with no link between them",
+    "wrong_team": "in a product, an issue in Triage or Todo that names a file of the loop (with the team's repository only)",
+    "todo_large": "an issue in Todo of size L",
 }
 
 
 def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], areas: Collection[str],
-           closed: Collection[str], now: datetime, canceled: Collection[str] = ()) -> dict[str, Any]:
-    """Every issue in Triage in full, and the cases of each check (an empty list when it found none), with what was read."""
+           closed: Collection[str], now: datetime, canceled: Collection[str] = (),
+           loop_file: Callable[[str], bool] | None = None) -> dict[str, Any]:
+    """Every issue in Triage in full, and the cases of each check (an empty list when it found none), with what was read.
+    `loop_file` tells a file of the loop in a product (`wrong_team`)."""
     found: dict[str, list[Case]] = {
         "triage_unset": triage_unset(issues),
         "area_count": area_count(issues, areas),
         "in_progress_idle": in_progress_idle(issues, pulls, now),
         "backlog_unblocked": backlog_unblocked(issues, closed, canceled),
         "backlog_untriggered": backlog_untriggered(issues),
-        "escalated_stale": escalated_stale(issues, now),
         "fast_lane_broken": fast_lane_broken(issues),
+        "related_missing": related_missing(issues),
+        "wrong_team": wrong_team(issues, loop_file),
+        "todo_large": todo_large(issues),
     }
     return {"read": {"open_issues": len(issues), "open_pull_requests": len(pulls), "at": now.isoformat(timespec="seconds")},
             "triage": in_state(issues, "Triage"),

@@ -63,9 +63,9 @@ lines).
   once. This is the way to split a large change, not the default. The order then:
   the store and the pure functions first, with their tests; the API route and its shape apart from the
   page; one issue for the page, which uses what the others made. Each issue names the files it expects to change. Two
-  issues that name the same file get a related link: the links follow from the text. "What can start now"
-  (agents/README.md) runs two issues together when no link joins them and they name no file in common, whatever their
-  Area; an issue that names no files falls back to its Area, so name them. An issue of the store
+  issues that name the same file get a related link: the links follow from the text. The orchestrator runs two issues
+  apart only by a blocked-by or related link and by the Area: it reads no path in a text, so the link is what keeps
+  two issues of one file apart, and the triage checks it (below). An issue of the store
   and a page issue run at once only when the page needs none of its code. A route or a page that uses what the
   store's issues made is blocked by them and comes last.
   Example: a feature of four issues formed one chain (the first blocked the second and the third, and the fourth
@@ -188,8 +188,7 @@ harness's own Linear connection: the steps below name the action, not the tool. 
    relation read (`.github/triage.py`). It only reads: the moves of step 4 go through `linear.py` or the harness's Linear
    connection. When it cannot run (no key), read every issue in Triage with its text, comments, labels, priority, size
    and relations (`python3 .github/linear.py list TEAM --state Triage`), and do those checks by hand. For the checks
-   that need judgment, read every open issue the same way (`list TEAM`), when each issue in Escalated got there (`list
-   TEAM --state Escalated --since`), and the open pull requests (`gh pr list -R REPO --state open
+   that need judgment, read every open issue the same way (`list TEAM`), and the open pull requests (`gh pr list -R REPO --state open
    --limit 500 --json number,headRefName,isDraft`: without `--limit`, gh reads 30 at most). For the shared causes of step 3, also read the issues closed in the last 30
    days (`list TEAM --state Done --state Canceled --updated-since 30`).
 2. **Sort** each issue in Triage into one group, with one line of reason:
@@ -205,18 +204,28 @@ harness's own Linear connection: the steps below name the action, not the tool. 
    as they are and propose the fix for each; do the other checks yourself, because they need judgment:
    - an issue in Triage with no priority, or with no size when it becomes a pull request (`triage-checks`): propose both
      (planner.md "The issue");
-   - an issue in Triage that becomes a pull request and whose difficulty labels contradict the rubric ("The issue",
-     Difficulty labels): list it with the labels that the session proposes, as for the size;
+   - an issue in Triage that becomes a pull request, or an issue in Todo with `fast-lane` (it never was in Triage), whose
+     difficulty labels contradict the rubric ("The issue", Difficulty labels): list it with the labels that the session
+     proposes, as for the size. The labels pick the model and the effort level of its run;
    - an open issue with no Area label, or with more than one (`triage-checks`);
    - an open issue whose text names a file under `.github/workflows/`, a workflow step (an upload, a CI job's step) or
      a workflow change, and whose "Needs the owner" does not name the workflow file ("The issue", Labels; a "Done when"
      that only names the gates is no such cue): open the workflow file, and propose that line in "Needs the owner", or
      the split, when the change touches it or may touch it;
-   - an issue in Triage with the Area `backend`, `frontend` or `docs` whose text names no path of a file (code, a test,
-     a `*.md`): list it with the files that the session expects from the code, for the owner's yes;
-     when the owner says yes, the session writes those files into the issue's text, as step 5 rewrites an issue's text,
-     never only into a comment, because "What can start now" reads the texts
-     (an issue with no path takes its whole Area out of "Runs with": agents/README.md "What can start now");
+   - an issue in Triage that becomes a pull request and whose text names no path of a code or test file: list it with
+     the files that the session expects from the code, for the owner's yes. When the owner says yes, the session writes
+     those files into the issue's text, as step 5 rewrites an issue's text, never only into a comment: the check of a
+     missing related link reads the texts;
+   - two issues that can run and name a code or test file in common, with no blocked-by or related link between them
+     (`triage-checks`: a document does not count): propose the related link. The orchestrator runs two issues apart only
+     by such a link and by the Area: it reads no path in a text ("One issue or several");
+   - an issue whose text says that it needs another issue first (that issue's code, decision or measurement), with no
+     blocked-by link: propose the link. Without it the orchestrator can start the issue before the other one merges;
+   - in a product, an issue in Triage or Todo whose text names a file of the loop (`triage-checks`, with REPO a
+     repository that is not the loop's: the product's `.workflow/loop-files.txt` names the file): when the issue changes
+     that file, propose a new issue in the loop's team (implementer.md "While you work") and the cancel of this one, with
+     a comment that names the new issue. In the loop's team, an issue that names a product (yours);
+   - an issue in Todo of size L (`triage-checks`): no run starts it, so propose the split;
    - an issue whose named files contradict its size (more than about ten files, under a size
      below L; files of two areas alone are no finding): list it with the split that the session proposes;
    - probable duplicates (the same files or the same result), as pairs;
@@ -227,7 +236,6 @@ harness's own Linear connection: the steps below name the action, not the tool. 
      that is a question for the owner (keep, rewrite or cancel the issue), never a move to Todo;
    - an issue in Backlog that waits for a condition and has no `Take it when:` line (`triage-checks`: one with no blocker
      and no such line), or with a trigger that a person cannot check (yours);
-   - a question in Escalated for more than 3 days (`since`) (`triage-checks`);
    - three issues or more, open or closed in the last 30 days, with one cause: the same kind of failure or the same
      missing rule (a browser check that read the page too early, a read that an older reply overwrote, a save without
      `If-Match`). Each issue got its own local fix, so the cause stays and comes back. Propose one issue that removes
@@ -248,10 +256,9 @@ harness's own Linear connection: the steps below name the action, not the tool. 
    accepts (the harness's Linear connection: `triage-set` sets no label), then move the issue (`state KEY Todo`,
    `state KEY Backlog`). Move no other issue. File each shared-cause issue of step 3 that the owner accepts (`create
    TEAM`, in Triage, with that step's origin line, its Area label, a priority, a size and its difficulty labels: "The
-   issue", Difficulty labels; `--label needs-judgment`, `--label intricate` where the rubric calls for them). Then show
-   the lines of the issues that can start, one for each Area and pair of difficulty labels
-   (agents/README.md "What can start now"), each in a code block, so that the owner can paste it into that Area's
-   session.
+   issue", Difficulty labels; `--label needs-judgment`, `--label intricate` where the rubric calls for them), and add
+   each link that the owner accepts (`link KEY --related OTHER`, `link KEY --blocked-by OTHER`). The orchestrator starts
+   the issues in Todo: the triage shows no list of them.
 5. **The questions,** one at a time. Write each answer into the issue (rewrite its text, or add a comment), and move the
    issue as the owner says. A `Question:` issue that blocks a work issue goes to Done after the answer is written on
    it: the work issue then starts, and its run reads the answer on the link. When the owner answers a

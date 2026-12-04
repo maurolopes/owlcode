@@ -3,6 +3,7 @@
 
 import importlib.util
 import json
+import subprocess
 import sys
 from datetime import UTC, datetime
 from types import ModuleType
@@ -105,14 +106,6 @@ def test_backlog_untriggered_wants_a_blocker_or_a_trigger_line():
     assert keys(triage.backlog_untriggered(issues)) == ["ABC-1"]
 
 
-def test_escalated_stale_counts_from_the_entry_into_the_state():
-    issues = [issue("ABC-1", "Escalated", since="2026-11-09T11:00:00Z"), issue("ABC-2", "Escalated", since="2026-11-11T00:00:00Z"),
-              issue("ABC-3", "Escalated", created="2026-10-01T00:00:00Z"), issue("ABC-4", "Todo", since="2026-10-01T00:00:00Z")]
-    found = triage.escalated_stale(issues, NOW)
-    assert keys(found) == ["ABC-1", "ABC-3"], "with no `since`, the issue's creation"
-    assert found[0]["reason"] == "in Escalated for 4 days, since 2026-11-09"
-
-
 def test_fast_lane_broken_checks_the_rules_that_data_can_check():
     good = "Found in ABC-1\n\nWhy\n\n## Needs the owner\n\nNone.\n\n## Done when\n\n* gates"
     issues = [issue("ABC-2", "Todo", labels=["workflow", "fast-lane"], description=good),
@@ -134,18 +127,80 @@ def test_fast_lane_broken_checks_the_rules_that_data_can_check():
     assert "no origin line" in found["ABC-6"] and found["ABC-7"] == "\"Needs the owner\" is not empty"
 
 
+def test_paths_reads_files_and_leaves_out_documents_folders_urls_and_numbers():
+    text = ("Change `tracker/boards.py` and tests/test_boards.py, then mise.toml. See agents/README.md, the folder "
+            "tracker/web/, https://example.com/a/b.html, e.g. Python 3.11 and a gap of 0.005; .github/triage.py.")
+    assert triage.paths(issue("ABC-1", "Todo", description=text)) == [
+        "tracker/boards.py", "tests/test_boards.py", "mise.toml", ".github/triage.py"]
+    assert triage.paths(issue("ABC-2", "Todo", title="Fix x/y.py", description="x/y.py again")) == ["x/y.py"]
+
+
+def test_related_missing_wants_a_link_between_issues_that_name_one_file():
+    def named(key: str, state: str, text: str, **fields: Any) -> dict[str, Any]:
+        return issue(key, state, description=text, **fields)
+
+    issues = [named("ABC-1", "Todo", "Change `a/x.py` and AGENTS.md."), named("ABC-2", "Triage", "Also a/x.py and AGENTS.md."),
+              named("ABC-3", "In Progress", "a/x.py"), named("ABC-4", "Todo", "a/x.py", related=[{"key": "ABC-1", "state": "Todo"}]),
+              named("ABC-5", "Todo", "a/x.py", blocked_by=[{"key": "ABC-2", "state": "Triage"}, {"key": "ABC-3", "state": "In Progress"}]),
+              named("ABC-6", "Backlog", "a/x.py"), named("ABC-7", "Todo", "a/x.py", labels=["workflow", "hands-off"]),
+              named("ABC-8", "Todo", "only AGENTS.md and README.md"), named("ABC-9", "Todo", "README.md")]
+    found = {c["key"]: c["reason"] for c in triage.related_missing(issues)}
+    assert found == {
+        "ABC-1": "names `a/x.py` as ABC-2, ABC-3, ABC-5 do, with no link: propose `related` to ABC-2, ABC-3, ABC-5",
+        "ABC-2": "names `a/x.py` as ABC-3, ABC-4 do, with no link: propose `related` to ABC-3, ABC-4",
+        "ABC-3": "names `a/x.py` as ABC-4 does, with no link: propose `related` to ABC-4",
+        "ABC-4": "names `a/x.py` as ABC-5 does, with no link: propose `related` to ABC-5",
+    }, "a link either way counts; Backlog, hands-off and a shared document give no case"
+
+
+def test_wrong_team_lists_an_issue_in_triage_or_todo_that_names_a_file_of_the_loop():
+    issues = [issue("ABC-1", "Triage", description="Fix `.github/verdict.py`."), issue("ABC-2", "Todo", description="tracker/a.py"),
+              issue("ABC-3", "Backlog", description="Out of scope: .github/verdict.py"), issue("ABC-4", "Todo", description="See agents/planner.md")]
+    found = triage.wrong_team(issues, lambda path: path.startswith((".github/", "agents/")))
+    assert keys(found) == ["ABC-1"], "Backlog is out; a document only cites the loop"
+    assert found[0]["reason"].startswith("names the loop's files (`.github/verdict.py`)")
+    assert triage.wrong_team(issues, None) == []
+
+
+def test_todo_large_lists_an_issue_in_todo_of_size_l():
+    issues = [issue("ABC-1", "Todo", size="L"), issue("ABC-2", "Todo", size="M"), issue("ABC-3", "Triage", size="L"),
+              issue("ABC-4", "Todo", size="L", labels=["workflow", "hands-off"])]
+    assert keys(triage.todo_large(issues)) == ["ABC-1"]
+
+
+def test_loop_files_reads_the_products_list_only_for_a_team_that_is_not_the_loops(tmp_path):
+    work = tmp_path / ".workflow"
+    work.mkdir()
+    (work / "loop_sync.py").write_text((REAL_REPO / ".workflow" / "loop_sync.py").read_text())
+    (work / "loop-files.txt").write_text(".github/*.py\n!.github/own.py\nagents/\n")
+    assert linear.loop_files(tmp_path, "acme/product") is None, "no pin: the loop's own repository"
+    (work / "loop.toml").write_text('repository = "acme/loop"\ncommit = "' + "a" * 40 + '"\n')
+    listed_file = linear.loop_files(tmp_path, "acme/product")
+    assert listed_file is not None
+    assert listed_file(".github/verdict.py") and listed_file("agents/x/y.md")
+    assert not listed_file(".github/own.py") and not listed_file("tracker/a.py")
+    assert linear.loop_files(tmp_path, "ACME/loop") is None, "the loop's team"
+    assert linear.loop_files(tmp_path, None) is None, "no repository and no origin: the team is not known"
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", "git@github.com:acme/loop.git"], check=True)
+    assert linear.loop_files(tmp_path, None) is None, "the checkout's repository is the loop's"
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "set-url", "origin", "https://github.com/acme/product"], check=True)
+    assert linear.loop_files(tmp_path, None) is not None, "with no repository, the checkout's"
+
+
 def test_report_shows_every_check_and_every_issue_in_triage_in_full():
     issues = [issue("ABC-1", "Triage", priority=None, comments=[{"body": "the owner's answer"}]), issue("ABC-2", "Todo")]
     found = triage.report(issues, [], AREAS, CLOSED, NOW)
     assert list(found["checks"]) == list(triage.CHECKS) and found["read"]["open_issues"] == 2
     assert found["triage"] == [issues[0]] and found["triage"][0]["comments"] == [{"body": "the owner's answer"}]
     assert keys(found["checks"]["triage_unset"]["cases"]) == ["ABC-1"]
-    assert found["checks"]["escalated_stale"] == {"rule": triage.CHECKS["escalated_stale"], "cases": []}
+    assert found["checks"]["wrong_team"] == {"rule": triage.CHECKS["wrong_team"], "cases": []}, "no loop_file: no case"
+    assert "escalated_stale" not in found["checks"], "the skill `queue` lists the issues in Escalated with their wait"
 
 
 def test_the_command_reads_the_team_every_open_issue_and_the_pull_requests(capsys):
-    """One call: the team's closed states, every open issue with its relations (`list`), when each issue in Escalated
-    entered it, and the pull requests from the `pulls` reader; it prints JSON and moves nothing."""
+    """One call: the team's closed states, every open issue with its relations (`list`), and the pull requests from the
+    `pulls` reader; it prints JSON and moves nothing. No request for each issue in Escalated: no check reads its entry."""
     class Team(Fake):
         """ABC's states: its Duplicate has the type `duplicate`, which `list` reads as open."""
 
@@ -175,22 +230,20 @@ def test_the_command_reads_the_team_every_open_issue_and_the_pull_requests(capsy
     found = json.loads(capsys.readouterr().out)
     checks = {name: keys(check["cases"]) for name, check in found["checks"].items()}
     assert checks["triage_unset"] == ["ABC-5"] and checks["area_count"] == ["ABC-5"]
-    assert checks["escalated_stale"] == ["ABC-6"] and checks["in_progress_idle"] == []
+    assert checks["in_progress_idle"] == [] and checks["wrong_team"] == [], "the loop's own repository: no loop_file"
     assert checks["backlog_unblocked"] == ["ABC-8", "ABC-10"], "a blocker in Duplicate is closed"
     reasons = {c["key"]: c["reason"] for c in found["checks"]["backlog_unblocked"]["cases"]}
     assert reasons["ABC-10"].startswith("a blocker was canceled: ABC-3 (Canceled)")
     assert reasons["ABC-8"].startswith("every blocker is closed")
     assert "ABC-9" not in json.dumps(found["checks"]) and found["read"]["open_issues"] == 5, "an issue in Duplicate is not open"
     assert [i["identifier"] for i in found["triage"]] == ["ABC-5"] and found["read"]["open_pull_requests"] == 1
-    assert [n for n, _ in fake.calls if n == "Entered"] == ["Entered"], "only the issue in Escalated"
+    assert [n for n, _ in fake.calls if n == "Entered"] == []
     assert not {"Move", "Set", "Comment", "Create", "Describe", "Label", "Unlabel"} & {n for n, _ in fake.calls}
 
 
 def test_open_pulls_reads_each_pull_requests_last_commit_in_gh_pr_lists_shape(monkeypatch):
     """`gh pr list --limit 500 --json commits` asks GitHub for too many nodes (refused, 2026-11-13): one paged GraphQL query
     reads only the last commit of each, and a failure of gh stops the command with the reason."""
-    import subprocess
-
     lines = ['{"number": 7, "headRefName": "abc-7-x", "isDraft": true, "commits": {"nodes": [{"commit": {"committedDate": "2026-11-12T10:00:00Z"}}]}}',
              '{"number": 8, "headRefName": "abc-8-y", "isDraft": false, "commits": {"nodes": []}}', ""]
     seen: list[list[str]] = []
