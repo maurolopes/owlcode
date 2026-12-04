@@ -35,6 +35,7 @@ if _CALLER_AGENT_USER is None:
 else:
     os.environ["AGENT_USER"] = _CALLER_AGENT_USER
 REAL_REVIEW_FILE = agent.review_file  # before the autouse fixture replaces it: a test that reads a file of its own
+REAL_LINEAR_POST = agent.linear_post  # before the autouse fixture replaces it: the test of the request itself
 REAL_PROFILE_IN_FORCE = agent.profile_in_force  # the same for the profile in force
 
 MEMBER, NOT_MEMBER = "user is a member of the group", "user is not a member of the group"
@@ -68,6 +69,23 @@ def in_force(monkeypatch):
 def no_paseo_app(tmp_path_factory, monkeypatch):
     """The Mac's own Paseo app never reaches a test: a test that wants one makes it."""
     monkeypatch.setattr(agent, "PASEO_APP", tmp_path_factory.mktemp("no-app") / "paseo")
+
+
+LINEAR_TEAMS = {"data": {"teams": {"nodes": [{"key": "ABC"}, {"key": "DEF"}]}, "issues": {"nodes": [{"id": "i1"}]}}}
+
+
+@pytest.fixture(autouse=True)
+def linear_reads(monkeypatch):
+    """Linear's answer to the read of a typed key (`linear_teams`): no test reaches Linear. A test sets its own answer."""
+    box = {"reply": LINEAR_TEAMS, "keys": []}
+
+    def post(key, query):
+        box["keys"].append(key)
+        if isinstance(box["reply"], Exception):
+            raise box["reply"]
+        return box["reply"]
+    monkeypatch.setattr(agent, "linear_post", post)
+    return box
 
 
 class FakeSh(agent.Sh):
@@ -519,6 +537,54 @@ def test_a_typed_key_of_the_wrong_shape_is_not_stored():
                        "measure-key": "x", "ollama-key": "x"})
     with pytest.raises(agent.Refused, match="PEM"):
         agent.ask_keys(FakeSh(no_pem), Typed("x" * 400), replace=False)
+
+
+def test_a_linear_key_that_linear_refuses_is_not_stored_and_a_good_one_shows_its_teams(linear_reads, capsys):
+    """A key with Write and no Read has the right shape: one read before the store finds it (OWL-87)."""
+
+    class Typed(agent.Ask):
+        def plain(self, prompt):
+            return "lin_api_" + "a" * 40
+
+        secret = pem = plain
+
+    have = keychain({"app-client-id": "x", "app-key": "x", "claude-token": "x", "lithosai-key": "x", "measure-key": "x",
+                     "ollama-key": "x"})
+    missing = {**have, ("security", "find-generic-password", "-a", "acme-agent", "-s", "acme-agent-agent.linear-key"): (44, "")}
+    for reply, said in (({"errors": [{"message": "Invalid scope: `read` required"}]}, "Invalid scope: `read` required"),
+                        ({"errors": [{"message": "Authentication required,\n not authenticated"}]}, "Authentication required, not authenticated"),
+                        ({"data": None}, "no data"),
+                        (agent.urllib.error.URLError("no route"), "cannot ask Linear whether the linear-key reads (URLError)")):
+        linear_reads["reply"] = reply
+        sh = FakeSh(missing)
+        with pytest.raises(agent.Refused, match=re.escape(said)) as refused:
+            agent.ask_keys(sh, Typed(), replace=False)
+        assert ["security", "-i"] not in sh.calls and "nothing was stored" in str(refused.value)
+        assert "lin_api_" not in str(refused.value), "the refusal never shows the key"
+    linear_reads["reply"] = LINEAR_TEAMS
+    sh = FakeSh(missing)
+    agent.ask_keys(sh, Typed(), replace=False)
+    assert [s for s in sh.stdins if s][-1].endswith(f"acme-agent-agent.linear-key -w lin_api_{'a' * 40} {agent.keychain_file()}\n")
+    assert "linear-key: Linear reads with it; it reaches the teams ABC, DEF" in capsys.readouterr().out
+    assert linear_reads["keys"][-1] == "lin_api_" + "a" * 40
+
+
+def test_the_linear_read_posts_the_query_with_the_key_and_reads_an_error_s_body(monkeypatch):
+    import io
+    sent = []
+
+    def urlopen(req, timeout):
+        sent.append(req)
+        if len(sent) == 2:
+            raise agent.urllib.error.HTTPError(agent.LINEAR_API, 400, "Bad Request", {}, io.BytesIO(b'{"errors": [{"message": "no"}]}'))
+        return io.BytesIO(b'{"data": {"teams": {"nodes": []}}}')
+
+    monkeypatch.setattr(agent.urllib.request, "urlopen", urlopen)
+    assert agent.linear_teams("lin_api_k", REAL_LINEAR_POST) == []
+    assert sent[0].full_url == agent.LINEAR_API and sent[0].get_header("Authorization") == "lin_api_k"
+    assert json.loads(sent[0].data) == {"query": agent.LINEAR_PROBE}
+    with pytest.raises(agent.Refused, match="Linear refused the linear-key: no"):
+        agent.linear_teams("lin_api_k", REAL_LINEAR_POST)
 
 
 def test_the_measuring_key_is_optional_and_stored_only_in_its_shape():
@@ -2341,15 +2407,49 @@ def test_a_project_s_file_is_read_in_its_own_account_only_and_a_bad_one_names_it
     assert agent.project_from({"team": "ABC", "repo": "acme/product"}) == agent.Project("ABC", "acme/product", 0)
 
 
+def test_the_orchestrator_s_user_is_the_one_with_the_marker_full_name_before_and_after_the_move():
+    """Before the move, [service] user is the agents' user of an older setup: the notes of `admin --project` name the
+    orchestrator's own user, which `admin --orchestrator` marked, never the old service user (OWL-87)."""
+    def users(text):
+        return FakeSh({("dscl", ".", "-list", "/Users", "RealName"): (0, text)})
+    assert agent.orchestrator_of(users(USERS), "acme-orch") == "acme-orch", "after the move"
+    assert agent.orchestrator_of(users(USERS), "acme-agent") == "acme-orch", "before the move"
+    for text, fault in (("acme-agent  acme-agent agent\nbob  acme-agent orchestrator\n", "no orchestrator's own user exists"),
+                        (USERS + "acme-two  acme-two  orchestrator\n", r"several users are the orchestrator's own \(acme-orch, acme-two\)")):
+        with pytest.raises(agent.Refused, match=fault):
+            agent.orchestrator_of(users(text), "acme-agent")
+    sh = users("")
+    with pytest.raises(agent.Refused, match="admin --orchestrator NAME"):
+        agent.admin(sh, "owner", Path("/nowhere"), Path("/nowhere/home"), "", project=ABC, orchestrator_user="acme-agent")
+    assert sh.calls == [["dscl", ".", "-list", "/Users", "RealName"]], "the refusal comes before any change"
+
+
+def test_admin_of_a_project_before_the_move_names_the_orchestrator_s_own_user(tmp_path):
+    owner_home = folder(tmp_path / "owner", 0o700)
+    home = folder(tmp_path / "acme-agent", 0o700)
+    sh = FakeSh({**membership(agents=True), ("dscl", ".", "-read", "/Groups/com.apple.access_ssh"): (56, ""),
+                 ("dscl", ".", "-list", "/Users", "RealName"): (0, USERS), ("ifconfig",): (0, "\tinet 100.101.102.103 netmask 0xffffffff\n"),
+                 ("sudo", "-u", "owner", "-H", "cat"): (0, "ssh-ed25519 AAAA acme-agent-agent\n")})
+    sshd_dir = folder(tmp_path / "sshd_config.d", 0o755)
+    (sshd_dir / "000-acme-agent.conf").write_text(agent.sshd_conf())
+    text = "\n".join(agent.admin(sh, "owner", owner_home, home, "", sshd_dir, project=ABC, orchestrator_user="acme-old"))
+    assert 'paseo_password_item = "acme-orch-agent.abc-paseo-password"' in text and "the orchestrator's user acme-orch" in text
+    assert "acme-old" not in text
+
+
 def test_a_project_s_user_has_its_repository_only(abc_project):
     assert agent.loop_repos(TEAMS_MD) == ("acme/product",), "the table of the clone names other teams: none of them"
     assert agent.loop_repos(TEAMS_MD, ABC) == ("acme/product",)
+
+
+USERS = "acme-agent               acme-agent agent\nacme-orch                acme-orch orchestrator\nroot  System Administrator\n"
 
 
 def admin_of(tmp_path, project, ifconfig="\tinet 127.0.0.1 netmask 0xff000000\n\tinet 100.101.102.103 netmask 0xffffffff\n"):
     owner_home = folder(tmp_path / "owner", 0o700)
     home = folder(tmp_path / "acme-agent", 0o700)
     sh = FakeSh({**membership(agents=True), ("dscl", ".", "-read", "/Groups/com.apple.access_ssh"): (56, ""),
+                 ("dscl", ".", "-list", "/Users", "RealName"): (0, USERS),
                  ("sudo", "-u", "owner", "-H", "cat"): (0, "ssh-ed25519 AAAA acme-agent-agent\n"), ("ifconfig",): (0, ifconfig)})
     sshd_dir = folder(tmp_path / "sshd_config.d", 0o755)
     (sshd_dir / "000-acme-agent.conf").write_text(agent.sshd_conf())

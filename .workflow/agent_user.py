@@ -916,6 +916,25 @@ def paseo_item(orchestrator_user: str, team: str) -> str:
     return f"{orchestrator_user}-agent.{team.lower()}-paseo-password"
 
 
+def orchestrator_of(sh: Sh, named: str) -> str:
+    """The orchestrator's own user, whose keychain holds the daemon's password (OWL-87): the user whose full name is
+    `NAME orchestrator`, which only `admin --orchestrator` gives (install.py ORCHESTRATOR_NAME). That is `named` (`[service]
+    user`) after the move; before it, `[service] user` is still the agents' user of an older setup, and the one user with
+    that full name is the orchestrator's. Refused when no user has it (make it first) or several do."""
+    listed = sh.out(["dscl", ".", "-list", "/Users", "RealName"]).stdout
+    found = [user for user, _, name in (line.strip().partition(" ") for line in listed.splitlines())
+             if user and " ".join(name.split()) == f"{user} orchestrator"]
+    if named in found:
+        return named
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise Refused(f"no orchestrator's own user exists, and [service] user {named} is not one: its keychain gets the "
+                      "daemon's password, so make it first (`owlcode admin --orchestrator NAME`), then run this again")
+    raise Refused(f"several users are the orchestrator's own ({', '.join(found)}) and [service] user {named} is none of "
+                  "them: set [service] user to the one in use, then run this again")
+
+
 def paseo_notes(sh: Sh, project: Project, orchestrator_user: str) -> list[str]:
     """What the orchestrator's user needs to reach the project's Paseo daemon: the config's two lines, and the step that
     stores the daemon's password in its keychain at a hidden prompt. Never the password: Paseo keeps only its hash."""
@@ -973,7 +992,10 @@ def admin(sh: Sh, owner: str, owner_home: Path, home: Path, script_text: str, ss
           ask: Ask | None = None, project: Project | None = None, orchestrator_user: str = "") -> list[str]:
     """Make the group, the user and its home. Returns the notes to print. When the macOS user does not exist, it asks first
     and changes nothing unless the answer is `y`. With a `project` (`owlcode admin --project TEAM`), it writes that
-    project's file in the home and prints what the orchestrator's user needs for the user's Paseo daemon."""
+    project's file in the home and prints what the orchestrator's own user (`orchestrator_of`) needs for the user's Paseo
+    daemon."""
+    if project and project.paseo_port:  # before any change: the notes name that user's keychain
+        orchestrator_user = orchestrator_of(sh, orchestrator_user)
     new_user = bool(sh.out(["dscl", ".", "-read", f"/Users/{USER}"]).returncode)
     if new_user:  # before any change: the name can be wrong (the checkout's `origin` is not the service's agents' user)
         source = ("AGENT_USER" if os.environ.get("AGENT_USER") else "the checkout's `origin`") if not project else (
@@ -1174,6 +1196,46 @@ def unlock(sh: Sh) -> None:
         sh.tty(["security", "unlock-keychain", keychain_file()])
 
 
+LINEAR_API = "https://api.linear.app/graphql"
+# One read with the key before `user` stores it (OWL-87): a key with Write and no Read passes the shape check and fails
+# each read later, with `Invalid scope: read required`. The teams show what the key reaches (a key limited to one team).
+LINEAR_PROBE = "query { teams { nodes { key } } issues(first: 1) { nodes { id } } }"
+
+
+def linear_post(key: str, query: str) -> dict[str, object]:
+    """One GraphQL query with a Linear key. Linear answers a refused key with an HTTP error whose body holds `errors`."""
+    req = urllib.request.Request(LINEAR_API, method="POST", data=json.dumps({"query": query}).encode(), headers={
+        "Authorization": key, "Content-Type": "application/json", "User-Agent": SERVICE})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as reply:
+            data: dict[str, object] = json.load(reply)
+    except urllib.error.HTTPError as e:
+        try:
+            data = json.load(e)
+        finally:
+            e.close()
+    return data
+
+
+def linear_teams(key: str, post: Callable[[str, str], dict[str, object]] | None = None) -> list[str]:
+    """The keys of the teams that a Linear key reaches, after one read (LINEAR_PROBE). Refused, with Linear's own message,
+    when Linear refuses the key or cannot be asked: `user` then stores nothing."""
+    try:
+        reply = (post or linear_post)(key, LINEAR_PROBE)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise Refused(f"cannot ask Linear whether the linear-key reads ({type(e).__name__}); nothing was stored: run `user` "
+                      "again") from None
+    errors, data = reply.get("errors"), reply.get("data")
+    if errors or not isinstance(data, dict):
+        first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+        said = " ".join(str(first.get("message") or "no data").split())[:200]
+        raise Refused(f"Linear refused the linear-key: {said} (nothing was stored). Make a key with the permissions of "
+                      "agents/README.md \"Setting up a product\" step 2, Read included, then run `user` again")
+    teams = data.get("teams")
+    nodes = teams.get("nodes") if isinstance(teams, dict) else None
+    return [str(t["key"]) for t in nodes or [] if isinstance(t, dict) and t.get("key")]
+
+
 def ask_keys(sh: Sh, ask: Ask, replace: bool) -> None:
     for name, prompt, hidden, shape in KEYS:
         if keychain_get(sh, name) and not replace:
@@ -1195,6 +1257,8 @@ def ask_keys(sh: Sh, ask: Ask, replace: bool) -> None:
             continue
         if not re.fullmatch(shape, value):
             raise Refused(f"that does not look like the {name} (nothing was stored): run `user` again")
+        if name == "linear-key":
+            print(f"linear-key: Linear reads with it; it reaches the teams {', '.join(linear_teams(value)) or '(none)'}")
         keychain_set(sh, name, value)
         print(f"{name}: stored in the Keychain")
 

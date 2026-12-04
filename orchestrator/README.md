@@ -181,7 +181,10 @@ closed). The service never starts or stops an old host: it keeps only the daemon
 does not answer gets no new session, its wake fails as before, and a fix that no session took gets one new session on the
 host in force after `claim_wait_seconds`; it leaves after 12 hours with no answer. While two hosts are in use,
 `--watch` names each host with the keys of its sessions. The record is not in the run line: the host is each developer's
-own view, and Linear is shared.
+own view, and Linear is shared. A change of a product's `paseo_host` works the same way: the record's row of a Paseo
+session also holds its endpoint (`endpoint`, and `item`, its password item), and a session at an endpoint that no product
+names any more stays on the old host `paseo@ADDRESS` (its list, its wakes and its close there, with the recorded password
+item) until its last session closes. Keep the old password item in the keychain until then.
 
 `deploy/` holds the service. It merges on the verdict, and the owner checks it when it runs: each `owlcode` command
 goes through the owner's launcher `.workflow/approved_run.py`, which shows what changed in `install.py`, `service.py`

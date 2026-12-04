@@ -1017,7 +1017,9 @@ and their tests) are not in the copy: the machine's commands run from the loop's
      says to run `owlcode admin --project TEAM` again from the owner's account. It prints the `Host NAME` block for the
      owner's `~/.ssh/config`, the line `herdr machine add NAME --label NAME --remote-session default` (the user is its
      own herdr machine), the config's `paseo_host = "ADDRESS:PORT"` (ADDRESS: this Mac's Tailscale address) and
-     `paseo_password_item`, and two `security` commands for the orchestrator's user.
+     `paseo_password_item`, and two `security` commands for the orchestrator's own user (full name `NAME orchestrator`:
+     `[service] user` after the move, else the one user that `owlcode admin --orchestrator` made; with no such user it
+     stops before any change, so make that user first).
    - As the new user: `sudo -iu NAME /usr/bin/python3 -I agent_user.py user`. It clones the product's repository only,
      and asks only for the product's keys: the implementer app of step 1 (installed on that repository alone), a Linear
      key limited to the product's team (step 2), and a Claude token of the user's own. Its git credential helper asks
