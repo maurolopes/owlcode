@@ -201,6 +201,7 @@ class Config:
     """Every setting in one place: the tool's own, then the names of the product it serves."""
 
     poll_seconds: int = 60
+    alert_failed_rounds: int = 15  # failed rounds of a team in a row before its Linear issue (OWL-113)
     max_runs: int = 3
     dry_run: bool = True
     claim_grace_seconds: int = 120
@@ -268,7 +269,7 @@ class Config:
 # of them: a key that the file lacks stops the start, and a key that is not here stops it too. A test keeps this list equal to
 # the keys of orchestrator.example.toml, which holds each key's first value.
 SCHEMA: tuple[tuple[str, str, str, int], ...] = (
-    ("", "poll_seconds", "int", 1), ("", "max_runs", "int", 1), ("", "dry_run", "bool", 0), ("", "distinct_areas", "bool", 0),
+    ("", "poll_seconds", "int", 1), ("", "alert_failed_rounds", "int", 1), ("", "max_runs", "int", 1), ("", "dry_run", "bool", 0), ("", "distinct_areas", "bool", 0),
     ("", "claim_grace_seconds", "int", 0), ("", "claim_wait_seconds", "int", 0),
     ("", "started_elsewhere_seconds", "int", 0), ("", "retry_wait_minutes", "int", 0), ("", "queue_issue", "str", 0),
     ("", "halt_check_minutes", "int", 1), ("linear", "halt_notice_area", "str", 0),
@@ -461,7 +462,7 @@ def load_config(path: Path) -> Config:
     for product in products:
         refuse_home_path(path, product.team, product.agent_user, service_user, product.run_cwd)
     return Config(
-        poll_seconds=whole("", "poll_seconds", 1), max_runs=whole("", "max_runs", 1), dry_run=flag("dry_run"),
+        poll_seconds=whole("", "poll_seconds", 1), alert_failed_rounds=whole("", "alert_failed_rounds", 1), max_runs=whole("", "max_runs", 1), dry_run=flag("dry_run"),
         run_command=run_template(host, harness[0], path, effort=own_effort), session_host=host,
         claim_grace_seconds=whole("", "claim_grace_seconds", 0), claim_wait_seconds=whole("", "claim_wait_seconds", 0),
         started_elsewhere_seconds=whole("", "started_elsewhere_seconds", 0),
@@ -3024,6 +3025,9 @@ class Writes:
     move: Callable[[str, str], None]
     close: Callable[[int, str], None] | None = None  # (number, comment); None: no pull request closes
     notice: Callable[[str | None, float], None] | None = None
+    alert: Callable[[str, str], str] | None = None  # (title, body) -> the key of the issue in the failing team
+    alert_comment: Callable[[str, str], None] | None = None  # (key, comment) on an alert issue
+    alert_done: Callable[[str], None] | None = None  # the move of an alert issue to the team's Done state
 
 
 class MissingKey(RuntimeError):
@@ -3061,7 +3065,28 @@ def real_writes(cfg: Config) -> Writes:
 
     return Writes(label=label, comment=lambda key, body: linear_api(cfg).comment(key, body),
                   move=lambda key, state: linear_api(cfg).move(key, state), close=close,
-                  notice=lambda cause, at: halt_notice(cfg, linear_api(cfg), cause, at))
+                  notice=lambda cause, at: halt_notice(cfg, linear_api(cfg), cause, at),
+                  alert=lambda title, body: alert_issue(cfg, linear_api(cfg), title, body),
+                  alert_comment=lambda key, body: linear_api(cfg).comment(key, body),
+                  alert_done=lambda key: alert_done(cfg, linear_api(cfg), key))
+
+
+def alert_issue(cfg: Config, api: Any, title: str, body: str) -> str:
+    """The issue of a team whose rounds fail, in that team: Triage, `hands-off` and (when the team has it) the Area label of the
+    setup notice, priority Urgent, no size (the owner's work). Returns its key."""
+    labels = ["hands-off"]
+    try:
+        api.label_ids(cfg.team, [cfg.halt_notice_area])
+        labels.append(cfg.halt_notice_area)
+    except Exception:  # the team has no such label: the issue goes without it; a Linear failure fails the create next
+        pass
+    return str(api.create(cfg.team, title, body, labels, None, "urgent", assignee="me")["identifier"])
+
+
+def alert_done(cfg: Config, api: Any, key: str) -> None:
+    """The end of an alert: the move to the team's Done state (the comment comes first, `alert_step`)."""
+    done = next(s["name"] for s in api.team(cfg.team)["states"] if s["type"] == "completed" and s["name"] in cfg.closed_states)
+    api.move(key, done)
 
 
 HALT_NOTICE = "Orchestrator setup notice."
@@ -3491,6 +3516,10 @@ class Runner:
     host_name: str = field(default_factory=socket.gethostname)  # the second half of each start token
     own_tokens: set[str] = field(default_factory=set)  # the start tokens of this process: its own run line never blocks its retry
     prestart: Callable[[], Sequence[Line]] = field(default=lambda: [])  # the setup preflight before a start
+    streak: dict[str, Any] = field(default_factory=dict)  # failed rounds in a row: {"first": time, "count": n}; empty after a passed round
+    alerts: dict[str, dict[str, Any]] = field(default_factory=dict)  # error kind -> {"issue": key, "count": n}: the open alert issues
+    passed_at: str | None = None  # the time of the last passed round that the state file held at the start: a failed round keeps it
+    alerts_read: bool = False  # `restore_alerts` read the state file's streak and alerts
     stops: Stops = field(default_factory=Stops)  # the stop and its one retry, shared by every team's Runner
 
     @property
@@ -4370,6 +4399,37 @@ def check_service(log: str | None, state: str | None, now: float, poll_seconds: 
     return OK, f"the service: last round at {_when(last_round)}"
 
 
+def check_teams(state: str | None, now: float, cfgs: Sequence[Config]) -> list[Line]:
+    """One line for each team, from the state file: `ok` with the age of its last passed round, or a FAIL when that round is
+    older than three poll periods (or none passed), with the last error. A team whose rounds fail shows here although another
+    team's recent round makes `check_service` pass."""
+    try:
+        plan = json.loads(state or "")
+    except ValueError:
+        return []
+    if not isinstance(plan, dict):
+        return []
+    entries = {plan.get("team") or cfgs[0].team: plan, **{o.get("team"): o for o in plan.get("others") or [] if isinstance(o, dict)}}
+    lines: list[Line] = []
+    for cfg in cfgs:
+        entry = entries.get(cfg.team)
+        if entry is None:
+            continue
+        failed = entry.get("failed")
+        error = str(failed.get("message") or failed.get("error")) if isinstance(failed, dict) else None
+        tail = f"; the last error: {error[:ERROR_TEXT]}" if error else ""
+        try:
+            age = now - _utc(str(entry.get("time")), "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            lines.append((FAIL, f"{cfg.team}: no round passed yet{tail}"))
+            continue
+        if age > 3 * cfg.poll_seconds:
+            lines.append((FAIL, f"{cfg.team}: no round passed for {int(age // 60)} min{tail}"))
+        else:
+            lines.append((OK, f"{cfg.team}: last round passed {int(age // 60)} min ago"))
+    return lines
+
+
 def check_round(state: str | None, now: float) -> Line | None:
     """A line that tells of a round that runs: the state file holds its start, newer than its plan, and the process that wrote it still runs. A slow round is no
     stopped service."""
@@ -4910,6 +4970,7 @@ def run_check(cfg: Config, probes: Probes, emit: Callable[[str], None] = print) 
         lines.append(check_service(probes.log(), state_text, now, cfg.poll_seconds))
         if running := check_round(state_text, now):
             lines.append(running)
+        lines += check_teams(state_text, now, team_configs(cfg))
     except Exception as e:
         lines.append((FAIL, f"the service: cannot read the log or the state file ({type(e).__name__})"))
     try:
@@ -5057,6 +5118,96 @@ class Team:
     runner: Runner
 
 
+ERROR_TEXT = 200  # characters of a failed round's error in the state file and in `owlcode check`
+
+
+def error_kind(text: str) -> str:
+    """The error's type and the first words of its message, so a changing detail (a token, a path) makes no new kind:
+    `RuntimeError: gh pr list failed: HTTP 401 ...` is `RuntimeError: gh pr list failed`."""
+    kind, _, message = text.partition(": ")
+    return f"{kind}: {' '.join(message.split(':')[0].split()[:6])}"
+
+
+def alert_entry(runner: Runner) -> dict[str, Any]:
+    """What the state file keeps of a team's failed rounds: the streak and the issues made for it (a restart reads them back).
+    Empty when there is nothing to keep, so a healthy team's entry is its plan."""
+    return {**({"streak": runner.streak} if runner.streak else {}), **({"alerts": runner.alerts} if runner.alerts else {})}
+
+
+def alert_body(kind: str, text: str, first: str, count: int, poll: int) -> str:
+    """The text of the alert issue: when it began, how many rounds, the error, and the steps for the error's kind."""
+    steps = ("Run `owlcode check` and read the line of each team and the `github:` lines. The cause is often the app's token or its "
+             "permissions: agents/README.md \"Setting up a product\", step 8." if kind.split(": ", 1)[-1].startswith("gh ") else
+             "Run `owlcode check`, then `owlcode watch --once`, and read the service's log for the error text.")
+    return (f"The orchestrator's rounds of this team fail. While they fail, the service starts no session, wakes none and "
+            f"escalates nothing for it.\n\nFirst failed round: {first}\nFailed rounds in a row at this issue: {count} "
+            f"(one round each {poll} s)\nError: {text}\n\nWhat to do: {steps}\n\nThe service closes this issue by itself at "
+            "the first passed round.")
+
+
+def alert_step(team: Team, ok: bool, text: str, stamp: str, dry: bool, emit: Callable[[str], None]) -> None:
+    """Count the team's failed rounds in a row and keep its issue. After `alert_failed_rounds` of them, one issue in the team's own
+    Linear team for each kind of error (`error_kind`); the first passed round comments and moves each of them to Done. A failed
+    write is one log line, and the next round tries it again. A dry run counts and writes nothing."""
+    cfg, runner = team.cfg, team.runner
+    writes = runner.writes
+    if ok:
+        runner.streak = {}
+        for kind, held in list(runner.alerts.items()):
+            if dry or writes is None or writes.alert_done is None or writes.alert_comment is None:
+                continue
+            try:
+                if not held.get("commented"):  # a move that failed after the comment does not comment again
+                    writes.alert_comment(held["issue"], f"Rounds pass again since {stamp}, after {held['count']} failed rounds.")
+                    held["commented"] = True
+                writes.alert_done(held["issue"])
+            except Exception as e:  # Linear fails: the alert stays and the next round tries again
+                emit(f"alert not closed ({cfg.team}, {held['issue']}): {type(e).__name__}")
+            else:
+                del runner.alerts[kind]
+        return
+    streak = runner.streak or {"first": stamp, "count": 0}
+    streak["count"] += 1
+    runner.streak = streak
+    for held in runner.alerts.values():
+        held["count"] = streak["count"]
+    kind = error_kind(text)
+    if streak["count"] < cfg.alert_failed_rounds or kind in runner.alerts or dry or writes is None or writes.alert is None:
+        return
+    try:
+        key = writes.alert(f"The orchestrator's rounds fail: {kind}"[:240],
+                           alert_body(kind, text, streak["first"], streak["count"], cfg.poll_seconds))
+    except Exception as e:  # Linear itself fails: no issue; the FAIL of `owlcode check` still shows it
+        emit(f"alert not written ({cfg.team}): {type(e).__name__}")
+    else:
+        runner.alerts[kind] = {"issue": key, "count": streak["count"]}
+
+
+def restore_alerts(path: Path, teams: Sequence[Team]) -> None:
+    """Read each team's streak and alert issues back from the state file that the last process wrote, once for each Runner
+    (a restart makes no second issue)."""
+    pending = [t for t in teams if not t.runner.alerts_read]
+    if not pending:
+        return
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        found = None
+    others = found.get("others") if isinstance(found, dict) else None
+    entries = ([(found.get("team") or teams[0].cfg.team, found),
+                *((o.get("team"), o) for o in (others if isinstance(others, list) else []) if isinstance(o, dict))] if isinstance(found, dict) else [])
+    for team in pending:
+        team.runner.alerts_read = True
+        for name, entry in entries:
+            if name == team.cfg.team and isinstance(entry, dict):
+                streak, alerts = entry.get("streak"), entry.get("alerts")
+                team.runner.passed_at = entry["time"] if isinstance(entry.get("time"), str) else None
+                good = (isinstance(streak, dict) and isinstance(streak.get("count"), int) and isinstance(streak.get("first"), str))
+                team.runner.streak = dict(streak) if good and isinstance(streak, dict) else {}
+                team.runner.alerts = {k: dict(v) for k, v in alerts.items() if isinstance(v, dict) and "issue" in v} \
+                    if isinstance(alerts, dict) else {}
+
+
 def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes: bool, header: bool,
                token: object | None = None) -> tuple[dict[str, Any], bool]:
     """One team's read, decisions and actions, then its plan printed. Returns the team's entry for the state file (a failed round
@@ -5071,8 +5222,12 @@ def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes:
     except Exception as e:  # a failed read or write must never end the process: the next round tries again
         emit(f"{stamp} round failed: {type(e).__name__}: {e}" if not header else f"{stamp} round failed ({cfg.team}): {type(e).__name__}: {e}")
         runner.shown, runner.said_at = None, now  # the next good round prints in full
-        empty = {"version": PLAN_VERSION, "time": None, "poll_seconds": cfg.poll_seconds}
-        return {**(runner.last or empty), "failed": {"time": stamp, "error": type(e).__name__}}, False
+        empty = {"version": PLAN_VERSION, "time": runner.passed_at, "poll_seconds": cfg.poll_seconds}  # passed_at: a restart's last passed round
+        text = f"{type(e).__name__}: {' '.join(str(e).split())}"[:ERROR_TEXT]
+        alert_step(team, False, text, stamp, dry, emit)
+        return {**(runner.last or empty), "failed": {"time": stamp, "error": type(e).__name__, "message": text},
+                **alert_entry(runner)}, False
+    alert_step(team, True, "", stamp, dry, emit)
     runner.last = plan
     runner.confirmed_slot = None
     state = shown_state(plan)
@@ -5086,7 +5241,7 @@ def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes:
         emit(f"{stamp} no change since {runner.since}" if not header else f"{stamp} no change since {runner.since} ({cfg.team})")
         runner.said_at = now
     runner.shown = state
-    return plan, True
+    return {**plan, **alert_entry(runner)}, True
 
 
 def slots_elsewhere(teams: Sequence[Team], me: Team) -> Callable[[], int]:
@@ -5177,6 +5332,8 @@ def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: b
             for name in halt.released:
                 if not halt.blocks(name):
                     t.runner.stops.resumed[name] = now
+    if state_file is not None:
+        restore_alerts(state_file, teams)
     token = object()  # one round of every team: the shared stop is read once
     results = [team_round(t, emit, dry, only_changes, len(teams) > 1, token) for t in teams]
     halt.retry_fix = None
