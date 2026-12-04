@@ -5193,15 +5193,17 @@ def restore_alerts(path: Path, teams: Sequence[Team]) -> None:
         found = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         found = None
-    entries = ([(found.get("team") or teams[0].cfg.team, found), *((o.get("team"), o) for o in found.get("others") or [])]
-               if isinstance(found, dict) else [])
+    others = found.get("others") if isinstance(found, dict) else None
+    entries = ([(found.get("team") or teams[0].cfg.team, found),
+                *((o.get("team"), o) for o in (others if isinstance(others, list) else []) if isinstance(o, dict))] if isinstance(found, dict) else [])
     for team in pending:
         team.runner.alerts_read = True
         for name, entry in entries:
             if name == team.cfg.team and isinstance(entry, dict):
                 streak, alerts = entry.get("streak"), entry.get("alerts")
                 team.runner.passed_at = entry["time"] if isinstance(entry.get("time"), str) else None
-                team.runner.streak = dict(streak) if isinstance(streak, dict) else {}
+                good = (isinstance(streak, dict) and isinstance(streak.get("count"), int) and isinstance(streak.get("first"), str))
+                team.runner.streak = dict(streak) if good and isinstance(streak, dict) else {}
                 team.runner.alerts = {k: dict(v) for k, v in alerts.items() if isinstance(v, dict) and "issue" in v} \
                     if isinstance(alerts, dict) else {}
 

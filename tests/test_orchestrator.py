@@ -7139,3 +7139,12 @@ def test_the_alert_text_gives_the_steps_of_the_errors_kind() -> None:
     assert "step 8" in gh and "owlcode check" in gh and "First failed round: T0" in gh and "HTTP 401" in gh
     other = orch.alert_body("OSError: down", "OSError: down", "T0", 15, 60)
     assert "owlcode watch --once" in other and "step 8" not in other
+
+
+def test_a_malformed_state_file_makes_a_round_that_returns(tmp_path: Path) -> None:
+    for text in ('{"others": [1]}', '{"others": 5}', '{"streak": {"first": "x"}}', '{"streak": {"count": "n", "first": 1}, "alerts": 3}', "[]"):
+        alerts, clock, state = AlertWrites(), Clock(), tmp_path / "s.json"
+        state.write_text(text)
+        team = alert_team(tmp_path, alerts, clock, [OSError("down")])
+        assert orch.round_all([team], lambda line: None, dry=False, state_file=state) is False
+        assert json.loads(state.read_text())["streak"]["count"] == 1
