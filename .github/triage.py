@@ -31,7 +31,8 @@ STALE_PUSH = timedelta(hours=24)
 PATH = re.compile(r"(?<![\w./:@-])((?:\.?[\w-]+/)*\.?[\w-]+(?:\.[\w-]+)*\.[A-Za-z][A-Za-z0-9]{0,4})(?![\w/-])")
 NAME_ONLY = ("py", "ts", "tsx", "js", "mjs", "cjs", "json", "toml", "yaml", "yml", "sh", "typ", "css", "html", "txt", "lock", "sql")
 # A path only of documents: two issues that update one document do not conflict in the way the orchestrator must know (many
-# issues name a document only to update it), and a product's issue names the loop's briefs to cite them
+# issues name a document only to update it). `related_missing` leaves them out; `wrong_team` keeps them, since most of the
+# loop's files in a product are documents (the briefs, the skills)
 DOCUMENT = (".md",)
 # The states whose issues can run, or start, beside another one: a related link counts there (the orchestrator starts no
 # issue from Backlog, and an issue there gets its links when it comes out)
@@ -107,11 +108,12 @@ def needs_owner(issue: Mapping[str, Any]) -> str:
     return "" if bare.casefold() in EMPTY_NEEDS else text
 
 
-def paths(issue: Mapping[str, Any]) -> list[str]:
-    """The paths of files that the issue's title and text name, documents left out, each once, in order."""
+def paths(issue: Mapping[str, Any], documents: bool = False) -> list[str]:
+    """The paths of files that the issue's title and text name, each once, in order. The documents are left out unless
+    `documents` is true."""
     text = f"{issue.get('title') or ''}\n{issue.get('description') or ''}"
     found = [p for p in PATH.findall(text) if "/" in p or p.rsplit(".", 1)[1] in NAME_ONLY]
-    return list(dict.fromkeys(p for p in found if not p.endswith(DOCUMENT)))
+    return list(dict.fromkeys(p for p in found if documents or not p.endswith(DOCUMENT)))
 
 
 def makes_pull_request(issue: Mapping[str, Any]) -> bool:
@@ -268,7 +270,8 @@ def related_missing(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
 
 def wrong_team(issues: Iterable[Mapping[str, Any]], loop_file: Callable[[str], bool] | None) -> list[Case]:
     """In a product, an issue in Triage or Todo whose text names a file of the loop (`loop_file`: the product's
-    `.workflow/loop-files.txt` names it): a change there is a pull request in the loop's repository, so the issue goes to
+    `.workflow/loop-files.txt` names it; a document counts, as a brief or a skill): a change there is a pull request in the
+    loop's repository, so the issue goes to
     the loop's team (agents/implementer.md "While you work"). Only those two states: a wrong team comes in at the filing,
     and an older issue that names such a file only to put it out of scope would come back at each triage. Whether the
     issue changes the file is the session's judgment. None: the team is the loop's, or its repository is not known."""
@@ -276,7 +279,7 @@ def wrong_team(issues: Iterable[Mapping[str, Any]], loop_file: Callable[[str], b
         return []
     found: list[Case] = []
     for issue in sorted((i for i in issues if i.get("state") in ("Triage", "Todo")), key=number):
-        if own := [p for p in paths(issue) if loop_file(p)]:
+        if own := [p for p in paths(issue, documents=True) if loop_file(p)]:
             files = ", ".join(f"`{p}`" for p in own)
             found.append(case(issue, f"names the loop's files ({files}): when it changes them, file it in the loop's team "
                                      "and cancel it here"))

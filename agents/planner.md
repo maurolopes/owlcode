@@ -221,10 +221,11 @@ harness's own Linear connection: the steps below name the action, not the tool. 
      by such a link and by the Area: it reads no path in a text ("One issue or several");
    - an issue whose text says that it needs another issue first (that issue's code, decision or measurement), with no
      blocked-by link: propose the link. Without it the orchestrator can start the issue before the other one merges;
-   - in a product, an issue in Triage or Todo whose text names a file of the loop (`triage-checks`, with REPO a
-     repository that is not the loop's: the product's `.workflow/loop-files.txt` names the file): when the issue changes
-     that file, propose a new issue in the loop's team (implementer.md "While you work") and the cancel of this one, with
-     a comment that names the new issue. In the loop's team, an issue that names a product (yours);
+   - in a product, an issue in Triage or Todo whose text names a file of the loop, a brief or a skill too
+     (`triage-checks`, with REPO a repository that is not the loop's: the product's `.workflow/loop-files.txt` names the
+     file): when the issue changes that file, propose a new issue in the loop's team (implementer.md "While you work")
+     and the cancel of this one, with a comment that names the new issue. In the loop's team, an issue that names a
+     product (yours);
    - an issue in Todo of size L (`triage-checks`): no run starts it, so propose the split;
    - an issue whose named files contradict its size (more than about ten files, under a size
      below L; files of two areas alone are no finding): list it with the split that the session proposes;

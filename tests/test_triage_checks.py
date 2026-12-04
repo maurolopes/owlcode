@@ -158,10 +158,12 @@ def test_related_missing_wants_a_link_between_issues_that_name_one_file():
 
 def test_wrong_team_lists_an_issue_in_triage_or_todo_that_names_a_file_of_the_loop():
     issues = [issue("ABC-1", "Triage", description="Fix `.github/verdict.py`."), issue("ABC-2", "Todo", description="app/a.py"),
-              issue("ABC-3", "Backlog", description="Out of scope: .github/verdict.py"), issue("ABC-4", "Todo", description="See agents/planner.md")]
-    found = triage.wrong_team(issues, lambda path: path.startswith((".github/", "agents/")))
-    assert keys(found) == ["ABC-1"], "Backlog is out; a document only cites the loop"
+              issue("ABC-3", "Backlog", description="Out of scope: .github/verdict.py and agents/planner.md"),
+              issue("ABC-4", "Todo", description="Change agents/reviewer.md"), issue("ABC-5", "Triage", description="Fix AGENTS.md")]
+    found = triage.wrong_team(issues, lambda path: path.startswith((".github/", "agents/")) or path == "AGENTS.md")
+    assert keys(found) == ["ABC-1", "ABC-4"], "Backlog is out; a brief of the loop counts; a name with no folder needs NAME_ONLY"
     assert found[0]["reason"].startswith("names the loop's files (`.github/verdict.py`)")
+    assert found[1]["reason"].startswith("names the loop's files (`agents/reviewer.md`)")
     assert triage.wrong_team(issues, None) == []
 
 
