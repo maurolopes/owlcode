@@ -1271,7 +1271,7 @@ def test_auto_merge_tries_again_when_the_base_branch_was_modified(tmp_path):
     """A report failed at the auto-merge, since another pull request merged in the same seconds, and
     branch-update queues only a pull request with auto-merge on, so the approved pull request waited with no sign. The step
     tries again on that answer (and on a 5xx, the next test); when every try fails, the label escalated and
-    the issue to Escalated with a comment. Any other refusal fails at once."""
+    the issue to Escalated with a comment. Any other refusal escalates at once (OWL-104)."""
     name = REPORT_MERGE
     step = the_step("report", name)
     assert int(step["env"]["TRIES"]) > 1 and int(step["env"]["WAIT"]) > 0
@@ -1295,11 +1295,11 @@ def test_auto_merge_tries_again_when_the_base_branch_was_modified(tmp_path):
                           {"TRIES": "2", "WAIT": "0"})
     assert run.returncode == 1 and ADD_LABEL in calls and "::notice::" in run.stdout
     assert [c for c in calls if c.startswith("linear ")] == ["linear key-from abc-283-x A title"]
-    # any other refusal fails at once, as before: no second try, no label
-    run, calls = run_step(tmp_path / "other", "report", name, [code, (MERGE, "GraphQL: Pull request is in clean status\n", 1), *view],
+    # any other refusal is not tried again, and escalates at once (OWL-104: it once failed with no sign)
+    run, calls = run_step(tmp_path / "other", "report", name, [code, (MERGE, "GraphQL: Pull request is not mergeable\n", 1), *view],
                           files, fast)
-    assert run.returncode == 1 and calls.count(MERGE) == 1 and ADD_LABEL not in calls
-    assert not any(c.startswith("linear ") for c in calls)
+    assert run.returncode == 1 and calls.count(MERGE) == 1 and ADD_LABEL in calls
+    assert [c for c in calls if c.startswith("linear ")][-1] == "linear state ABC-9 Escalated"
 
 
 UNAVAILABLE = ('non-200 OK status code: 503 Service Unavailable body: "{\\"message\\": \\"No server is currently available to '
