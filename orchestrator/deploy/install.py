@@ -31,7 +31,7 @@ At each start of the Mac it runs one `launchctl bootstrap user/UID /Library/Laun
 kickstart` when the job is loaded already. It never runs the orchestrator in the system domain. For the agents' user of an
 older setup, which has an SSH login, there is no boot job: `install` removes one that is left.
 
-The steps: (0) show the changes to the installed config as one diff: the retired keys that go (`RETIRED`) and the keys that
+The steps: (0) show the changes to the installed config as one diff: the retired keys that go (`RETIRED`), the values that the example owns (`EXAMPLE_VALUES`: `stop_patterns` of each harness) and the keys that
 the example has and the config lacks, (1) print the commits under
 the installed files since the installed version (when that version is no commit of the checkout: the diff of each
 installed file against the checkout's), (2) check the Python, (3) copy the new files to a staging folder and run
@@ -568,6 +568,15 @@ def _drop_key(lines: list[str], table: str, key: str) -> tuple[list[str], list[s
     return lines, []
 
 
+def _replace_key(lines: list[str], table: str, key: str, new: list[str]) -> tuple[list[str], list[str]]:
+    """The lines with the key's own line and the indented comment lines under it replaced by `new`; and the lines that went."""
+    kept, gone = _drop_key(lines, table, key)
+    if not gone:
+        return lines, []
+    at = next(i for i in range(len(lines)) if lines[:i] + lines[i + len(gone):] == kept and lines[i:i + len(gone)] == gone)
+    return kept[:at] + new + kept[at:], gone
+
+
 def _drop_table(lines: list[str], name: str) -> tuple[list[str], list[str]]:
     """The lines without the table and the tables inside it; and the lines that went. The blank lines and the comment lines
     at the end of the table's block stay: the example's habit puts the comment of a table above its header."""
@@ -651,23 +660,69 @@ def retire_keys(installed: str) -> tuple[str, list[str], int]:
     return text, shown, count
 
 
+# The keys that are the example's, not the owner's choice: when the installed value differs, the install puts the
+# example's value in the diff and applies it on the same yes. (table prefix, key, why). An owner's choice (the user, the
+# paths, the models, `session_host`) never goes here: it stays as the owner set it (`different_values` lists it).
+EXAMPLE_VALUES = (
+    ("harnesses.", "stop_patterns", "the measured error texts of a harness, no choice: a new pair needs the install"),
+)
+
+
+def sync_example_values(example: str, text: str) -> tuple[str, list[str], int]:
+    """The text with each key of `EXAMPLE_VALUES` set to the example's value (its own line and the indented comment
+    lines under it), the diff lines that show each change, and the number of changes. A key that the config lacks is
+    no change here (`missing_keys` adds it). The result is parsed again, and only these values differ: else nothing is
+    written."""
+    try:
+        want, have = tomllib.loads(example), tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise Refused(f"cannot read the installed config as TOML ({e})") from None
+    blocks = example_blocks(example)
+    lines = text.splitlines()
+    shown: list[str] = []
+    names: list[str] = []
+    count = 0
+    for table, keys in blocks.items():
+        for prefix, key, why in EXAMPLE_VALUES:
+            a, b = _section(want, table), _section(have, table)
+            if not table.startswith(prefix) or key not in keys or key not in b or a[key] == b[key]:
+                continue
+            lines, old = _replace_key(lines, table, key, keys[key])
+            b[key] = a[key]
+            shown += _note(old[:1], "-", f"example's value: {why}") + [f"-{line}" for line in old[1:]]
+            shown += [f"+{line}" for line in keys[key]]
+            names.append(f"[{table}] {key}")
+            count += 1
+    out = "\n".join(lines) + "\n" if count else text
+    try:
+        ok = not count or tomllib.loads(out) == have
+    except tomllib.TOMLDecodeError:
+        ok = False
+    if not ok:
+        raise Refused("cannot change the values safely (a value on many lines): nothing was written. Set these keys by "
+                      f"hand as orchestrator/orchestrator.example.toml has them: {', '.join(names)}")
+    return out, shown, count
+
+
 def plan_config(svc: Service, checkout: Path, out: Callable[[str], None]) -> tuple[str, str]:
     """Print the changes that the install makes to the installed config, as one diff: each retired
-    key that goes (`retire_keys`), then each key that the example has and the config lacks. Returns the config text with the
+    key that goes (`retire_keys`), each value of `EXAMPLE_VALUES` that differs (`sync_example_values`), then each key that the example has and the config lacks. Returns the config text with the
     changes and their summary ("" when nothing changes, and the text is the installed one). It writes nothing: the install
-    writes the text after its yes. A value that is not retired is never changed."""
+    writes the text after its yes. A value that is neither retired nor in `EXAMPLE_VALUES` is never changed."""
     try:
         example = (checkout / "orchestrator" / "orchestrator.example.toml").read_text()
         installed = svc.config.read_text()
     except OSError as e:
         raise Refused(f"cannot read a config file ({e})") from None
     base, shown, retired = retire_keys(installed)
+    base, synced, changed = sync_example_values(example, base)
+    shown += synced
     differ = different_values(example, base)
     if differ:
         out("Values that differ from the example (kept: change one by hand when you want to):\n" + "\n".join(differ))
     missing = missing_keys(example, base)
     count = sum(len(keys) for keys in missing.values())
-    if not retired and not count:
+    if not retired and not changed and not count:
         return installed, ""
     for table, keys in missing.items():
         where = f"[{table}]" if table else "the top of the file"
@@ -685,6 +740,7 @@ def plan_config(svc: Service, checkout: Path, out: Callable[[str], None]) -> tup
                       f"Add these keys to {svc.config} by hand, each with its whole value as "
                       f"orchestrator/orchestrator.example.toml has it: {names}")
     parts = ([f"change {retired} retired key{'s' if retired != 1 else ''}"] if retired else []) + \
+            ([f"set {changed} value{'s' if changed != 1 else ''} to the example's"] if changed else []) + \
             ([f"add {count} key{'s' if count != 1 else ''}"] if count else [])
     return text, " and ".join(parts)
 

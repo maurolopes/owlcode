@@ -193,3 +193,9 @@ session; for the orchestrator's own user, the boot job loads it after a restart)
 `deploy/install.py` (a key or a whole table; a retired value goes into `RENAMED`), and the refusal's message names
 `owlcode install` as the fix. The install then removes the key from root's config, shows the edit with the new keys as one diff and
 applies it on the same yes. No README line asks the owner to edit the config by hand before an install.
+
+**Values that the example owns.** `EXAMPLE_VALUES` in `deploy/install.py` lists the keys that are no choice of the owner
+(only `stop_patterns` of each `[harnesses.NAME]` table today: the measured error texts of a harness, so a new pair
+reaches an installed config only through the install). When the installed value differs, the install puts the example's
+value in the same diff and applies it on the same yes; the line "Values that differ" no longer lists it. A key that is an
+owner's choice (the user, the paths, the models, `session_host`) never goes on that list.
