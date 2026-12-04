@@ -2405,7 +2405,9 @@ def test_check_a_stale_round_fails() -> None:
     code, said = check(probes(state=state_at("2026-11-10T11:56:59Z")))  # 3 min 1 s: more than three periods of 60 s
     assert code == 1 and "FAIL the service: no round since 2026-11-10T11:56:59Z" in said
     assert check(probes(state=state_at("2026-11-10T11:57:00Z")))[0] == 0
-    assert check(probes(state=state_at("2026-11-10T11:00:00Z", failed="2026-11-10T11:59:00Z")))[0] == 0  # a failed round polled too
+    code, said = check(probes(state=state_at("2026-11-10T11:00:00Z", failed="2026-11-10T11:59:00Z")))
+    assert "ok   the service: last round at 2026-11-10T11:59:00Z" in said  # a failed round polled too: the service runs
+    assert code == 1 and "FAIL ABC: no round passed for 60 min; the last error: OSError" in said  # but the team's last passed round is old (OWL-113)
 
 
 def test_check_reads_the_round_time_that_a_round_writes_to_the_state_file(tmp_path: Path) -> None:
@@ -6937,3 +6939,212 @@ def test_the_round_start_mark_survives_a_bad_state_file_and_a_failed_write(tmp_p
     assert orch.round_once(CFG, reads_of([], []), state_file=tmp_path / "none" / "state.json") is True
     (tmp_path / "file").write_text("")
     assert orch.round_once(CFG, reads_of([], []), state_file=tmp_path / "file" / "state.json") is False  # the end write reports it
+
+
+# -- OWL-113: a team whose rounds fail ---------------------------------------------------------------------------
+
+class AlertWrites:
+    """The alert writes of one team: the issues made and the comments with their moves."""
+
+    def __init__(self) -> None:
+        self.made: list[tuple[str, str]] = []
+        self.closed: list[tuple[str, str]] = []
+        self.moved: list[str] = []
+        self.fail = False
+        self.move_fails = False
+
+    def writes(self) -> Any:
+        def alert(title: str, body: str) -> str:
+            if self.fail:
+                raise RuntimeError("Linear did not answer")
+            self.made.append((title, body))
+            return f"ABC-{900 + len(self.made)}"
+
+        def comment(key: str, body: str) -> None:
+            self.closed.append((key, body))
+
+        def done(key: str) -> None:
+            if self.move_fails:
+                raise RuntimeError("Linear did not answer")
+            self.moved.append(key)
+        return orch.Writes(label=lambda n, name: None, comment=lambda k, b: None, move=lambda k, s: None, alert=alert,
+                           alert_comment=comment, alert_done=done)
+
+
+def alert_team(tmp_path: Path, alerts: AlertWrites, clock: Clock, failing: list[Any]) -> Any:
+    """A team whose reads raise the error at the end of `failing` (an exception) or give no issue (None)."""
+    def issues() -> list[dict[str, Any]]:
+        if failing[-1] is not None:
+            raise failing[-1]
+        return []
+    cfg = fix_cfg(tmp_path, alert_failed_rounds=15)
+    return orch.Team(cfg, orch.Reads(issues=issues, prs=lambda: []), orch.Runner(cfg, FakeHost(), alerts.writes(), clock))
+
+
+def alert_rounds(team: Any, clock: Clock, state: Path, count: int) -> list[str]:
+    said: list[str] = []
+    for _ in range(count):
+        orch.round_all([team], said.append, dry=False, state_file=state)
+        clock.now += 60
+    return said
+
+
+def test_a_team_gets_one_issue_after_fifteen_failed_rounds_and_not_after_fourteen(tmp_path: Path) -> None:
+    alerts, clock, failing, state = AlertWrites(), Clock(), [RuntimeError("gh pr list failed: HTTP 401 token abc")], tmp_path / "s.json"
+    team = alert_team(tmp_path, alerts, clock, failing)
+    alert_rounds(team, clock, state, 14)
+    assert alerts.made == []
+    alert_rounds(team, clock, state, 1)
+    assert [title for title, _ in alerts.made] == ["The orchestrator's rounds fail: RuntimeError: gh pr list failed"]
+    body = alerts.made[0][1]
+    assert "First failed round: 2026-11-02T10:00:00Z" in body and "HTTP 401" in body and "owlcode check" in body and "step 8" in body
+    alert_rounds(team, clock, state, 20)
+    assert len(alerts.made) == 1  # one issue for one kind of error, whatever the count
+
+
+def test_the_issue_is_kept_across_a_restart_and_a_new_error_kind_makes_a_second_issue(tmp_path: Path) -> None:
+    alerts, clock, failing, state = AlertWrites(), Clock(), [RuntimeError("gh pr list failed: A")], tmp_path / "s.json"
+    alert_rounds(alert_team(tmp_path, alerts, clock, failing), clock, state, 15)
+    assert len(alerts.made) == 1
+    restarted = alert_team(tmp_path, alerts, clock, failing)  # a new process reads the state file back
+    alert_rounds(restarted, clock, state, 3)
+    assert len(alerts.made) == 1
+    failing.append(RuntimeError("gh pr list failed: B, a new token xyz"))  # same kind: the words before the colon
+    alert_rounds(restarted, clock, state, 1)
+    assert len(alerts.made) == 1
+    failing.append(OSError("down"))  # another type: another issue
+    alert_rounds(restarted, clock, state, 1)
+    assert [t for t, _ in alerts.made] == ["The orchestrator's rounds fail: RuntimeError: gh pr list failed", "The orchestrator's rounds fail: OSError: down"]
+
+
+def test_the_first_passed_round_comments_and_closes_each_issue(tmp_path: Path) -> None:
+    alerts, clock, failing, state = AlertWrites(), Clock(), [RuntimeError("gh pr list failed: A")], tmp_path / "s.json"
+    team = alert_team(tmp_path, alerts, clock, failing)
+    alert_rounds(team, clock, state, 17)
+    failing.append(None)
+    alert_rounds(team, clock, state, 1)
+    assert alerts.closed == [("ABC-901", "Rounds pass again since 2026-11-02T10:17:00Z, after 17 failed rounds.")]
+    assert alerts.moved == ["ABC-901"]
+    alert_rounds(team, clock, state, 2)
+    assert len(alerts.closed) == 1 and "streak" not in json.loads(state.read_text()) and "alerts" not in json.loads(state.read_text())
+
+
+def test_a_failed_alert_write_logs_one_line_and_tries_again_and_a_dry_run_writes_nothing(tmp_path: Path) -> None:
+    alerts, clock, failing, state = AlertWrites(), Clock(), [RuntimeError("gh pr list failed: A")], tmp_path / "s.json"
+    team = alert_team(tmp_path, alerts, clock, failing)
+    alerts.fail = True
+    said = alert_rounds(team, clock, state, 16)
+    assert [line for line in said if "alert not written" in line] == ["alert not written (ABC): RuntimeError"] * 2
+    alerts.fail = False
+    alert_rounds(team, clock, state, 1)
+    assert len(alerts.made) == 1
+    dry_alerts, dry_failing = AlertWrites(), [RuntimeError("gh pr list failed: A")]
+    dry = alert_team(tmp_path, dry_alerts, clock, dry_failing)
+    for _ in range(20):
+        orch.round_all([dry], lambda line: None, dry=True, state_file=tmp_path / "dry.json")
+    assert dry_alerts.made == [] and json.loads((tmp_path / "dry.json").read_text())["streak"]["count"] == 20
+
+
+def test_a_team_s_failure_makes_no_issue_in_another_team(tmp_path: Path) -> None:
+    alerts, other, clock, state = AlertWrites(), AlertWrites(), Clock(), tmp_path / "s.json"
+    bad = alert_team(tmp_path, alerts, clock, [OSError("down")])
+    good = alert_team(tmp_path, other, clock, [None])
+    good = orch.Team(dataclasses.replace(good.cfg, team="XYZ"), good.reads, good.runner)
+    for _ in range(16):
+        orch.round_all([bad, good], lambda line: None, dry=False, state_file=state)
+        clock.now += 60
+    assert len(alerts.made) == 1 and other.made == []
+    written = json.loads(state.read_text())
+    assert "alerts" in written and "alerts" not in written["others"][0]
+
+
+def test_the_check_shows_a_line_for_each_team_with_a_passed_round_an_old_round_and_none() -> None:
+    cfgs = [dataclasses.replace(CFG, team="ABC"), dataclasses.replace(CFG, team="XYZ"), dataclasses.replace(CFG, team="DEF")]
+    long_error = "RuntimeError: gh pr list failed: " + "x" * 300
+    state = json.dumps({
+        "team": "ABC", "time": "2026-11-02T10:59:00Z",
+        "others": [{"team": "XYZ", "time": "2026-11-02T10:15:00Z", "failed": {"time": "2026-11-02T11:00:00Z", "error": "RuntimeError", "message": long_error}},
+                   {"team": "DEF", "time": None, "failed": {"time": "2026-11-02T11:00:00Z", "error": "MissingKey", "message": "MissingKey: no key"}}]})
+    now = orch._utc("2026-11-02T11:00:00Z", "%Y-%m-%dT%H:%M:%SZ")
+    lines = orch.check_teams(state, now, cfgs)
+    assert lines[0] == ("ok", "ABC: last round passed 1 min ago")
+    assert lines[1] == ("FAIL", f"XYZ: no round passed for 45 min; the last error: {long_error[:200]}")
+    assert lines[2] == ("FAIL", "DEF: no round passed yet; the last error: MissingKey: no key")
+    assert orch.check_teams(None, now, cfgs) == [] and orch.check_teams("[]", now, cfgs) == []
+
+
+def test_a_failed_move_to_done_does_not_comment_again(tmp_path: Path) -> None:
+    alerts, clock, failing, state = AlertWrites(), Clock(), [RuntimeError("gh pr list failed: A")], tmp_path / "s.json"
+    team = alert_team(tmp_path, alerts, clock, failing)
+    alert_rounds(team, clock, state, 15)
+    failing.append(None)
+    alerts.move_fails = True
+    said = alert_rounds(team, clock, state, 3)
+    assert len(alerts.closed) == 1 and alerts.moved == [] and sum("alert not closed" in line for line in said) == 3
+    alerts.move_fails = False
+    alert_rounds(team, clock, state, 1)
+    assert len(alerts.closed) == 1 and alerts.moved == ["ABC-901"]
+
+
+def test_a_restart_keeps_the_last_passed_round_s_time_in_the_failed_entry(tmp_path: Path) -> None:
+    alerts, clock, state = AlertWrites(), Clock(), tmp_path / "s.json"
+    failing: list[Any] = [None]
+    alert_rounds(alert_team(tmp_path, alerts, clock, failing), clock, state, 1)
+    passed = json.loads(state.read_text())["time"]
+    failing.append(OSError("down"))
+    alert_rounds(alert_team(tmp_path, alerts, clock, failing), clock, state, 1)  # a new process: no plan in memory
+    assert json.loads(state.read_text())["time"] == passed
+
+
+class FakeApi:
+    """The Linear client's calls that the alert writers make."""
+
+    def __init__(self, labels: tuple[str, ...]) -> None:
+        self.labels = labels
+        self.calls: list[tuple[Any, ...]] = []
+
+    def label_ids(self, team: str, names: list[str]) -> list[str]:
+        if not all(n in self.labels for n in names):
+            raise RuntimeError("no label")
+        return ["id"] * len(names)
+
+    def create(self, *args: Any, **kwargs: Any) -> dict[str, str]:
+        self.calls.append(("create", args, kwargs))
+        return {"identifier": "ABC-77", "url": "u"}
+
+    def team(self, key: str) -> dict[str, Any]:
+        return {"states": [{"name": "Canceled", "type": "canceled"}, {"name": "Done", "type": "completed"}]}
+
+    def move(self, key: str, state: str) -> None:
+        self.calls.append(("move", key, state))
+
+
+def test_the_alert_issue_is_in_triage_urgent_with_no_size_and_the_area_label_only_when_the_team_has_it() -> None:
+    cfg = dataclasses.replace(CFG, team="ABC")
+    for labels, want in (((cfg.halt_notice_area,), ["hands-off", cfg.halt_notice_area]), ((), ["hands-off"])):
+        api = FakeApi(labels)
+        assert orch.alert_issue(cfg, api, "T", "B") == "ABC-77"
+        assert api.calls == [("create", ("ABC", "T", "B", want, None, "urgent"), {"assignee": "me"})]  # state None: Triage; no size
+
+
+def test_the_alert_move_goes_to_the_done_state_that_the_config_closes() -> None:
+    cfg = dataclasses.replace(CFG, team="ABC")
+    api = FakeApi(())
+    orch.alert_done(cfg, api, "ABC-77")
+    assert api.calls == [("move", "ABC-77", "Done")]
+
+
+def test_the_alert_text_gives_the_steps_of_the_errors_kind() -> None:
+    gh = orch.alert_body("RuntimeError: gh pr list failed", "RuntimeError: gh pr list failed: HTTP 401", "T0", 15, 60)
+    assert "step 8" in gh and "owlcode check" in gh and "First failed round: T0" in gh and "HTTP 401" in gh
+    other = orch.alert_body("OSError: down", "OSError: down", "T0", 15, 60)
+    assert "owlcode watch --once" in other and "step 8" not in other
+
+
+def test_a_malformed_state_file_makes_a_round_that_returns(tmp_path: Path) -> None:
+    for text in ('{"others": [1]}', '{"others": 5}', '{"streak": {"first": "x"}}', '{"streak": {"count": "n", "first": 1}, "alerts": 3}', "[]"):
+        alerts, clock, state = AlertWrites(), Clock(), tmp_path / "s.json"
+        state.write_text(text)
+        team = alert_team(tmp_path, alerts, clock, [OSError("down")])
+        assert orch.round_all([team], lambda line: None, dry=False, state_file=state) is False
+        assert json.loads(state.read_text())["streak"]["count"] == 1
