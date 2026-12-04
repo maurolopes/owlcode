@@ -3026,7 +3026,8 @@ class Writes:
     close: Callable[[int, str], None] | None = None  # (number, comment); None: no pull request closes
     notice: Callable[[str | None, float], None] | None = None
     alert: Callable[[str, str], str] | None = None  # (title, body) -> the key of the issue in the failing team
-    alert_done: Callable[[str, str], None] | None = None  # (key, comment): the comment, then the move to Done
+    alert_comment: Callable[[str, str], None] | None = None  # (key, comment) on an alert issue
+    alert_done: Callable[[str], None] | None = None  # the move of an alert issue to the team's Done state
 
 
 class MissingKey(RuntimeError):
@@ -3066,7 +3067,8 @@ def real_writes(cfg: Config) -> Writes:
                   move=lambda key, state: linear_api(cfg).move(key, state), close=close,
                   notice=lambda cause, at: halt_notice(cfg, linear_api(cfg), cause, at),
                   alert=lambda title, body: alert_issue(cfg, linear_api(cfg), title, body),
-                  alert_done=lambda key, body: alert_done(cfg, linear_api(cfg), key, body))
+                  alert_comment=lambda key, body: linear_api(cfg).comment(key, body),
+                  alert_done=lambda key: alert_done(cfg, linear_api(cfg), key))
 
 
 def alert_issue(cfg: Config, api: Any, title: str, body: str) -> str:
@@ -3081,9 +3083,8 @@ def alert_issue(cfg: Config, api: Any, title: str, body: str) -> str:
     return str(api.create(cfg.team, title, body, labels, None, "urgent", assignee="me")["identifier"])
 
 
-def alert_done(cfg: Config, api: Any, key: str, body: str) -> None:
-    """The end of an alert: one comment, then the move to the team's Done state."""
-    api.comment(key, body)
+def alert_done(cfg: Config, api: Any, key: str) -> None:
+    """The end of an alert: the move to the team's Done state (the comment comes first, `alert_step`)."""
     done = next(s["name"] for s in api.team(cfg.team)["states"] if s["type"] == "completed" and s["name"] in cfg.closed_states)
     api.move(key, done)
 
@@ -3517,6 +3518,7 @@ class Runner:
     prestart: Callable[[], Sequence[Line]] = field(default=lambda: [])  # the setup preflight before a start
     streak: dict[str, Any] = field(default_factory=dict)  # failed rounds in a row: {"first": time, "count": n}; empty after a passed round
     alerts: dict[str, dict[str, Any]] = field(default_factory=dict)  # error kind -> {"issue": key, "count": n}: the open alert issues
+    passed_at: str | None = None  # the time of the last passed round that the state file held at the start: a failed round keeps it
     alerts_read: bool = False  # `restore_alerts` read the state file's streak and alerts
     stops: Stops = field(default_factory=Stops)  # the stop and its one retry, shared by every team's Runner
 
@@ -5152,10 +5154,13 @@ def alert_step(team: Team, ok: bool, text: str, stamp: str, dry: bool, emit: Cal
     if ok:
         runner.streak = {}
         for kind, held in list(runner.alerts.items()):
-            if dry or writes is None or writes.alert_done is None:
+            if dry or writes is None or writes.alert_done is None or writes.alert_comment is None:
                 continue
             try:
-                writes.alert_done(held["issue"], f"Rounds pass again since {stamp}, after {held['count']} failed rounds.")
+                if not held.get("commented"):  # a move that failed after the comment does not comment again
+                    writes.alert_comment(held["issue"], f"Rounds pass again since {stamp}, after {held['count']} failed rounds.")
+                    held["commented"] = True
+                writes.alert_done(held["issue"])
             except Exception as e:  # Linear fails: the alert stays and the next round tries again
                 emit(f"alert not closed ({cfg.team}, {held['issue']}): {type(e).__name__}")
             else:
@@ -5195,6 +5200,7 @@ def restore_alerts(path: Path, teams: Sequence[Team]) -> None:
         for name, entry in entries:
             if name == team.cfg.team and isinstance(entry, dict):
                 streak, alerts = entry.get("streak"), entry.get("alerts")
+                team.runner.passed_at = entry["time"] if isinstance(entry.get("time"), str) else None
                 team.runner.streak = dict(streak) if isinstance(streak, dict) else {}
                 team.runner.alerts = {k: dict(v) for k, v in alerts.items() if isinstance(v, dict) and "issue" in v} \
                     if isinstance(alerts, dict) else {}
@@ -5214,7 +5220,7 @@ def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes:
     except Exception as e:  # a failed read or write must never end the process: the next round tries again
         emit(f"{stamp} round failed: {type(e).__name__}: {e}" if not header else f"{stamp} round failed ({cfg.team}): {type(e).__name__}: {e}")
         runner.shown, runner.said_at = None, now  # the next good round prints in full
-        empty = {"version": PLAN_VERSION, "time": None, "poll_seconds": cfg.poll_seconds}
+        empty = {"version": PLAN_VERSION, "time": runner.passed_at, "poll_seconds": cfg.poll_seconds}  # passed_at: a restart's last passed round
         text = f"{type(e).__name__}: {' '.join(str(e).split())}"[:ERROR_TEXT]
         alert_step(team, False, text, stamp, dry, emit)
         return {**(runner.last or empty), "failed": {"time": stamp, "error": type(e).__name__, "message": text},
