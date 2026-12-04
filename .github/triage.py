@@ -24,9 +24,9 @@ FAST_LANE = "fast-lane"
 QUESTION = "Question:"
 FAST_SIZES = ("XS", "S")
 STALE_PUSH = timedelta(hours=24)
-# A path of a file in an issue's text: folders and a name with an extension (`tracker/boards.py`, `.github/triage.py`,
+# A path of a file in an issue's text: folders and a name with an extension (`app/store.py`, `.github/triage.py`,
 # `web/src/app.test.ts`: a name may hold more dots before the extension). A
-# URL's host is no start (the character before it is `/`), and a folder alone (`tracker/web/`) is no file. A name with no
+# URL's host is no start (the character before it is `/`), and a folder alone (`app/web/`) is no file. A name with no
 # folder counts only with an extension of `NAME_ONLY` (`mise.toml`): else "e.g." and "3.11" would be files.
 PATH = re.compile(r"(?<![\w./:@-])((?:\.?[\w-]+/)*\.?[\w-]+(?:\.[\w-]+)*\.[A-Za-z][A-Za-z0-9]{0,4})(?![\w/-])")
 NAME_ONLY = ("py", "ts", "tsx", "js", "mjs", "cjs", "json", "toml", "yaml", "yml", "sh", "typ", "css", "html", "txt", "lock", "sql")

@@ -128,10 +128,10 @@ def test_fast_lane_broken_checks_the_rules_that_data_can_check():
 
 
 def test_paths_reads_files_and_leaves_out_documents_folders_urls_and_numbers():
-    text = ("Change `tracker/boards.py` and tests/test_boards.py, then mise.toml. See agents/README.md, the folder "
-            "tracker/web/, https://example.com/a/b.html, e.g. Python 3.11 and a gap of 0.005; .github/triage.py.")
+    text = ("Change `app/store.py` and tests/test_store.py, then mise.toml. See agents/README.md, the folder "
+            "app/web/, https://example.com/a/b.html, e.g. Python 3.11 and a gap of 0.005; .github/triage.py.")
     assert triage.paths(issue("ABC-1", "Todo", description=text)) == [
-        "tracker/boards.py", "tests/test_boards.py", "mise.toml", ".github/triage.py"]
+        "app/store.py", "tests/test_store.py", "mise.toml", ".github/triage.py"]
     assert triage.paths(issue("ABC-2", "Todo", title="Fix x/y.py", description="x/y.py again")) == ["x/y.py"]
     dotted = "Change web/src/app.test.ts, vite.config.ts and docs/notes.v2.md."
     assert triage.paths(issue("ABC-3", "Todo", description=dotted)) == ["web/src/app.test.ts", "vite.config.ts"], (
@@ -157,7 +157,7 @@ def test_related_missing_wants_a_link_between_issues_that_name_one_file():
 
 
 def test_wrong_team_lists_an_issue_in_triage_or_todo_that_names_a_file_of_the_loop():
-    issues = [issue("ABC-1", "Triage", description="Fix `.github/verdict.py`."), issue("ABC-2", "Todo", description="tracker/a.py"),
+    issues = [issue("ABC-1", "Triage", description="Fix `.github/verdict.py`."), issue("ABC-2", "Todo", description="app/a.py"),
               issue("ABC-3", "Backlog", description="Out of scope: .github/verdict.py"), issue("ABC-4", "Todo", description="See agents/planner.md")]
     found = triage.wrong_team(issues, lambda path: path.startswith((".github/", "agents/")))
     assert keys(found) == ["ABC-1"], "Backlog is out; a document only cites the loop"
@@ -181,7 +181,7 @@ def test_loop_files_reads_the_products_list_only_for_a_team_that_is_not_the_loop
     listed_file = linear.loop_files(tmp_path, "acme/product")
     assert listed_file is not None
     assert listed_file(".github/verdict.py") and listed_file("agents/x/y.md")
-    assert not listed_file(".github/own.py") and not listed_file("tracker/a.py")
+    assert not listed_file(".github/own.py") and not listed_file("app/a.py")
     assert linear.loop_files(tmp_path, "ACME/loop") is None, "the loop's team"
     assert linear.loop_files(tmp_path, None) is None, "no repository and no origin: the team is not known"
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
