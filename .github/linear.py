@@ -52,7 +52,9 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
                                                                triage", step 3; .github/triage.py): every issue in Triage in
                                                                full, and the cases of each check over every open issue, with
                                                                each issue's relations read to the last page; the open pull
-                                                               requests come from `gh` (each with its last commit); it only reads
+                                                               requests come from `gh` (each with its last commit); in a
+                                                               product, with --repo of a team that is not the loop's, it also
+                                                               lists the issues that name a file of the loop; it only reads
     python3 .github/linear.py triage-set KEY [--priority urgent|high|medium|low] [--size XS|S|M|L]
                                                                the priority and size of an issue in Triage; refused in any
                                                                other state (the triage: agents/planner.md)
@@ -287,6 +289,35 @@ def started(issue: Mapping[str, Any]) -> bool:
 def linked(links: list[tuple[str, dict[str, Any]]], kind: str) -> list[dict[str, str]]:
     """The other issues of the relations of one type ("blocks", "related", "duplicate"), each with its state."""
     return [{"key": other["identifier"], "state": other["state"]["name"]} for t, other in links if t == kind]
+
+
+def checkout_repo(root: Path) -> str | None:
+    """OWNER/NAME of the checkout's `origin` remote (`git@github.com:o/n.git`, `https://github.com/o/n`), or None."""
+    got = subprocess.run(["git", "-C", str(root), "remote", "get-url", "origin"], capture_output=True, text=True, check=False)
+    found = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/*$", got.stdout.strip()) if got.returncode == 0 else None
+    return found.group(1) if found else None
+
+
+def loop_files(root: Path, repo: str | None) -> Callable[[str], bool] | None:
+    """Whether `.workflow/loop-files.txt` names a path, in a product (`root` holds `.workflow/loop.toml`) and for a team
+    whose repository (`repo`; with none, the checkout's, as `gh` takes it for the pull requests) is not the loop's one
+    that the pin names; None otherwise: in the loop's own repository, for the loop's team, or with no repository known.
+    The match is `.workflow/loop_sync.py`'s, the product's copy."""
+    pin, listing, sync = (root / ".workflow" / name for name in ("loop.toml", "loop-files.txt", "loop_sync.py"))
+    if not (pin.is_file() and listing.is_file() and sync.is_file()):
+        return None
+    repo = repo or checkout_repo(root)
+    if not repo:
+        return None
+    loop = re.search(r'^\s*repository\s*=\s*"([^"]*)"', pin.read_text(), re.MULTILINE)
+    if not loop or loop.group(1).casefold() == repo.casefold():
+        return None
+    spec = importlib.util.spec_from_file_location("workflow_loop_sync", sync)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    text = listing.read_text()
+    return lambda path: bool(module.listed_path(path, text))
 
 
 def load_triage() -> ModuleType:
@@ -775,20 +806,18 @@ class Linear:
         moves = [str(n["createdAt"]) for n in found.get("history", {}).get("nodes", []) if (n.get("toState") or {}).get("name") == state]
         return max(moves) if moves else None
 
-    def triage_checks(self, team_key: str, pulls: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-        """The report of .github/triage.py over every open issue of the team, each read in full (`issues`), with when each
-        issue in Escalated entered it (one request each); `closed` is the team's completed, canceled and duplicate states
-        (a state Duplicate has the type `duplicate`, which `issues` reads as open), so a blocker in any of them is closed,
-        and an issue in one of them is not checked; `canceled` is the states of type `canceled`. Reads only."""
+    def triage_checks(self, team_key: str, pulls: Sequence[Mapping[str, Any]],
+                      loop_file: Callable[[str], bool] | None = None) -> dict[str, Any]:
+        """The report of .github/triage.py over every open issue of the team, each read in full (`issues`); `closed` is the
+        team's completed, canceled and duplicate states (a state Duplicate has the type `duplicate`, which `issues` reads
+        as open), so a blocker in any of them is closed, and an issue in one of them is not checked; `canceled` is the
+        states of type `canceled`; `loop_file` is `loop_files`'s. Reads only."""
         triage = load_triage()
         states = self.team(team_key)["states"]
         closed = [str(s["name"]) for s in states if s.get("type") in ("completed", "canceled", "duplicate")]
         canceled = [str(s["name"]) for s in states if s.get("type") == "canceled"]
         issues = [issue for issue in self.issues(team_key, []) if issue["state"] not in closed]
-        for issue in issues:
-            if issue["state"] == ESCALATED:
-                issue["since"] = self.entered(issue["identifier"], ESCALATED) or issue["created"]
-        found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled)
+        found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file)
         return found
 
     def triage_set(self, key: str, priority: str | None, size: str | None) -> None:
@@ -1037,7 +1066,8 @@ def run(argv: list[str], post: Post | None = None, environ: Mapping[str, str] | 
         elif args.command == "list":
             print(json.dumps(api.issues(args.team.upper(), list(args.state), args.since, list(args.key), args.updated_since), indent=2))
         elif args.command == "triage-checks":
-            print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo)), indent=2))
+            loop_file = loop_files(Path(__file__).resolve().parents[1], args.repo)
+            print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo), loop_file), indent=2))
         elif args.command == "triage-set":
             api.triage_set(args.key, args.priority, args.size)
             print("set")

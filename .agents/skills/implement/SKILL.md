@@ -1,13 +1,13 @@
 ---
 name: implement
-description: Implement one Linear issue, of any team of AGENTS.md "The teams", as agents/implementer.md says, from Todo to an approved pull request, or resume its fix round; with an Area's line of keys, one issue after another. With no key, show the table of the issues that can start now (agents/README.md "What can start now"), one table per team. Use when the owner says "/implement ABC-12", "implement ABC-3", "what can I start?".
+description: Implement one Linear issue, of any team of AGENTS.md "The teams", as agents/implementer.md says, from Todo to an approved pull request, or resume its fix round; with several keys, one issue after another. With no key, show the table of the issues that can start now (agents/README.md "What can start now"), one table per team. Use when the owner says "/implement ABC-12", "implement ABC-3", "what can I start?".
 ---
 
 # Implement an issue
 
 The rules are in `agents/` for any harness; this file only says when to use them. The argument is an issue key such as
-`ABC-37`, or an Area's line of keys (`ABC-469, ABC-468`: agents/README.md "What can start now"). With a line, take
-the keys one after another, in the line's order, each as "With a key" says, to its end before the next: one issue, one
+`ABC-37`, or several keys (`ABC-469, ABC-468`). With several, take
+the keys one after another, in their order, each as "With a key" says, to its end before the next: one issue, one
 worktree, one branch, one pull request. A key that cannot start is skipped with its reason; go on with the next.
 
 The orchestrator starts a run with `/implement KEY start TOKEN`. The TOKEN is no part of the key: it is the run's own start
@@ -33,12 +33,11 @@ size (`python3 .github/linear.py list TEAM --state Todo --state "In Progress" --
 open --limit 500`, the key in the branch's name: without `--limit`, gh reads 30 at most): it holds its area like one in In Review ("waits for KEY"). For an issue in In
 Progress, read its pull request (`gh pr view N -R REPO --json isDraft,reviews,statusCheckRollup`). A row that can start as a
 draft stack says "stacks on KEY" in "Runs with", with the blocker's key. A blocker in another team counts like any
-other: an issue waits for it until it is Done. Under each table, show the
-line of each Area, in a code block, as "What can start now" defines it. Under the last one, one line: `N pull requests and M
+other: an issue waits for it until it is Done. Under the last table, one line: `N pull requests and M
 issues wait on you: /queue`, with N the open pull requests that the skill `queue` reads in its steps 1 and 2 (the label
 `escalated`, or the comment "Ready to merge. It changes a workflow file" with no auto-merge) and M the issues in
-Escalated with no such pull request, all teams counted. Then stop: the owner starts each issue with
-`/implement KEY`, or pastes an Area's line into that Area's session.
+Escalated with no such pull request, all teams counted. Then stop: the orchestrator starts the issues in Todo, and the
+owner can start one by hand with `/implement KEY`.
 
 ## With a key
 
