@@ -4,7 +4,7 @@
     owlcode            print the list of commands
     owlcode COMMAND [ARGUMENT ...]
 
-Each command but `version` runs the script that its mise task ran before, through `.workflow/approved_run.py`, so the launcher still
+Each command but `version`, `watch`, `models-check` and `github-setup` (below) runs the script that its mise task ran before, through `.workflow/approved_run.py`, so the launcher still
 shows what changed in a guarded file since the owner's last yes. This file only maps a command to a script and its
 arguments, and runs it from this checkout. Put the checkout's `bin` on the PATH (README.md).
 
