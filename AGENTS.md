@@ -149,7 +149,8 @@ model and the effort are the orchestrator's settings, never part of a rule.
   run then moves the issue to Escalated and stops. The owner's calls: anything DECISIONS.md holds or would hold, a
   product or design choice, a change of scope, a cost or security trade-off, and two issues or pull requests that disagree.
 - **Work found on the way is a new issue, never a wider pull request.** A task that must come first is created, the
-  current issue is linked as blocked by it and goes back to Todo, and the run stops. Anything else is created with its
+  current issue is linked as blocked by it and goes back to Todo, and the run stops (a product's issue that needs a change in
+  the loop's files links nothing: it waits in Backlog with a trigger line, agents/README.md "Setting up a product"). Anything else is created with its
   first line `Found in KEY` (a product's run that files in the loop's team writes `From: a product's run, DATE` instead:
   agents/planner.md "The issue") and its one Area label (`follow-up` is the reviewer's label: agents/README.md "Follow-ups").
   A new issue never holds an open choice: the choice is a `Question:` issue in Escalated, assigned to the owner, that

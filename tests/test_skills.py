@@ -121,3 +121,12 @@ def test_the_found_in_line_names_the_loop_team_exception():
     for path in ("AGENTS.md", "agents/README.md"):
         text = " ".join((REAL_REPO / path).read_text().split())
         assert exception in text, f"{path} lacks the exception to the `Found in KEY` line"
+
+
+def test_the_no_link_steps_of_a_product_issue_are_held():
+    """OWL-98: the implementer's steps and the README's words for a product's issue that needs a loop change first."""
+    implementer = " ".join((REAL_REPO / "agents/implementer.md").read_text().split())
+    assert "link no issues" in implementer and "`state KEY Backlog`" in implementer
+    assert '`trigger KEY --when "the loop bump that contains LOOP-ISSUE-URL merges"`' in implementer
+    readme = " ".join((REAL_REPO / "agents/README.md").read_text().split())
+    assert "but with no blocked-by link" in readme
