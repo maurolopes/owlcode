@@ -1360,9 +1360,31 @@ def service_app_token(sh: Sh, app: ServiceApp, repo: str, api: Fetch = fetch, no
     return token
 
 
+# What the orchestrator's app needs on each repository (agents/README.md "Setting up a product", step 8): the permission,
+# the level and the reason that the FAIL line gives. A write level also covers a read.
+SERVICE_APP_PERMISSIONS: tuple[tuple[str, str, str], ...] = (
+    ("actions", "read", "gh reads each check's workflow run"),
+    ("checks", "read", "gh reads a pull request's checks"),
+    ("contents", "read", "gh reads a pull request's commits"),
+    ("statuses", "read", "gh reads a pull request's commit statuses"),
+    ("metadata", "read", "every call of an app needs it"),
+    ("issues", "write", "a pull request's labels go through the Issues API"),
+    ("pull_requests", "write", "the service closes a pull request and reads the list"),
+)
+PERMISSION_LEVELS = {"read": 1, "write": 2, "admin": 3}
+
+
+def missing_app_permissions(have: object) -> list[tuple[str, str, str]]:
+    """The entries of `SERVICE_APP_PERMISSIONS` that an installation's `permissions` object lacks or holds too low."""
+    held = have if isinstance(have, dict) else {}
+    return [(name, level, why) for name, level, why in SERVICE_APP_PERMISSIONS
+            if PERMISSION_LEVELS.get(str(held.get(name)), 0) < PERMISSION_LEVELS[level]]
+
+
 def app_check(sh: Sh, app: ServiceApp, api: Fetch = fetch, now: Callable[[], float] = time.time) -> list[tuple[str, str]]:
     """For `owlcode check`: whether the orchestrator's app reaches each product's repository, one line each. The app's
-    name is its slug (`GET /app`). No token is minted and no value is printed."""
+    name is its slug (`GET /app`). Each installation's permissions are compared with `SERVICE_APP_PERMISSIONS`: a FAIL line for
+    each missing or lower one, else the `ok` line. No token is minted and no value is printed."""
     try:
         jwt = app_jwt(app.client_id, app_key_pem(sh, app.key_item), now())
         name = str(api("GET", "/app", jwt).get("slug") or app.client_id)
@@ -1374,14 +1396,19 @@ def app_check(sh: Sh, app: ServiceApp, api: Fetch = fetch, now: Callable[[], flo
     lines = []
     for repo in app.repos:
         try:
-            api("GET", f"/repos/{repo}/installation", jwt)
+            installation = api("GET", f"/repos/{repo}/installation", jwt)
         except urllib.error.HTTPError as e:
             e.close()
             lines.append((FAIL, f"github: the orchestrator's app {name} is not installed on {repo}" + ("" if e.code == 404 else f" (GitHub answered {e.code})")))
         except (urllib.error.URLError, OSError) as e:
             lines.append((FAIL, f"github: cannot ask GitHub whether the orchestrator's app {name} reaches {repo} ({type(e).__name__})"))
         else:
-            lines.append((OK, f"github: the orchestrator's app {name} reaches {repo}"))
+            missing = missing_app_permissions(installation.get("permissions"))
+            lines.extend((FAIL, f"github: the orchestrator's app {name} on {repo} lacks {perm}: {level} ({why}): add it on the "
+                                f"app's page (Permissions & events), then accept it on the installation")
+                         for perm, level, why in missing)
+            if not missing:
+                lines.append((OK, f"github: the orchestrator's app {name} reaches {repo}"))
     return lines
 
 
@@ -2115,7 +2142,7 @@ def main(argv: list[str]) -> int:
         "args", nargs=argparse.REMAINDER)
     sub.add_parser("git-credential").add_argument("action")
     sub.add_parser("gh").add_argument("args", nargs=argparse.REMAINDER)
-    sub.add_parser("app-check", help="whether the orchestrator's app reaches each product's repository (owlcode check)")
+    sub.add_parser("app-check", help="whether the orchestrator's app reaches each product's repository with the permissions that the service needs (owlcode check)")
     sub.add_parser("run", help="run -- CMD [ARGS...]").add_argument("args", nargs=argparse.REMAINDER)
     sub.add_parser("paseo-daemon", help="start Paseo's daemon with a session's keys").add_argument(
         "--profile", choices=sorted(PROFILES), help="the inference profile of its agents: only the one in force")
