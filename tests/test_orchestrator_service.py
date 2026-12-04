@@ -1505,6 +1505,52 @@ def test_a_retired_profile_name_is_renamed_and_the_host_set(tmp_path: Path) -> N
     assert summary == "change 1 retired key" and '+session_host = "paseo"' in said[-1]
 
 
+OLD_CLAUDE_PATTERNS = "stop_patterns = [['invalid api key', 'an invalid API key'], ['usage limit', 'the usage limit']]"
+
+
+def _old_pairs(tmp_path: Path) -> Any:
+    """A service whose config holds the old two-field pairs of `[harnesses.claude]` and a model that the owner chose."""
+    import re
+
+    service_ = svc(tmp_path)
+    text = service_.config.read_text()
+    block = re.search(r"(\[harnesses\.claude\]\n(?:.*\n)*?)stop_patterns = .*\n", text)
+    assert block
+    text = text.replace(block.group(0), block.group(1) + OLD_CLAUDE_PATTERNS + "\n", 1)
+    service_.config.write_text(text)
+    return service_
+
+
+def test_old_stop_patterns_come_from_the_example_in_the_diff_and_on_the_yes(tmp_path: Path) -> None:
+    import tomllib
+
+    service_ = _old_pairs(tmp_path)
+    text = service_.config.read_text().replace("claim_wait_seconds = 300", "claim_wait_seconds = 301", 1)
+    service_.config.write_text(text)
+    want = tomllib.loads(EXAMPLE.read_text())["harnesses"]["claude"]["stop_patterns"]
+    said: list[str] = []
+    new, summary = installer.plan_config(service_, REAL_REPO, said.append)
+    shown = "\n".join(said)
+    assert summary == "set 1 value to the example's" and f"-{OLD_CLAUDE_PATTERNS}" in shown and "+stop_patterns = " in shown
+    assert "stop_patterns" not in shown.split("the config's changes")[0]  # no line "Values that differ" for it
+    assert "claim_wait_seconds: installed 301" in shown  # another value that differs stays listed and kept
+    got = tomllib.loads(new)
+    assert got["harnesses"]["claude"]["stop_patterns"] == want and got["claim_wait_seconds"] == 301
+    fake, asked = Fake(), []
+    assert installer.install(service_, REAL_REPO, fake, lambda q: asked.append(q) or "y", lambda _: None) == 0
+    assert asked[0].startswith(f"Install {HEAD[:12]}, set 1 value to the example's in {service_.config}")
+    assert tomllib.loads(fake.inputs[str(service_.config)])["harnesses"]["claude"]["stop_patterns"] == want
+
+
+def test_a_stop_patterns_value_on_many_lines_is_refused_and_nothing_is_written(tmp_path: Path) -> None:
+    service_ = _old_pairs(tmp_path)
+    original = service_.config.read_text().replace(OLD_CLAUDE_PATTERNS, "stop_patterns = [\n  ['invalid api key', 'x'],\n]")
+    service_.config.write_text(original)
+    with pytest.raises(installer.Refused, match=r"cannot change the values safely.*\[harnesses.claude\] stop_patterns"):
+        installer.plan_config(service_, REAL_REPO, lambda _: None)
+    assert service_.config.read_text() == original
+
+
 def test_a_retired_value_on_many_lines_is_refused_and_nothing_is_written(tmp_path: Path) -> None:
     service_ = svc(tmp_path)
     original = 'run_command = """\nold\n"""\n' + service_.config.read_text()
