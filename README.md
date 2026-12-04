@@ -113,7 +113,7 @@ owlcode admin [--project TEAM|--orchestrator NAME]  make the agents' group, user
 owlcode github-setup OWNER/REPO [FLAG ...]          set up a product's GitHub repository as the loop needs it: the merge settings, the ruleset, the Actions variables and the apps' install pages, with your gh login; --dry-run first, --help for the flags
 ```
 
-Each command runs the script that its `mise` task ran before, through `.workflow/approved_run.py` (`models-check` runs as the
+Each command runs the script that its `mise` task ran before, through `.workflow/approved_run.py` (`version` runs in the owlcode process, with no script and no sudo; `models-check` runs as the
 agents' user and skips the launcher; `github-setup` skips it too: `.workflow/github_setup.py` is a code owner's file, and it
 runs as you, with your `gh` login, for one repository at a time: agents/README.md "Setting up a product", step 3). `owlcode admin` takes the agents' user from `[service] user` of
 `/usr/local/etc/orchestrator.toml` and stops when the file has none: it never makes a user named after the checkout.

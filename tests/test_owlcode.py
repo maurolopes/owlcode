@@ -301,3 +301,19 @@ def test_version_says_a_failed_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_version_is_in_the_list_and_takes_no_argument(capsys: pytest.CaptureFixture[str]) -> None:
     assert "owlcode version " in owlcode.help_text()
     assert owlcode.main(["version", "x"]) == 2
+
+
+def test_version_refuses_when_origin_main_cannot_be_counted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone, hashes = _clone_with_commits(tmp_path, 1)
+    install = tmp_path / "install"
+    install.mkdir()
+    (install / "COMMIT").write_text(hashes[0])
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(f'[service]\ninstall_dir = "{install}"\n')
+    monkeypatch.setattr(owlcode, "REPO", clone)
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        done = owlcode.git_out(*args)
+        return subprocess.CompletedProcess(done.args, 128, "", "bad revision") if args[0] == "rev-list" else done
+    with pytest.raises(owlcode.Refused, match=r"cannot count the commits of origin/main.*bad revision"):
+        owlcode.version_lines(config, git)
