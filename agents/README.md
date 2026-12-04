@@ -943,7 +943,7 @@ and their tests) are not in the copy: the machine's commands run from the loop's
    the owner runs it with a key of its own. When a run fails with a permission error at a blocked-by link
    (`issueRelationCreate`) or a new project (`projectCreate`), Write goes on that one key. On the owner's machine,
    Linear's MCP server signed in once.
-3. **The ruleset, the merge settings, the variables and the apps:** `owlcode github-setup OWNER/REPO --check GATE` (one
+3. **The ruleset, the merge settings, the Actions policy for `pull_request_target`, the variables and the apps:** `owlcode github-setup OWNER/REPO --check GATE` (one
    for each required gate of the product) `--check verdict --code-owners --bypass-admin --auto-merge --app
    OWNER-NAME-implementer --app OWNER-NAME-reviewer --variable REVIEWER_APP_CLIENT_ID=ID --variable
    IMPLEMENTER_APP_CLIENT_ID=ID` (and `--variable IMPLEMENTER_APP_SLUG=SLUG` for a repository with its own pair), from

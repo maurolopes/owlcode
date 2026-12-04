@@ -335,11 +335,13 @@ def step_policy(repo: str, info: dict[str, Any] | None, dry: bool) -> None:
     if current and sorted(include or []) == files and current.get("enforcement") == "active":
         print(f"actions policy: unchanged ('{current.get('name')}' allows {EVENT} for {', '.join(files)})")
         return
-    body = {"name": current.get("name") if current else POLICY, "enforcement": "active",
-            "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": [EVENT]}}],
-            "conditions": {"workflow_path": {"include": files}}}
+    body: dict[str, Any] = {"name": POLICY, "enforcement": "active",
+                            "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": [EVENT]}}],
+                            "conditions": {"workflow_path": {"include": files}}}
     if current:
-        body["rules"] = current["rules"]
+        conditions = json.loads(json.dumps(current.get("conditions", {})))  # keep exclude and the other keys
+        conditions.setdefault("workflow_path", {})["include"] = files
+        body = {"name": current.get("name"), "enforcement": "active", "rules": current["rules"], "conditions": conditions}
         print(f"actions policy: {'would update' if dry else 'updating'} '{current.get('name')}': files {include} -> {files}")
     else:
         print(f"actions policy: {'would create' if dry else 'creating'} '{POLICY}' for {', '.join(files)}")

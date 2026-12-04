@@ -34,8 +34,10 @@ class FakeGitHub:
     def __init__(self, replies: dict[str, Any]) -> None:
         self.replies = replies
         self.writes: list[tuple[str, str, Any]] = []
+        self.calls: list[tuple[str, tuple[str, ...]]] = []
 
     def __call__(self, path: str, *args: str, body: dict[str, Any] | None = None, allow_404: bool = False) -> Any:
+        self.calls.append((path, args))
         if "--method" in args:
             self.writes.append((args[args.index("--method") + 1], path, body))
             return {}
@@ -230,5 +232,30 @@ def test_the_dry_run_prints_the_policy_and_sends_nothing(monkeypatch, capsys) ->
     assert "actions policy: would create" in said and not [w for w in fake.writes if "policies" in w[1]]
 
 
-def test_the_policy_calls_send_the_api_version_header() -> None:
-    assert setup.API_VERSION == ["-H", "X-GitHub-Api-Version: 2026-03-10"]
+def test_every_policy_call_sends_the_api_version_header(monkeypatch, capsys) -> None:
+    extra = {f"repos/{NAME}/actions/policies": {"policies": [{"id": 4}]},
+             f"repos/{NAME}/actions/policies/4": {**_policy("mine", PATHS[:1]), "enforcement": "disabled"}}
+    fake, _, _ = policy_run(monkeypatch, capsys, extra)
+    calls = [(p, a) for p, a in fake.calls if "actions/policies" in p]
+    assert len(calls) == 3 and [a[a.index("--method") + 1] for p, a in calls if "--method" in a] == ["PUT"]
+    assert all("-H" in a and "X-GitHub-Api-Version: 2026-03-10" in a for _, a in calls)
+
+
+def test_an_update_keeps_the_exclude_and_a_disabled_policy_is_enabled(monkeypatch, capsys) -> None:
+    current = _policy("mine", PATHS)
+    current["enforcement"] = "disabled"
+    current["conditions"]["workflow_path"]["exclude"] = ["z.yml"]
+    extra = {f"repos/{NAME}/actions/policies": {"policies": [{"id": 4}]}, f"repos/{NAME}/actions/policies/4": current}
+    fake, said, _ = policy_run(monkeypatch, capsys, extra, "--dry-run")
+    assert "actions policy: would update" in said and not [w for w in fake.writes if "policies" in w[1]]
+    fake, _, _ = policy_run(monkeypatch, capsys, extra)
+    [(_, _, body)] = [w for w in fake.writes if "policies" in w[1]]
+    assert body["enforcement"] == "active" and body["conditions"]["workflow_path"] == {"include": PATHS, "exclude": ["z.yml"]}
+
+
+def test_a_yaml_file_counts_and_a_directory_does_not(monkeypatch, capsys) -> None:
+    replies = _workflows({".github/workflows/e.yaml": PRT})
+    replies[f"repos/{NAME}/contents/.github/workflows"].append({"path": ".github/workflows/sub", "type": "dir"})
+    fake, _, _ = policy_run(monkeypatch, capsys, replies)
+    [(_, _, body)] = [w for w in fake.writes if "policies" in w[1]]
+    assert body["conditions"]["workflow_path"]["include"] == [".github/workflows/e.yaml"]
