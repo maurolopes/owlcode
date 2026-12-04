@@ -741,17 +741,13 @@ in In Progress counts before its first push too: the implementer claims it befor
 issue in Approved or Escalated keeps its pull request open while it waits for the merge (auto-merge waiting for the
 branch update, a code owner's file, a question in a fix round).
 The orchestrator's rule differs on purpose: there an issue in Escalated holds no Area ("Until an orchestrator exists"), because no person starts the next issue of that Area in the night; this table is read by the owner, who
-sees the waiting pull request and decides.
+sees the waiting pull request and decides. The orchestrator also reads no path in a text: it keeps two issues apart
+only by a link and by the Area, so two issues that name one file need a related link (the triage checks it: planner.md
+"The triage"). The orchestrator starts the issues in Todo, so nobody pastes a list of keys into a session (the owner's
+call, 2026-12-04: before it, one line of keys for each Area and pair of difficulty labels stood under the table).
 Under the table, one line each: the issues that can resume, and the issues in Todo that cannot start, with the reason
 (the open blocker's key and its state, `hands-off`, or "L: split first"). A follow-up with no Area label (filed before
 2026-10-28) takes the area of the pull request's issue it came from.
-
-Under those lines, one line for each Area and pair of difficulty labels, in a code block that the owner pastes into
-that Area's session (the owner's call, 2026-11-05): the Area, the labels, then the keys of the issues of that Area and
-pair that can start, separated by commas, in the order to take them (`frontend · intricate: ABC-469, ABC-468`; with
-neither label, the Area alone: `frontend: ABC-470`). One session runs one model, so a pair gets its own line. The
-order is the table's (priority, then the owner's order in Linear): no link puts one Todo issue after another of the line (the owner's call,
-2026-11-07). An Area and pair with no issue that can start gets no line.
 
 ## Until an orchestrator exists
 
