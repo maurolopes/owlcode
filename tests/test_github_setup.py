@@ -21,6 +21,9 @@ sys.modules["github_setup"] = setup
 SPEC.loader.exec_module(setup)
 
 NAME = "acme/product"
+PRT = "on:\n  pull_request_target:\n    types: [labeled]\n"
+PUBLIC = {"private": False}
+
 MERGES = {"allow_merge_commit": True, "allow_squash_merge": False, "allow_rebase_merge": False, "delete_branch_on_merge": True,
           "allow_auto_merge": True, "allow_update_branch": False, "private": True}
 
@@ -162,3 +165,70 @@ def test_gh_reads_a_404_only_when_allowed_and_names_the_paid_plan(monkeypatch) -
     assert calls[-1][-2:] == ["--input", "-"], "a body goes on stdin"
     replies.append(subprocess.CompletedProcess([], 0, '{"value": "1"}', ""))
     assert setup.gh(f"repos/{NAME}/actions/variables/A") == {"value": "1"}
+
+
+def _workflows(files: dict[str, str]) -> dict[str, Any]:
+    import base64
+    replies: dict[str, Any] = {f"repos/{NAME}/contents/.github/workflows": [{"path": p, "type": "file"} for p in files]}
+    for p, text in files.items():
+        replies[f"repos/{NAME}/contents/{p}"] = {"content": base64.b64encode(text.encode()).decode()}
+    return replies
+
+
+TWO = {".github/workflows/a.yml": PRT, ".github/workflows/b.yml": "name: b\n'on': [pull_request_target, push]\n",
+       ".github/workflows/c.yml": "on:\n  pull_request:\n# pull_request_target in a comment\n", ".github/workflows/d.yml": "on: push\n"}
+PATHS = [".github/workflows/a.yml", ".github/workflows/b.yml"]
+
+
+def policy_run(monkeypatch, capsys, extra: dict[str, Any], *args: str, private: bool = False):
+    replies = {f"repos/{NAME}": {**MERGES, "private": private}, **_workflows(TWO), **extra}
+    return run(monkeypatch, capsys, replies, "--no-browser", *args)
+
+
+def _policy(name: str, include: list[str], event: str = "pull_request_target") -> dict[str, Any]:
+    return {"id": 4, "name": name, "enforcement": "active", "conditions": {"workflow_path": {"include": include}},
+            "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": [event]}}]}
+
+
+def test_a_public_repository_with_two_event_workflows_gets_one_policy_with_the_two_paths(monkeypatch, capsys) -> None:
+    fake, said, code = policy_run(monkeypatch, capsys, {})
+    assert code == 0 and "actions policy: creating 'allow pull_request_target' for " in said
+    [(method, path, body)] = [w for w in fake.writes if "policies" in w[1]]
+    assert (method, path) == ("POST", f"repos/{NAME}/actions/policies")
+    assert body["name"] == "allow pull_request_target" and body["enforcement"] == "active"
+    assert body["rules"] == [{"type": "restrict_action_events", "parameters": {"allowed_events": ["pull_request_target"]}}]
+    assert body["conditions"] == {"workflow_path": {"include": PATHS}}
+
+
+def test_a_policy_that_matches_sends_nothing(monkeypatch, capsys) -> None:
+    extra = {f"repos/{NAME}/actions/policies": [{"id": 4}], f"repos/{NAME}/actions/policies/4": _policy("mine", PATHS)}
+    fake, said, _ = policy_run(monkeypatch, capsys, extra)
+    assert not [w for w in fake.writes if "policies" in w[1]] and "actions policy: unchanged ('mine'" in said
+
+
+def test_a_policy_with_other_files_is_updated_and_one_with_another_target_is_left(monkeypatch, capsys) -> None:
+    extra = {f"repos/{NAME}/actions/policies": [{"id": 4}], f"repos/{NAME}/actions/policies/4": _policy("mine", PATHS[:1])}
+    fake, _, _ = policy_run(monkeypatch, capsys, extra)
+    [(method, path, body)] = [w for w in fake.writes if "policies" in w[1]]
+    assert (method, path) == ("PUT", f"repos/{NAME}/actions/policies/4")
+    assert body["name"] == "mine" and body["conditions"]["workflow_path"]["include"] == PATHS
+    other = {f"repos/{NAME}/actions/policies": [{"id": 4}], f"repos/{NAME}/actions/policies/4": _policy("other", ["x.yml"], "push")}
+    fake, _, _ = policy_run(monkeypatch, capsys, other)
+    [(method, path, body)] = [w for w in fake.writes if "policies" in w[1]]
+    assert method == "POST" and body["name"] == "allow pull_request_target"
+
+
+def test_a_private_repository_or_no_event_workflow_sends_nothing(monkeypatch, capsys) -> None:
+    fake, said, _ = policy_run(monkeypatch, capsys, {}, private=True)
+    assert not [w for w in fake.writes if "policies" in w[1]] and "a private repository needs no policy" in said
+    fake, said, _ = policy_run(monkeypatch, capsys, _workflows({".github/workflows/d.yml": "on: push\n"}))
+    assert not [w for w in fake.writes if "policies" in w[1]] and "no workflow of the default branch runs on pull_request_target" in said
+
+
+def test_the_dry_run_prints_the_policy_and_sends_nothing(monkeypatch, capsys) -> None:
+    fake, said, _ = policy_run(monkeypatch, capsys, {}, "--dry-run")
+    assert "actions policy: would create" in said and not [w for w in fake.writes if "policies" in w[1]]
+
+
+def test_the_policy_calls_send_the_api_version_header() -> None:
+    assert setup.API_VERSION == ["-H", "X-GitHub-Api-Version: 2026-03-10"]

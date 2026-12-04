@@ -251,7 +251,7 @@ COMMANDS: Mapping[str, tuple[str, str, Callable[[Sequence[str]], list[str]]]] = 
               "Paseo port, or with --orchestrator NAME the orchestrator's own user, with its keychain, mise, gh and the paseo link: no session runs there (sudo)",
               admin_command),
     "github-setup": ("github-setup OWNER/REPO [FLAG ...]", "set up a product's GitHub repository as the loop needs it: the merge "
-                     "settings, the ruleset, the Actions variables and the apps' install pages, with your gh login; --dry-run "
+                     "settings, the ruleset, the Actions policy for `pull_request_target`, the Actions variables and the apps' install pages, with your gh login; --dry-run "
                      "first, --help for the flags", github_setup_command),
 }
 
