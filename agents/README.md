@@ -212,7 +212,7 @@ of any Area that needs a file under `.github/workflows/` says so under "Needs th
 rubric of planner.md "The issue"; the orchestrator chooses a run's model and effort level by them; an implementer
 adds a missing one before its first push, never removes one: implementer.md "While you work"). A task the
 implementer found on the way carries its Area label, and `fast-lane` when it took the fast lane: its first line says
-`Found in ABC-12`. A work issue never holds an open choice (the owner's call, 2026-11-23): the planner asks
+`Found in ABC-12` (a product's run that files in the loop's team writes `From: a product's run, DATE` instead: planner.md "The issue"). A work issue never holds an open choice (the owner's call, 2026-11-23): the planner asks
 the owner in the session before it files (planner.md "Before you write" step 3), and an agent with no person there
 (work found on the way, a follow-up, a flake) files a `Question:` issue that blocks the work issue (planner.md "The
 issue", State). So the owner moves any issue from Triage to Todo without a search for a decision in its text. A follow-up carries `follow-up` and the Area label of the pull request's issue. A pull request carries its issue's Area
@@ -888,9 +888,9 @@ A product's repository holds a synced copy of the loop's files: the files that `
 to one of them is a pull request in the loop's repository, never in the product's: a hand edit in the product fails its
 copy check. A run that needs such a change files the issue in the loop's team: the product's AGENTS.md "The teams" has a row for it, the row whose repository is the
 loop's. Work
-found on the way goes on as "While you work" in `implementer.md` says. An issue that a product's run files in the loop's team names no product: no product key, no product word, no product path. Its first line is `From: a product's run, DATE`, and it describes the change in the loop's own terms (the loop's files, its briefs, its workflows). The run puts the loop issue's key in one comment on its own product issue, so the link goes from the product to the loop, never the other way.
+found on the way goes on as "While you work" in `implementer.md` says. An issue that a product's run files in the loop's team names no product: no product key, no product word, no product path. Its first line is `From: a product's run, DATE`, and it describes the change in the loop's own terms (the loop's files, its briefs, its workflows). The loop's issue holds no relation to the product's issue and no comment about it. The product's issue waits with no relation: it goes to Backlog with the line `Take it when: the loop bump that contains LOOP-ISSUE-URL merges`, right after its origin line (LOOP-ISSUE-URL: the loop issue's link).
 A change that the run's own work needs first is a
-task that must come first, with the blocked-by link. The product's `mise run loop:bump [REF]` brings the merged change in, as
+task that must come first, but with no blocked-by link: the product's issue waits as the sentence above says. The product's `mise run loop:bump [REF]` brings the merged change in, as
 one command with no issue (the owner's call, 2026-11-26): in the main checkout it makes the worktree and the branch
 `loop-bump-SHORT` (SHORT: the new pin's first 12 hex digits), copies the files, commits, installs the product's dependencies (`mise run start:deps`), pushes and opens the pull request. This is the one exception to "a change has its issue first": a **pure
 bump** is a pull request on that branch whose diff against main changes only `.workflow/loop.toml` and the files that the loop's

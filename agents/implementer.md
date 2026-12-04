@@ -120,7 +120,7 @@ The blocked-by link stays as it is: the start reads it, and the issue tracker sh
 
 ## While you work
 
-- An issue that a product's run files in the loop's team names no product: no product key, no product word, no product path. Its first line is `From: a product's run, DATE`, and it describes the change in the loop's own terms (the loop's files, its briefs, its workflows). The run puts the loop issue's key in one comment on its own product issue, so the link goes from the product to the loop, never the other way.
+- An issue that a product's run files in the loop's team names no product: no product key, no product word, no product path. Its first line is `From: a product's run, DATE`, and it describes the change in the loop's own terms (the loop's files, its briefs, its workflows). The loop's issue holds no relation to the product's issue and no comment about it. The product's issue waits with no relation: it goes to Backlog with the line `Take it when: the loop bump that contains LOOP-ISSUE-URL merges`, right after its origin line (LOOP-ISSUE-URL: the loop issue's link).
 - Keep to the issue's scope. Work you find on the way becomes a new issue, its first line `Found in KEY` (for an issue that a product's run files in the loop's team, the line above says otherwise), its one Area
   label, a priority, a size and the difficulty labels (`needs-judgment`, `intricate`, both or neither) as
   agents/planner.md "The issue" defines them, never part of this pull request and never labelled `follow-up` (that label
@@ -164,7 +164,7 @@ The blocked-by link stays as it is: the start reads it, and the issue tracker sh
   product: never change it there. The change is a pull request in the loop's repository. File the issue in the loop's
   team (the row of AGENTS.md "The teams" whose repository is the loop's). When your issue does not need the change, it is work found on the way:
   file it and go on. When your issue needs the change first, it is a task that must come first: follow the bullet "When you
-  find a task that must come first" above (agents/README.md "Setting up a product").
+  find a task that must come first" above, but link no issues: move your issue to Backlog (`state KEY Backlog`), write its trigger line (`trigger KEY --when "the loop bump that contains LOOP-ISSUE-URL merges"`), and stop (agents/README.md "Setting up a product").
 - Keep the product's own rules for the files you touch: its gates, its tests and their lists, its screenshots, its
   server. The product's AGENTS.md says which file to read for a change ("Where to read what"); this brief names none of
   them, so that the loop's rules stay the same for each product.

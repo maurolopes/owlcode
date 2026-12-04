@@ -150,7 +150,8 @@ model and the effort are the orchestrator's settings, never part of a rule.
   product or design choice, a change of scope, a cost or security trade-off, and two issues or pull requests that disagree.
 - **Work found on the way is a new issue, never a wider pull request.** A task that must come first is created, the
   current issue is linked as blocked by it and goes back to Todo, and the run stops. Anything else is created with its
-  first line `Found in KEY` and its one Area label (`follow-up` is the reviewer's label: agents/README.md "Follow-ups").
+  first line `Found in KEY` (a product's run that files in the loop's team writes `From: a product's run, DATE` instead:
+  agents/planner.md "The issue") and its one Area label (`follow-up` is the reviewer's label: agents/README.md "Follow-ups").
   A new issue never holds an open choice: the choice is a `Question:` issue in Escalated, assigned to the owner, that
   blocks it (agents/planner.md "The issue", State; the owner's call, 2026-11-23).
 - **The fast lane.** An issue an agent creates (work found on the way, or the reviewer's follow-up at any depth) goes to
