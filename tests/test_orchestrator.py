@@ -6937,3 +6937,20 @@ def test_the_round_start_mark_survives_a_bad_state_file_and_a_failed_write(tmp_p
     assert orch.round_once(CFG, reads_of([], []), state_file=tmp_path / "none" / "state.json") is True
     (tmp_path / "file").write_text("")
     assert orch.round_once(CFG, reads_of([], []), state_file=tmp_path / "file" / "state.json") is False  # the end write reports it
+
+
+def test_render_shows_the_installed_commit_and_drops_it_first_in_a_narrow_pane(tmp_path: Path) -> None:
+    """OWL-112: the top line ends with `· owlcode COMMIT`; a narrow pane drops it before the counts' words."""
+    plan = dict(VIEW_PLAN)
+    now = orch._utc(plan["time"], "%Y-%m-%dT%H:%M:%SZ") + 12
+    plain = orch.render_all(plan, now, 200, 40, False, UTC)[0]
+    full = orch.render_all(plan, now, 200, 40, False, UTC, "482e0f2")[0]
+    assert full == plain + " · owlcode 482e0f2" and full.endswith("updated 12 s ago · owlcode 482e0f2")
+    just = len(full)
+    assert orch.render_all(plan, now, just, 40, False, UTC, "482e0f2")[0] == full
+    narrow = orch.render_all(plan, now, just - 1, 40, False, UTC, "482e0f2")[0]
+    assert narrow == plain and "build " in narrow, "the commit goes before the counts' words"
+    assert orch.render_all(plan | {"others": [dict(plan, team="XYZ")]}, now, 200, 40, False, UTC, "482e0f2").count(full) == 1
+    assert orch.installed_commit_short(tmp_path) == ""
+    (tmp_path / "COMMIT").write_text("482e0f2aaaaaaaaaaaaaaaa\n")
+    assert orch.installed_commit_short(tmp_path) == "482e0f2"
