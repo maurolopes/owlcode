@@ -37,6 +37,12 @@ What it does, each step safe to run again:
    secret's value would be masked in every log). Never a secret: the script takes none, and the owner sets one from a
    terminal (agents/README.md "Setting up a product", step 1).
 
+6. For a public repository whose workflows run on `pull_request_target`: an Actions policy that allows that event for
+   those files. Since 2026-12-02 GitHub blocks the event on a public repository with no policy of its own (the run ends
+   with `startup_failure` and no log). The script lists the workflow files of the default branch whose `on:` names the
+   event, and makes the policy "allow pull_request_target" (rule `restrict_action_events`), or sets the files of the
+   policy that already allows the event. A private repository, or no such workflow: it prints why it does nothing.
+
 It talks to GitHub through `gh api` (the owner's `gh auth login`), so it holds no token of its own. --dry-run reads the
 current state and prints what it would change, and changes nothing. Standard library only; Python 3.9
 (`/usr/bin/python3`) and newer.
@@ -45,6 +51,7 @@ current state and prints what it would change, and changes nothing. Standard lib
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import re
 import subprocess
@@ -53,6 +60,10 @@ import webbrowser
 from typing import Any
 
 RULESET = "main"
+
+POLICY = "allow pull_request_target"
+EVENT = "pull_request_target"
+API_VERSION = ["-H", "X-GitHub-Api-Version: 2026-03-10"]  # the Actions policies exist in this version of the REST API
 
 ADMIN = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}  # the repository admin role: the owner
 
@@ -272,6 +283,75 @@ def step_ruleset(repo: str, checks: list[str], no_checks: bool, dry: bool, appro
         print("ruleset: a required check that no workflow reports leaves every pull request waiting; add the workflow first")
 
 
+def uses_event(text: str) -> bool:
+    """True when the top-level `on:` of a workflow file names EVENT (standard library only: no YAML parser)."""
+    block: list[str] = []
+    inside = False
+    for line in text.splitlines():
+        if re.match(r"""^["']?on["']?\s*:""", line):
+            inside = True
+            block.append(line.split(":", 1)[1])
+        elif inside and (not line.strip() or line[0] in " \t#-"):
+            block.append(line)
+        elif inside:
+            break
+    return any(re.search(rf"(?<![\w-]){EVENT}(?![\w-])", re.sub(r"#.*", "", b)) for b in block)
+
+
+def event_workflows(repo: str) -> list[str]:
+    """The paths of the workflow files on the default branch whose `on:` names EVENT."""
+    listed = gh(f"repos/{repo}/contents/.github/workflows", allow_404=True) or []
+    paths = []
+    for entry in listed:
+        path = str(entry.get("path", ""))
+        if entry.get("type") != "file" or not path.endswith((".yml", ".yaml")):
+            continue
+        file = gh(f"repos/{repo}/contents/{path}") or {}
+        if uses_event(base64.b64decode(file.get("content", "")).decode("utf-8", "replace")):
+            paths.append(path)
+    return sorted(paths)
+
+
+def _allows_event(policy: dict[str, Any]) -> bool:
+    return any(r.get("type") == "restrict_action_events" and EVENT in r.get("parameters", {}).get("allowed_events", [])
+               for r in policy.get("rules", []))
+
+
+def step_policy(repo: str, info: dict[str, Any] | None, dry: bool) -> None:
+    """The Actions policy that allows EVENT for the workflow files that use it: made, set to the files, or left."""
+    if info is None or info.get("private"):
+        print(f"actions policy: nothing to do ({'the repository does not exist yet' if info is None else 'a private repository needs no policy'})")
+        return
+    files = event_workflows(repo)
+    if not files:
+        print(f"actions policy: nothing to do (no workflow of the default branch runs on {EVENT})")
+        return
+    listed = gh(f"repos/{repo}/actions/policies", *API_VERSION, allow_404=True) or []
+    if isinstance(listed, dict):
+        listed = listed.get("policies", [])
+    policies = [dict(gh(f"repos/{repo}/actions/policies/{p['id']}", *API_VERSION)) for p in listed]  # the list holds no rules
+    current = next((p for p in policies if _allows_event(p)), None)
+    include = current.get("conditions", {}).get("workflow_path", {}).get("include", []) if current else None
+    if current and sorted(include or []) == files and current.get("enforcement") == "active":
+        print(f"actions policy: unchanged ('{current.get('name')}' allows {EVENT} for {', '.join(files)})")
+        return
+    body: dict[str, Any] = {"name": POLICY, "enforcement": "active",
+                            "rules": [{"type": "restrict_action_events", "parameters": {"allowed_events": [EVENT]}}],
+                            "conditions": {"workflow_path": {"include": files}}}
+    if current:
+        conditions = json.loads(json.dumps(current.get("conditions", {})))  # keep exclude and the other keys
+        conditions.setdefault("workflow_path", {})["include"] = files
+        body = {"name": current.get("name"), "enforcement": "active", "rules": current["rules"], "conditions": conditions}
+        print(f"actions policy: {'would update' if dry else 'updating'} '{current.get('name')}': files {include} -> {files}")
+    else:
+        print(f"actions policy: {'would create' if dry else 'creating'} '{POLICY}' for {', '.join(files)}")
+    if not dry:
+        if current:
+            gh(f"repos/{repo}/actions/policies/{current['id']}", "--method", "PUT", *API_VERSION, body=body)
+        else:
+            gh(f"repos/{repo}/actions/policies", "--method", "POST", *API_VERSION, body=body)
+
+
 def step_variables(repo: str, variables: list[tuple[str, str]], dry: bool) -> None:
     """Each --variable NAME=VALUE as an Actions variable of the repository: made, changed when its value differs, else left.
     A variable is public, so its value is printed; a secret never passes through here."""
@@ -340,6 +420,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             step_ruleset(args.repo, args.check, args.no_checks, args.dry_run, args.approvals, args.dismiss_stale,
                          args.code_owners, args.bypass_admin)
+            step_policy(args.repo, info, args.dry_run)
             step_variables(args.repo, variables, args.dry_run)
         step_apps(args.repo, args.app, not args.no_browser, args.dry_run)
     except Failed as e:
