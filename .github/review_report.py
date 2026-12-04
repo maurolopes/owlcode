@@ -17,8 +17,9 @@
         the owner's label `owner-approved` gave the check: the issue to Approved, and the follow-up lines of the last review
         that ended in a question for the owner into the Area's collecting issue (`linear.py follow-up`)
     python3 .github/review_report.py merge
-        an approve: GitHub's auto-merge with the implementer app's token, or, for a code owner's file without the
-        owner's label, no auto-merge, the label `escalated` and the issue to Escalated
+        an approve: GitHub's auto-merge with the implementer app's token (tried again on "Base branch was modified", on
+        "is in clean (unstable, has_hooks) status" and on a 5xx; any other refusal escalates), or, for a code owner's file
+        without the owner's label, no auto-merge, the label `escalated` and the issue to Escalated
 
 Each command reads the job's environment: PR, HEAD (the head the review read), SINCE (the verdicts from that time on),
 CHECK (the check run's id), REVIEWER (the reviewer app's login), GH_TOKEN, GITHUB_REPOSITORY, and its step's own variables
@@ -46,7 +47,9 @@ from typing import Any
 
 GITHUB = Path(".github")
 WORKFLOW_FILE = re.compile(r'(^|"(previous_)?filename": *")\.github/workflows/', re.MULTILINE)
-RETRY = re.compile(r"Base branch was modified|status code: 50[234]|HTTP 50[234]")
+# gh's refusals that a new try can fix: "Base branch was modified", a 5xx, and "is in clean (unstable, has_hooks) status": GitHub
+# refuses auto-merge for a pull request that it can merge at once, and the next try merges it at once (OWL-104)
+RETRY = re.compile(r"Base branch was modified|is in (clean|unstable|has_hooks) status|status code: 50[234]|HTTP 50[234]", re.IGNORECASE)
 FENCED = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 FROM_LINE = re.compile(r"^From:\s*PR #\d+, round \d+, \S+, depth (\d+)\s*$", re.MULTILINE)
 FOLLOW_UP_LABEL = "follow-up"
@@ -360,52 +363,64 @@ def lifted() -> bool:
     return False
 
 
+def workflow_file_waits(pr: str, repo: str, token: str) -> bool:
+    """A clean pull request that changes a workflow file: gh would merge it at once as the app, which GitHub refuses. It gets
+    a comment and no merge. Each try asks this first, so a retry never makes the app merge a workflow file."""
+    if not WORKFLOW_FILE.search(Path("files.txt").read_text()) or view("mergeStateStatus", "") not in MERGES_AT_ONCE:
+        return False
+    say(must(gh("pr", "comment", pr, "-R", repo, "--body",
+                "Ready to merge. It changes a workflow file, which the app cannot merge: the owner merges it on GitHub.",
+                token=token)).rstrip("\n"))
+    return True
+
+
 def auto_merge(tries: int, wait: float, sleep: Callable[[float], None] = time.sleep) -> int:
     """Auto-merge with the implementer app's token (MERGER), else GitHub Actions' token. GitHub's "Base branch was
-    modified" and a 5xx are tried again; after a 5xx a merge or an auto-merge that is on ends it. When
-    every try fails: the label escalated and the issue to Escalated with GitHub's last answer, and the step fails."""
+    modified", "is in clean (unstable, has_hooks) status" and a 5xx are tried again; after a retried refusal a merge or an
+    auto-merge that is on ends it. Any other refusal, and the last failed try: the label escalated and the issue to Escalated
+    with GitHub's last answer, and the step fails."""
     pr, repo, token = env("PR"), env("GITHUB_REPOSITORY"), env("MERGER") or env("GH_TOKEN")
     if not env("MERGER"):
         say("::warning::no implementer app token: the merge will start no workflow")
-    # a clean pull request that changes a workflow file: gh would merge it at once as the app, which GitHub refuses
-    if WORKFLOW_FILE.search(Path("files.txt").read_text()) and view("mergeStateStatus", "") in MERGES_AT_ONCE:
-        say(must(gh("pr", "comment", pr, "-R", repo, "--body",
-                    "Ready to merge. It changes a workflow file, which the app cannot merge: the owner merges it on GitHub.",
-                    token=token)).rstrip("\n"))
-        return 0
     attempt = 1
     while True:
+        if workflow_file_waits(pr, repo, token):
+            return 0
         done = gh("pr", "merge", pr, "-R", repo, "--auto", "--merge", token=token, both=True)
         answer = (done.stdout or "").rstrip("\n")
         say(answer)
         if done.returncode == 0:
             return 0
-        if not RETRY.search(answer):
-            return 1  # any other refusal: the step fails, as it did before this loop
-        state = word(gh("pr", "view", pr, "-R", repo, "--json", "state,autoMergeRequest", "--jq",
-                        'if .state == "MERGED" or .autoMergeRequest != null then "yes" else "no" end'), "no")
-        if state == "yes":
-            say("::notice::GitHub answered with an error, but the pull request has auto-merge on or merged already")
-            return 0
+        retry = bool(RETRY.search(answer))
+        if retry:
+            state = word(gh("pr", "view", pr, "-R", repo, "--json", "state,autoMergeRequest", "--jq",
+                            'if .state == "MERGED" or .autoMergeRequest != null then "yes" else "no" end'), "no")
+            if state == "yes":
+                say("::notice::GitHub answered with an error, but the pull request has auto-merge on or merged already")
+                return 0
+        if retry and attempt < tries:
+            attempt += 1
+            sleep(wait)
+            continue
         reason = answer.split("\n")[-1][:200]
-        if attempt >= tries:
-            say(f"::error::GitHub refused auto-merge {tries} times ({reason}): the pull request waits on the owner")
-            add_escalated_label()
-            key = issue_key(view("headRefName", ""), view("title", ""))
-            if ended(view("state", ""), key):
-                pass  # a merged or closed pull request moves no issue
-            elif key and env("LINEAR_API_KEY"):
-                text = (f"The reviewer approved PR #{pr}, but GitHub refused to turn on auto-merge {tries} times. Its last "
-                        f'answer: "{reason}" ("Base branch was modified" means that another pull request merged at the same '
-                        "time; a 5xx status is GitHub's own failure). Without auto-merge, nothing updates or merges the pull "
-                        f"request. Run the failed job of the review workflow again (run {env('GITHUB_RUN_ID') or '?'}), turn "
-                        "on auto-merge on GitHub, or merge the pull request on GitHub: the issue then goes to Done.\n")
-                linear_move(key, "Escalated", text, "retry.md")
-            else:
-                say("::notice::no Linear issue or no Linear key: the label escalated is the only sign")
-            return 1
-        attempt += 1
-        sleep(wait)
+        count = f"{attempt} {'try' if attempt == 1 else 'tries'}"
+        say(f"::error::GitHub refused auto-merge after {count} ({reason}): the pull request waits on the owner")
+        add_escalated_label()
+        key = issue_key(view("headRefName", ""), view("title", ""))
+        if ended(view("state", ""), key):
+            pass  # a merged or closed pull request moves no issue
+        elif key and env("LINEAR_API_KEY"):
+            text = (f"The reviewer approved PR #{pr}, but GitHub refused to turn on auto-merge after {count}. Its last "
+                    f'answer: "{reason}" ("Base branch was modified" means that another pull request merged at the same '
+                    'time; "is in clean status" and "is in unstable status" mean that GitHub could merge the pull request '
+                    "at once, and the retries did not merge it; a 5xx status is GitHub's own failure; any other answer "
+                    "is not tried again). Without auto-merge, nothing updates or merges the pull "
+                    f"request. Run the failed job of the review workflow again (run {env('GITHUB_RUN_ID') or '?'}), turn "
+                    "on auto-merge on GitHub, or merge the pull request on GitHub: the issue then goes to Done.\n")
+            linear_move(key, "Escalated", text, "retry.md")
+        else:
+            say("::notice::no Linear issue or no Linear key: the label escalated is the only sign")
+        return 1
 
 
 def owners_merge(owned: list[str]) -> int:
