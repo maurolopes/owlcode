@@ -14,7 +14,7 @@ the reviewer approved gives the check `verdict` back, with no new review and no 
         files wait in Escalated), and the issue to Approved. It reads GITHUB_REPOSITORY, GH_TOKEN (the implementer app's),
         PR, HEAD, BRANCH, LINEAR_API_KEY, OWNER, RUN_CREATED (the creation of the gates run), TRIES (5) and WAIT (seconds
         between two tries, 10), and calls `gh`, verdict.py and linear.py. Exit 0; 1 when GitHub refused auto-merge on every
-        try or for a reason that this job does not know
+        try or for a reason that a new try cannot fix (the label `escalated` and the issue in Escalated, as `report` does)
 
 The decision is main's verdict.py `rerun`: same head, the reviewer's last verdict an approve, the last comment that starts
 the rounds again the implementer app's FAILED_GATES, the gates' conclusion success. The issue waits in Escalated with the
@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,9 @@ HERE = Path(__file__).resolve().parent
 # gh answers these with a failure that a new try can fix: GitHub's "Base branch was modified" and a 5xx
 TRANSIENT = ("Base branch was modified", "status code: 502", "status code: 503", "status code: 504", "HTTP 502", "HTTP 503",
              "HTTP 504")
+# gh's answer when GitHub could merge the pull request at once: auto-merge is refused, and the next try merges it (OWL-104,
+# as `review_report.py` RETRY)
+MERGES_NOW = re.compile(r"is in (clean|unstable|has_hooks) status", re.IGNORECASE)
 # the states in which gh merges at once (a workflow file then fails for the app's missing permission): CLEAN,
 # UNSTABLE (a check that is not required fails or waits; measured) and HAS_HOOKS. UNKNOWN follows a change and does not
 IMMEDIATE = {"CLEAN", "UNSTABLE", "HAS_HOOKS"}
@@ -182,35 +186,62 @@ def owners_wait(env: Mapping[str, str], issue: Issue, owned: list[str]) -> int:
     return 0
 
 
-def turn_on_auto_merge(env: Mapping[str, str], issue: Issue, tries: int, wait: float) -> int:
-    """Up to `tries` tries: "Base branch was modified" and a 5xx answer try again, after a read of the
-    pull request: auto-merge on, or a merge, ends the job with success (a 5xx answer can come after GitHub did the work)."""
+def workflow_file_waits(env: Mapping[str, str], files: list[dict[str, object]]) -> bool:
+    """A pull request that changes a workflow file and is clean already: gh would merge it at once as the app, and GitHub refuses
+    that without the permission `workflows`. One comment says the owner merges it. With a check still pending, auto-merge goes
+    on as always: GitHub's own later merge passes. Each try asks this first, so a retry never makes the app merge a workflow file."""
+    repo, pr = env["GITHUB_REPOSITORY"], env["PR"]
+    if not changes_a_workflow(files):
+        return False
+    status = gh("pr", "view", pr, "-R", repo, "--json", "mergeStateStatus", "--jq", ".mergeStateStatus")
+    if status.returncode or status.stdout.strip() not in IMMEDIATE:
+        return False
+    note = gh("pr", "comment", pr, "-R", repo, "--body",
+              "Ready to merge. It changes a workflow file, which the app cannot merge: the owner merges it on GitHub.")
+    if note.returncode:
+        raise SystemExit(fail(note))
+    gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/escalated")
+    return True
+
+
+def turn_on_auto_merge(env: Mapping[str, str], issue: Issue, files: list[dict[str, object]], tries: int, wait: float) -> int:
+    """Up to `tries` tries: "Base branch was modified", "is in clean (unstable, has_hooks) status" and a 5xx answer try again,
+    after a read of the pull request: auto-merge on, or a merge, ends the job with success (a 5xx answer can come after GitHub
+    did the work). Any other refusal, and the last failed try: the label escalated and the issue to Escalated with GitHub's
+    last answer, and the job fails (OWL-109, as `report` does after OWL-104). The workflow-file test runs before each try."""
     repo, pr, head = env["GITHUB_REPOSITORY"], env["PR"], env["HEAD"]
     attempt = 1
     while True:
+        if workflow_file_waits(env, files):
+            return 0
         answer = gh("pr", "merge", pr, "-R", repo, "--auto", "--merge", merge_err=True)
         if not answer.returncode:
             return 0
         text = answer.stdout.rstrip("\n")
         print(text)
-        if not any(part in text for part in TRANSIENT):
-            return 1
-        read = gh("pr", "view", pr, "-R", repo, "--json", "state,autoMergeRequest", "--jq",
-                  'if .state == "MERGED" or .autoMergeRequest != null then "yes" else "no" end')
-        if read.stdout.strip() == "yes" and not read.returncode:
-            say("::notice::GitHub answered with an error, but the pull request has auto-merge on or merged already")
-            return 0
-        if attempt >= tries:
-            reason = (text.splitlines() or [""])[-1][:200]
-            say(f"::error::GitHub refused auto-merge {tries} times ({reason}): the pull request waits on the owner")
-            label_escalated(repo, pr)
-            issue.say(f"The gates passed on a rerun at {head[:7]} and the check verdict passes again, but GitHub refused to turn "
-                      f'on auto-merge {tries} times. Its last answer: "{reason}". Without auto-merge, nothing updates or merges '
-                      f"the pull request. Run the failed job of verdict-rerun again (run {env.get('GITHUB_RUN_ID') or '?'}), "
-                      "turn on auto-merge on GitHub, or merge the pull request on GitHub: the issue then goes to Done.", "Escalated")
-            return 1
-        attempt += 1
-        time.sleep(wait)
+        retry = MERGES_NOW.search(text) is not None or any(part in text for part in TRANSIENT)
+        if retry:
+            read = gh("pr", "view", pr, "-R", repo, "--json", "state,autoMergeRequest", "--jq",
+                      'if .state == "MERGED" or .autoMergeRequest != null then "yes" else "no" end')
+            if read.stdout.strip() == "yes" and not read.returncode:
+                say("::notice::GitHub answered with an error, but the pull request has auto-merge on or merged already")
+                return 0
+        if retry and attempt < tries:
+            attempt += 1
+            time.sleep(wait)
+            continue
+        reason = (text.splitlines() or [""])[-1][:200]
+        count = f"{attempt} {'try' if attempt == 1 else 'tries'}"
+        say(f"::error::GitHub refused auto-merge after {count} ({reason}): the pull request waits on the owner")
+        label_escalated(repo, pr)
+        issue.say(f"The gates passed on a rerun at {head[:7]} and the check verdict passes again, but GitHub refused to turn "
+                  f'on auto-merge after {count}. Its last answer: "{reason}" ("Base branch was modified" means that another pull '
+                  'request merged at the same time; "is in clean status" and "is in unstable status" mean that GitHub could '
+                  "merge the pull request at once, and the retries did not merge it; a 5xx status is GitHub's own failure; any "
+                  "other answer is not tried again). Without auto-merge, nothing updates or merges "
+                  f"the pull request. Run the failed job of verdict-rerun again (run {env.get('GITHUB_RUN_ID') or '?'}), "
+                  "turn on auto-merge on GitHub, or merge the pull request on GitHub: the issue then goes to Done.", "Escalated")
+        return 1
 
 
 def merge(env: Mapping[str, str]) -> int:
@@ -251,19 +282,7 @@ def merge(env: Mapping[str, str]) -> int:
     if issue.state() != "MERGED":
         issue.say(f"The gates passed on a rerun at {head[:7]}, so the check verdict passes again with the same approve (no new "
                   "review). Auto-merge goes on next.", "Approved")
-    # A pull request that changes a workflow file and is clean already: gh would merge it at once as the app, and GitHub refuses
-    # that without the permission `workflows`. One comment says the owner merges it. With a check still pending,
-    # auto-merge goes on as always: GitHub's own later merge passes.
-    if changes_a_workflow(files):
-        status = gh("pr", "view", pr, "-R", repo, "--json", "mergeStateStatus", "--jq", ".mergeStateStatus")
-        if not status.returncode and status.stdout.strip() in IMMEDIATE:
-            note = gh("pr", "comment", pr, "-R", repo, "--body",
-                      "Ready to merge. It changes a workflow file, which the app cannot merge: the owner merges it on GitHub.")
-            if note.returncode:
-                return fail(note)
-            gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/escalated")
-            return 0
-    code = turn_on_auto_merge(env, issue, tries, wait)
+    code = turn_on_auto_merge(env, issue, files, tries, wait)
     if code:
         return code
     # auto-merge is on (or the pull request merged): the owner's rerun answered the wait, so the label escalated goes off

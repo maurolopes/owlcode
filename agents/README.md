@@ -235,7 +235,7 @@ author and the owner as the git author of its commits: measured 2026-11-03.) The
 `needs-decision`, on a fourth ready signal, and when GitHub refuses auto-merge on an approve on every try, with "Base branch was
 modified", "is in clean (unstable, has_hooks) status" or a 502, 503 or 504 answer, or on the first try with any other answer (the job `report`); the implementer adds it when it asks the owner; the
 workflow `verdict-rerun` adds it when the owner's rerun (or the rerun of `gates-retry`) of the failed gates passes on an approved head that changes a code
-owner's file and the owner's label `owner-approved` does not stand, and when GitHub refuses auto-merge on every try, with "Base branch was modified" or a 502, 503 or 504 answer (its own `rerun` job). The review workflow removes it when a review starts a round, the implementer removes it when it
+owner's file and the owner's label `owner-approved` does not stand, and when GitHub refuses auto-merge on every try, with "Base branch was modified", "is in clean (unstable, has_hooks) status" or a 502, 503 or 504 answer, or on the first try with any other answer (its own `rerun` job, as `report`). The review workflow removes it when a review starts a round, the implementer removes it when it
 starts from the owner's answer, and the workflow `verdict-rerun` removes it when that rerun passes on an approved head
 that changes no code owner's file, or whose code owner's file the owner's label lifts, once auto-merge is on or the pull request merged: after 5 refused tries the label stays on. A
 failure to add or remove the label only warns in the workflow: the verdict and the check `verdict` stay as they are, and
@@ -275,7 +275,7 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 | In Review | Approved | The reviewer | The verdict is `approve` (with the `gates` workflow off, the gates it ran are green: below) |
 | In Review | Escalated | The reviewer | The verdict is `needs-decision`, also for a clean review when the issue's "Needs the owner" names a step before the merge that is not done yet (a check of the result, never a choice; after `owner-approved` or the owner's comment, a new round 1 gives its normal verdict; the review workflow adds the label `escalated`) |
 | Approved | Escalated | The review workflow | The approved pull request changes a code owner's file: it gets no auto-merge and waits for the owner's merge on GitHub (the workflow adds the label `escalated`) |
-| Approved | Escalated | The review workflow's job `report`, and the workflow `verdict-rerun`'s job `rerun` | GitHub refused to turn on auto-merge on every try, with "Base branch was modified" (another pull request merged at the same time), with "is in clean status", "is in unstable status" or "is in has_hooks status" (GitHub could merge the pull request at once; the next try merges it at once, OWL-104), or with a 502, 503 or 504 answer (GitHub's own failure); the job `report` tries 5 times, 10 s apart. Before each try it checks the workflow-file case (a workflow file and a state that merges at once: a comment, and no merge by the app), and before each new try it reads the pull request: auto-merge on or a merge already (a 5xx answer can come after GitHub did the work) ends the step with success, with no label and no move; after the last of the 5 failed tries, or at once after any other answer, the workflow adds the label `escalated` and comments on the issue; `rerun`, after it moved the issue to Approved, has the same 5 tries and the same read before each new try, but only for "Base branch was modified" and the 5xx answers: it fails the step at once, with no label, on any other answer, "is in clean status" included (OWL-109 gives it the same retry). The owner runs the failed job again, turns on auto-merge or merges on GitHub |
+| Approved | Escalated | The review workflow's job `report`, and the workflow `verdict-rerun`'s job `rerun` | GitHub refused to turn on auto-merge on every try, with "Base branch was modified" (another pull request merged at the same time), with "is in clean status", "is in unstable status" or "is in has_hooks status" (GitHub could merge the pull request at once; the next try merges it at once, OWL-104), or with a 502, 503 or 504 answer (GitHub's own failure); the job `report` tries 5 times, 10 s apart. Before each try it checks the workflow-file case (a workflow file and a state that merges at once: a comment, and no merge by the app), and before each new try it reads the pull request: auto-merge on or a merge already (a 5xx answer can come after GitHub did the work) ends the step with success, with no label and no move; after the last of the 5 failed tries, or at once after any other answer, the workflow adds the label `escalated` and comments on the issue; `rerun`, after it moved the issue to Approved, does the same as `report` (OWL-109): the same 5 tries, the same workflow-file check before each try, the same read before each new try, and for any other answer the label, the move to Escalated and a failed step at once. The owner runs the failed job again, turns on auto-merge or merges on GitHub |
 | In Progress | Escalated | The implementer | It has a question only the owner can answer (`implementer.md` "Asking the owner"; it adds the label `escalated` to the pull request when there is one) |
 | In Review | Escalated | The implementer | A second ready mark also started no review (`implementer.md` "When you are done" step 6; it adds the label `escalated` to the pull request). The owner's action (the owner's call, the triage of 2026-11-09): look at the Actions tab first, since the review watchdog may have started the review already. When no review runs, start it by hand with the round left empty, `gh workflow run claude-code-review.yml -f pr=N`, so the workflow counts the round from the earlier reviews; then move the issue back to In Review. Never a third ready mark and never `round=1`: both can count the round wrong |
 | Escalated | Todo or Canceled | The owner | The owner answered on the issue: Todo to have the answer implemented, Canceled to drop it (the orchestrator closes the open pull request 10 minutes later, `cancel_grace_minutes`, unless the issue is `hands-off`; with no orchestrator running, the owner closes it on GitHub; Done means merged) |
@@ -936,13 +936,15 @@ and their tests) are not in the copy: the machine's commands run from the loop's
    the API keys, personal API keys of the owner's Linear account (so `linear.py create --assignee me` assigns an issue to
    the owner), one for each place it is kept, so one can be revoked alone: one as the Actions secret `LINEAR_API_KEY`
    (`gh secret set NAME -R OWNER/REPO`, since run from another checkout it lands in that repository), one in the agent
-   user's keychain (`agent_user.py user`); never in a file ("The record"). Each has the permissions Read, Issues and
-   Create comments, limited to the team: no Write (a steered run cannot delete or archive issues, edit comments, or
-   change the team's labels, workflow states or projects; an issue's own state and labels are Issues, so every run
-   still moves its issue and labels a new one) and no Admin (no webhooks, integrations or members). `linear.py setup` needs Write:
-   the owner runs it with a key of its own. When a run fails with a permission error at a blocked-by link
-   (`issueRelationCreate`) or a new project (`projectCreate`), Write goes on that one key. On the owner's machine,
-   Linear's MCP server signed in once.
+   user's keychain (`agent_user.py user`); never in a file ("The record"). Each is limited to the team and has no Admin
+   (no webhooks, integrations or members). The Actions secret has the permissions Read, Issues and Create comments: no
+   Write (a steered workflow cannot delete or archive issues, edit comments, or change the team's labels, workflow
+   states or projects; an issue's own state and labels are Issues, so it still moves an issue and labels a new one).
+   The key in the agents' user's keychain has Read and Write (the owner's call, 2026-12-05, OWL-87): a run there also
+   makes blocked-by links (`issueRelationCreate`) and projects (`projectCreate`). README.md "The agents' macOS user"
+   lists each key with the calls that need each permission. `linear.py setup` needs Write: the owner runs it with a key
+   of its own. When a workflow fails with a permission error at a blocked-by link or a new project, Write goes on that
+   one key. On the owner's machine, Linear's MCP server signed in once.
 3. **The ruleset, the merge settings, the Actions policy for `pull_request_target`, the variables and the apps:** `owlcode github-setup OWNER/REPO --check GATE` (one
    for each required gate of the product) `--check verdict --code-owners --bypass-admin --auto-merge --app
    OWNER-NAME-implementer --app OWNER-NAME-reviewer --variable REVIEWER_APP_CLIENT_ID=ID --variable
@@ -1017,7 +1019,9 @@ and their tests) are not in the copy: the machine's commands run from the loop's
      says to run `owlcode admin --project TEAM` again from the owner's account. It prints the `Host NAME` block for the
      owner's `~/.ssh/config`, the line `herdr machine add NAME --label NAME --remote-session default` (the user is its
      own herdr machine), the config's `paseo_host = "ADDRESS:PORT"` (ADDRESS: this Mac's Tailscale address) and
-     `paseo_password_item`, and two `security` commands for the orchestrator's user.
+     `paseo_password_item`, and two `security` commands for the orchestrator's own user (full name `NAME orchestrator`:
+     `[service] user` after the move, else the one user that `owlcode admin --orchestrator` made; with no such user it
+     stops before any change, so make that user first).
    - As the new user: `sudo -iu NAME /usr/bin/python3 -I agent_user.py user`. It clones the product's repository only,
      and asks only for the product's keys: the implementer app of step 1 (installed on that repository alone), a Linear
      key limited to the product's team (step 2), and a Claude token of the user's own. Its git credential helper asks

@@ -1935,7 +1935,7 @@ def _one_line(items: Sequence[str], width: int, first: str) -> str:
     return first  # not reached: shown == 0 returns
 
 
-def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None) -> list[str]:
+def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None, commit: str = "") -> list[str]:
     """The plan as the lines of a screen `width` wide and `height` tall: the round's local time, the counts and the plan's
     age (in a narrow pane `updated` goes first, then the counts' names `b` and `r`, then the age); each Area in bold with the issues that hold it (`●` building, `◐` in review) and its Todo queue after
     `▸`, wrapped; then `yours`: what waits on the owner with its reason (bold yellow), `pull requests`: each other open
@@ -1944,7 +1944,8 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
     When the plan is taller than the screen, each queue takes one line ending in `+N more`; when it is still taller, the
     queues go, and then the lines past the screen's last (`+N more`), so the top line always shows. The marks carry the meaning, so the lines read with no color. A pure function: the
     tests need no terminal. While the state file's round start is newer than its plan and its process still runs, the first line is `round running for N min
-    (since HH:MM)`."""
+    (since HH:MM)`. With a `commit` (the installed copy's), the top line ends with `· owlcode COMMIT`; a narrow pane drops it
+    before the counts' words and the age's."""
     def paint(text: str, code: str) -> str:
         return f"\x1b[{code}m{text}\x1b[0m" if color and code else text
 
@@ -1963,11 +1964,13 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
         ages = [f"updated {_ago(age)} ago", f"{_ago(age)} ago"]
         # The longest top line that fits: the word `updated` goes first, then the counts' names, and the age last (a narrow pane).
         # The age stays as long as it can: its red color shows a stalled orchestrator.
-        count, tail = next(((c, t) for c in counts for t in ages if len(f"{at} · {c} · you {mark}" + (f" · {t}" if t else "")) <= width),
-                           (counts[-1], ""))
+        mine = f" · owlcode {commit}" if commit else ""
+        count, tail, mine = next(((c, t, k) for c in counts for t in ages for k in dict.fromkeys((mine, ""))
+                                  if len(f"{at} · {c} · you {mark}" + (f" · {t}" if t else "") + k) <= width),
+                                 (counts[-1], "", ""))
         head, you = f"{at} · {count} · ", f"you {mark}"
         old = age > 3 * int(plan.get("poll_seconds") or 60)
-        top.append(head + paint(you, BOLD_YELLOW if mark else "") + (" · " + paint(tail, RED if old else GRAY) if tail else ""))
+        top.append(head + paint(you, BOLD_YELLOW if mark else "") + (" · " + paint(tail, RED if old else GRAY) if tail else "") + (paint(mine, GRAY) if mine else ""))
     elif not top:
         top.append("no round yet")
 
@@ -2014,24 +2017,25 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
     return (top + body + [paint(text, code) for text, code, _ in rest])[:max(height, 1)]  # never taller: the pane would scroll
 
 
-def render_all(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None) -> list[str]:
+def render_all(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None, commit: str = "") -> list[str]:
     """The state file's content as a screen: one team's plan as `render` draws it; with `others`, each team apart,
     under its key in bold, the screen's height shared between them."""
     others = [o for o in plan.get("others") or [] if isinstance(o, dict)]
     if not others:
-        return render(plan, now, width, height, color, tz)
+        return render(plan, now, width, height, color, tz, commit)
     plans = [dict(plan, halted=None), *others]
     lines = [f"\x1b[{RED}m{line[:width]}\x1b[0m" if color else line[:width] for line in halt_banner(plan)]
     each = max((height - len(lines)) // len(plans), 3)
-    for p in plans:
+    for n, p in enumerate(plans):
         head = str(p.get("team") or "")
         lines.append(f"\x1b[1m{head}\x1b[0m" if color else head)
-        lines += render(p, now, width, each - 1, color, tz)
+        lines += render(p, now, width, each - 1, color, tz, commit if n == 0 else "")
     return lines[:max(height, 1)]
 
 
 def watch(path: Path, write: Callable[[str], None], size: Callable[[], tuple[int, int]], color: bool,
-          sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time, once: bool = False) -> int:
+          sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time, once: bool = False,
+          commit: str = "") -> int:
     """Draw the plan of `path` each time the file or the screen changes, and each time the age changes: it reads only that
     file, never Linear or GitHub. Ctrl-C ends it. With `once` (`--watch --once`, `owlcode watch --once`) it prints the
     plan one time, with no clear of the screen, and ends."""
@@ -2052,7 +2056,7 @@ def watch(path: Path, write: Callable[[str], None], size: Callable[[], tuple[int
                     mtime = seen
             seen = mtime
             width, height = size()
-            lines = render_all(plan, clock(), width, height, color) if plan else [f"no plan yet in {path}"]
+            lines = render_all(plan, clock(), width, height, color, None, commit) if plan else [f"no plan yet in {path}"]
             if once:
                 write("\n".join(lines) + "\n")
                 return 0
@@ -2635,8 +2639,9 @@ class PaseoHost:
 
 class PaseoEndpoints:
     """The Paseo host of products of more than one session endpoint (`make_host`): one `PaseoHost` for each endpoint, and
-    each call goes to the endpoint of its product. A start, a wake and a key's workspace go to the endpoint of the key's
-    team; a session or a workspace id goes to the endpoint that started or listed it. The list is every endpoint's, as one
+    each call goes to the endpoint of its product. A start goes to the endpoint of the key's team; a session or a workspace
+    id goes to the endpoint that started or listed it; a wake goes to an endpoint that the last list showed the key at
+    (`wake`), else to the endpoint of the key's team. The list is every endpoint's, as one
     daemon's list was every product's: the Runners, `Hosts` and `Stops` see one host. A list fails when one endpoint does not
     answer, so no round decides on half a list. The stops of every endpoint are read; for one profile, the first endpoint's
     stop counts (the products' order)."""
@@ -2646,6 +2651,7 @@ class PaseoEndpoints:
         self.default = default  # the first product's endpoint: a key of no team
         self.hosts = list(dict.fromkeys([default, *self.by_team.values()]))  # each endpoint once, the first product's first
         self.where: dict[str, PaseoHost] = {}  # a session or workspace id -> the endpoint that started or listed it
+        self.listed: dict[str, list[PaseoHost]] = {}  # an issue key -> the endpoints whose last list showed it: `wake`
 
     def of_key(self, key: str | None) -> PaseoHost:
         return self.by_team.get((key or "").partition("-")[0].upper(), self.default)
@@ -2684,19 +2690,28 @@ class PaseoEndpoints:
 
     def workspaces(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
+        listed: dict[str, list[PaseoHost]] = {}
         for host in self.hosts:
             for entry in host.workspaces():
                 self.where[str(entry.get("workspace_id") or "")] = host
+                if (key := space_key(entry)) and host not in listed.setdefault(key, []):
+                    listed[key].append(host)
                 out.append(entry)
+        self.listed = listed
         return out
 
     def close(self, workspace: str) -> None:
-        if workspace.startswith(WORKSPACE_PREFIX):
-            return self.of_key(workspace[len(WORKSPACE_PREFIX):].partition(":")[0]).close(workspace)
+        if workspace.startswith(WORKSPACE_PREFIX):  # the endpoint that listed the workspace, else the key's team's
+            return (self.where.get(workspace) or self.of_key(workspace[len(WORKSPACE_PREFIX):].partition(":")[0])).close(workspace)
         return self.of_session(workspace).close(workspace)
 
     def wake(self, key: str, text: str) -> bool:
-        return self.of_key(key).wake(key, text)
+        """The endpoint that the last list showed the key's sessions at (OWL-87): after a change of a product's
+        `paseo_host`, a session at the old endpoint, which another product still names, gets its wake there. With sessions
+        at several endpoints, the endpoint of the key's team comes first: new starts go there, so its session is the
+        newest. With no list that shows the key, the endpoint of the key's team, as before."""
+        team, listed = self.of_key(key), self.listed.get(key, [])
+        return (team if team in listed or not listed else listed[0]).wake(key, text)
 
     def paused(self) -> dict[str | None, tuple[str, str]]:
         found: dict[str | None, tuple[str, str]] = {}
@@ -2814,11 +2829,31 @@ def make_host(cfg: Config, password: Callable[[str], str] = keychain_password) -
         for c in team_configs(cfg):
             where = (c.endpoint.host, c.endpoint.password_item)
             if where not in made:
-                made[where] = PaseoHost(stops=cfg.stop_patterns, by_provider=harness_stops(cfg), endpoint=c.endpoint, password=password)
+                made[where] = endpoint_host(cfg, c.endpoint, password)
             by_team[c.team] = made[where]
         first = by_team[cfg.team]
         return first if len(made) == 1 else PaseoEndpoints(by_team, first)
     return ProcessHost(Path(cfg.log_dir).expanduser())
+
+
+def endpoint_host(cfg: Config, endpoint: Endpoint, password: Callable[[str], str] = keychain_password) -> PaseoHost:
+    """The Paseo host of one session endpoint: one that a product names, or an old one that `Hosts` keeps."""
+    return PaseoHost(stops=cfg.stop_patterns, by_provider=harness_stops(cfg), endpoint=endpoint, password=password)
+
+
+def hosts_of(cfg: Config, primary: Host, record: object) -> Hosts:
+    """The host in force with the old hosts of `record`: an old `session_host`, and an old Paseo endpoint that no product
+    names any more (a change of a product's `paseo_host`)."""
+    return Hosts(cfg.session_host, primary, lambda name: make_host(replace(cfg, session_host=name)), record,
+                 endpoints={c.endpoint.host for c in team_configs(cfg)}, make_endpoint=lambda e: endpoint_host(cfg, e))
+
+
+def session_endpoint(host: Host, space: str) -> Endpoint | None:
+    """The Paseo endpoint whose list showed the session `space`, after that list; None for a host of no endpoint."""
+    if isinstance(host, PaseoEndpoints):
+        found = host.where.get(space)
+        return found.endpoint if found else None
+    return host.endpoint if isinstance(host, PaseoHost) else None
 
 
 def local_paseo(host: Host) -> PaseoHost | None:
@@ -2845,25 +2880,42 @@ class Hosts:
     Only the host in force fails a list: an old host that cannot be reached leaves its sessions out of `workspaces`, so
     nothing shows them busy, a wake to them fails as before, and a fix that no session took gets one new session on the
     host in force after `claim_wait_seconds`. It keeps its record, and leaves after `drop_after` seconds with
-    no answer. A plain process lists nothing, so it is never an old host."""
+    no answer. A plain process lists nothing, so it is never an old host.
+    A change of a product's `paseo_host` works the same way: a Paseo session's row also holds its endpoint (`endpoint`,
+    the address, empty for the local daemon, and `item`, its password item), and a session at an endpoint that no
+    product names any more (not in `endpoints`) is on the old host `paseo@ADDRESS`, a Paseo host of that endpoint alone
+    (`make_endpoint`), until its last session closes. A session at an endpoint that another product still names stays
+    on the host in force: `PaseoEndpoints` sends its wake and its close to the endpoint that lists it."""
 
     def __init__(self, name: str, primary: Host, make: Callable[[str], Host], record: object = None,
-                 clock: Callable[[], float] = time.time, drop_after: float = 12 * HOUR) -> None:
+                 clock: Callable[[], float] = time.time, drop_after: float = 12 * HOUR,
+                 endpoints: Collection[str] | None = None, make_endpoint: Callable[[Endpoint], Host] | None = None) -> None:
         self.name, self.primary, self.make, self.clock, self.drop_after = name, primary, make, clock, drop_after
         self.seen: dict[str, list[tuple[str, str, float]]] = {name: []}  # host -> (key, id, first seen) of its sessions
         self.unreached: dict[str, float] = {}  # old host -> when its list first failed
         self.where: dict[str, str] = {}  # workspace id -> its host, from the last list: `close`
+        self.place: dict[str, Endpoint] = {}  # workspace id -> the Paseo endpoint that lists it: the record's `endpoint`
+        self.old_endpoints: dict[str, Endpoint] = {}  # `paseo@ADDRESS` -> that endpoint, which no product names any more
         found = record if isinstance(record, dict) else {}
         for row in found.get("sessions") or []:
             host, key, space = (str(row.get(k) or "") for k in ("host", "key", "id")) if isinstance(row, dict) else ("", "", "")
             at = _seconds(row.get("seen")) if isinstance(row, dict) else None
-            if (host == name or host in LISTED_HOSTS) and key and space and at is not None:
+            if not (key and space and at is not None):
+                continue
+            if host.partition("@")[0] == "paseo" and isinstance(address := row.get("endpoint"), str):
+                self.place[space] = endpoint = Endpoint(address, str(row.get("item") or ""))
+                if endpoints is not None and make_endpoint is not None:  # the endpoint decides the host: in force or old
+                    host = "paseo" if address in endpoints else f"paseo@{endpoint.name()}"
+                    if address not in endpoints:
+                        self.old_endpoints[host] = endpoint
+            if host == name or host in LISTED_HOSTS or host in self.old_endpoints:
                 self.seen.setdefault(host, []).append((key, space, at))
         unreached = found.get("unreached")
         for host, stamp in (unreached.items() if isinstance(unreached, dict) else ()):
             if host in self.seen and host != name and (at := _seconds(stamp)) is not None:
                 self.unreached[host] = at
-        self.others: dict[str, Host] = {host: make(host) for host in self.seen if host != name}
+        self.others: dict[str, Host] = {host: make_endpoint(self.old_endpoints[host]) if make_endpoint and host in self.old_endpoints
+                                        else make(host) for host in self.seen if host != name}
 
     def _host(self, name: str) -> Host:
         return self.primary if name == self.name else self.others[name]
@@ -2901,6 +2953,8 @@ class Hosts:
                 out.append({**entry, "host": name})
                 if (key := space_key(entry)) and space:
                     rows.append((key, space, first.get(space, now)))
+                    if (endpoint := session_endpoint(host, space)) is not None:
+                        self.place[space] = endpoint
             self.seen[name] = rows
         self.where = where
         for name in list(self.others):
@@ -2909,6 +2963,9 @@ class Hosts:
                 del self.others[name]
                 self.seen.pop(name, None)
                 self.unreached.pop(name, None)
+                self.old_endpoints.pop(name, None)
+        kept = {space for rows in self.seen.values() for _, space, _ in rows}
+        self.place = {space: e for space, e in self.place.items() if space in kept}
         return out
 
     def close(self, workspace: str) -> None:
@@ -2934,10 +2991,16 @@ class Hosts:
                 found.setdefault(profile, stop)
         return found
 
+    def _endpoint_fields(self, space: str) -> dict[str, str]:
+        """A Paseo session's endpoint in its row: the address (empty: the local daemon) and the password item, when it has one."""
+        if (endpoint := self.place.get(space)) is None:
+            return {}
+        return {"endpoint": endpoint.host, **({"item": endpoint.password_item} if endpoint.password_item else {})}
+
     def record(self) -> dict[str, Any]:
         """What the state file keeps (`hosts`): the host in force, each recorded session, and the old hosts with no answer."""
         return {"in_force": self.name,
-                "sessions": [{"host": name, "key": key, "id": space, "seen": _stamp(at)}
+                "sessions": [{"host": name, "key": key, "id": space, "seen": _stamp(at), **self._endpoint_fields(space)}
                              for name, rows in self.seen.items() for key, space, at in rows],
                 "unreached": {name: _stamp(at) for name, at in self.unreached.items()}}
 
@@ -4976,7 +5039,7 @@ def run_check(cfg: Config, probes: Probes, emit: Callable[[str], None] = print) 
     try:
         listed = probes.sessions()
         if cfg.session_host not in LISTED_HOSTS:  # a process lists nothing: only an old host's sessions are read
-            listed = [s for s in listed if s.get("host") in LISTED_HOSTS]
+            listed = [s for s in listed if str(s.get("host") or "").partition("@")[0] in LISTED_HOSTS]
         if cfg.session_host in LISTED_HOSTS or listed:
             lines += check_sessions(listed, now, probes.run_started, cfg.session_host)
     except Exception as e:
@@ -5029,6 +5092,15 @@ def read_sessions(run: Run = run_quiet) -> list[dict[str, Any]]:
     return [s for s in spaces if isinstance(s, dict)]
 
 
+def installed_commit_short(folder: Path | None = None) -> str:
+    """The short commit of this installed copy, from the `COMMIT` beside this file, or "" when there is none. A file read
+    only: the watch redraws often, so it makes no git call and no GitHub call."""
+    try:
+        return ((folder or Path(__file__).resolve().parent) / "COMMIT").read_text().strip()[:7]
+    except OSError:
+        return ""
+
+
 def read_installed(cfg: Config, run: Run = run_quiet) -> tuple[str | None, list[str] | None]:
     """The installed COMMIT and the commits of the clone's origin/main under the installed files that it lacks. A failed
     fetch leaves the clone's origin/main as it was: the comparison then reads what the last fetch saw. A COMMIT that the
@@ -5056,8 +5128,7 @@ def read_installed(cfg: Config, run: Run = run_quiet) -> tuple[str | None, list[
 def old_hosts_too(cfg: Config) -> Host:
     """The host in force with each old host of the state file's `hosts` record, so `--check` sees the old host's sessions
     too. Its list changes no state: the check never writes the state file."""
-    return Hosts(cfg.session_host, make_host(cfg), lambda name: make_host(replace(cfg, session_host=name)),
-                 read_record(Path(cfg.state_file).expanduser()))
+    return hosts_of(cfg, make_host(cfg), read_record(Path(cfg.state_file).expanduser()))
 
 
 def real_probes(cfg: Config) -> Probes:
@@ -5412,7 +5483,8 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
             sys.stdout.flush()
 
         return watch(Path(cfg.state_file).expanduser(), write, terminal_size,
-                     sys.stdout.isatty() and not os.environ.get("NO_COLOR"), sleep, once=args.once)
+                     sys.stdout.isatty() and not os.environ.get("NO_COLOR"), sleep, once=args.once,
+                     commit=installed_commit_short())
     def setup() -> list[Check]:
         return preflight(cfg, probes.profile_key if probes else lambda: profile_key(cfg),
                          probes.model if probes else lambda model: pi_model_exists(cfg, model),
@@ -5429,7 +5501,7 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
     state_file = Path(cfg.state_file).expanduser()
     primary = host or make_host(cfg)  # one host for every team: its list shows every team's sessions
     # the old hosts of the last process's record keep their sessions' wakes and closes
-    the_host = Hosts(cfg.session_host, primary, lambda name: make_host(replace(cfg, session_host=name)), read_record(state_file))
+    the_host = hosts_of(cfg, primary, read_record(state_file))
     def runtime_setup() -> list[Line]:
         return [*setup(), check_answer(f"{cfg.session_host} session list", the_host.workspaces)]
 
