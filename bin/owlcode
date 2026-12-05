@@ -4,7 +4,7 @@
     owlcode            print the list of commands
     owlcode COMMAND [ARGUMENT ...]
 
-Each command runs the script that its mise task ran before, through `.workflow/approved_run.py`, so the launcher still
+Each command but `version`, `watch`, `models-check` and `github-setup` (below) runs the script that its mise task ran before, through `.workflow/approved_run.py`, so the launcher still
 shows what changed in a guarded file since the owner's last yes. This file only maps a command to a script and its
 arguments, and runs it from this checkout. Put the checkout's `bin` on the PATH (README.md).
 
@@ -23,6 +23,10 @@ that store those items, and refuses a name that a table names as its `agent_user
 `watch` runs the installed `orchestrator.py --watch` as `[service] user` through `sudo -u USER -H` (OWL-72): the state file is
 in that user's home, and in design b2 no other user can read it. It takes `[service] install_dir` for the path.
 
+`version` (OWL-112) runs in this process, with no sudo: it reads `[service] install_dir`'s `COMMIT` (root's file, mode 644) and
+prints the installed commit with its date and subject from this checkout, and the commits of the checkout's `origin/main`
+after it.
+
 Standard library only; Python 3.9 (`/usr/bin/python3`) and newer, so it runs where the Mac has only the Command Line Tools.
 """
 
@@ -30,6 +34,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -214,6 +219,42 @@ def watch_command(args: Sequence[str]) -> list[str]:
             f"{install_dir.rstrip('/')}/orchestrator.py", "--config", str(CONFIG), "--watch", *args]
 
 
+def version_command(args: Sequence[str]) -> list[str]:
+    """Never run: `main` runs `version` in this process, and this entry is for the list of commands."""
+    raise Refused("owlcode version runs in this process")
+
+
+def git_out(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
+
+
+def version_lines(config: Path = CONFIG, git: Callable[..., subprocess.CompletedProcess[str]] = git_out) -> list[str]:
+    """The lines of `owlcode version`: the installed commit with its date and subject, and the count of commits of this
+    checkout's `origin/main` after it. A failed fetch says so and uses the last `origin/main`. Raises Refused."""
+    install_dir = service_table(config, "`owlcode version` takes [service] install_dir from it").get("install_dir", "")
+    if not install_dir.startswith("/"):
+        raise Refused(f"{config}: [service] install_dir {install_dir!r} is not an absolute path")
+    try:
+        commit = (Path(install_dir) / "COMMIT").read_text().strip()
+    except OSError:
+        commit = ""
+    if not commit:
+        return ["not installed: run owlcode install"]
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit) or git("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
+        return [f"installed {commit[:40]}: not a commit of this checkout"]
+    info = git("log", "-1", "--format=%h|%cs|%s", commit).stdout.strip().split("|", 2)
+    lines = [f"installed: {info[0]} ({info[1]}, {info[2]})"]
+    if git("fetch", "-q", "origin", "main").returncode != 0:
+        lines.append("fetch failed: the count uses the last origin/main")
+    done = git("rev-list", "--count", f"{commit}..origin/main")
+    if done.returncode != 0:
+        raise Refused("cannot count the commits of origin/main after the installed one: " + (done.stderr.strip() or "git failed"))
+    count = int(done.stdout.strip())
+    lines.append("origin/main: " + (f"{count} commit{'s' if count != 1 else ''} after it: run owlcode install" if count
+                                    else "no commit after it"))
+    return lines
+
+
 def github_setup_command(args: Sequence[str]) -> list[str]:
     """Not through the launcher: `.workflow/github_setup.py` is a code owner's file (CODEOWNERS), so the owner read it at
     the merge. It runs as the owner, with the owner's `gh` login, and needs no root."""
@@ -244,6 +285,7 @@ COMMANDS: Mapping[str, tuple[str, str, Callable[[Sequence[str]], list[str]]]] = 
                "the keychain's password)", install_command("unlock")),
     "watch": ("watch [--once]", "draw the orchestrator's plan of every team in place, as [service] user, until Ctrl-C; --once prints "
               "it one time (sudo)", watch_command),
+    "version": ("version", "show the installed commit and the commits of origin/main after it, with no sudo", version_command),
     "models": ("models", "show the inference catalog's valid combinations and token prices", agent_command("models")),
     "models-check": ("models-check", "compare catalog IDs with the providers' model lists, as the agents' user", models_check_command),
     "admin": ("admin [--project TEAM|--orchestrator NAME]", "make the agents' group, user and home, and copy agent_user.py there; "
@@ -251,7 +293,7 @@ COMMANDS: Mapping[str, tuple[str, str, Callable[[Sequence[str]], list[str]]]] = 
               "Paseo port, or with --orchestrator NAME the orchestrator's own user, with its keychain, mise, gh and the paseo link: no session runs there (sudo)",
               admin_command),
     "github-setup": ("github-setup OWNER/REPO [FLAG ...]", "set up a product's GitHub repository as the loop needs it: the merge "
-                     "settings, the ruleset, the Actions variables and the apps' install pages, with your gh login; --dry-run "
+                     "settings, the ruleset, the Actions policy for `pull_request_target`, the Actions variables and the apps' install pages, with your gh login; --dry-run "
                      "first, --help for the flags", github_setup_command),
 }
 
@@ -280,6 +322,16 @@ def argv_for(args: Sequence[str]) -> list[str]:
 def main(args: Sequence[str]) -> int:
     if not args or args[0] in ("help", "-h", "--help"):
         print(help_text())
+        return 0
+    if args[0] == "version":
+        if len(args) != 1:
+            print("owlcode version takes no argument", file=sys.stderr)
+            return 2
+        try:
+            print("\n".join(version_lines()))
+        except Refused as e:
+            print(e, file=sys.stderr)
+            return 2
         return 0
     try:
         argv = argv_for(args)

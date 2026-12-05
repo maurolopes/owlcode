@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import re
 import subprocess
 from pathlib import Path
 
@@ -234,3 +235,85 @@ def test_admin_of_the_orchestrator_refuses_the_service_user_while_a_table_has_no
         'repo = "owner/qrs"\n', 'repo = "owner/qrs"\nagent_user = "acme-qrs"\n').replace(
         'paseo_port = 6768\n', 'paseo_port = 6768\nagent_user = "acme-abc"\n', 1))
     assert owlcode.argv_for(["admin", "--orchestrator", "acme-agent"])[:2] == ["sudo", "AGENT_USER=acme-agent"]
+
+
+def _clone_with_commits(tmp_path: Path, count: int) -> tuple[Path, list[str]]:
+    """A checkout with `origin/main` of `count` commits (a bare remote), and the hashes."""
+    remote, clone = tmp_path / "remote.git", tmp_path / "clone"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    subprocess.run(["git", "clone", "-q", str(remote), str(clone)], check=True, capture_output=True)
+    hashes = []
+    for n in range(count):
+        subprocess.run([*git, "-C", str(clone), "commit", "-q", "--allow-empty", "-m", f"Merge pull request #{n}"], check=True)
+        hashes.append(subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip())
+    subprocess.run(["git", "-C", str(clone), "push", "-q", "origin", "HEAD:main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(clone), "fetch", "-q", "origin"], check=True)
+    return clone, hashes
+
+
+def _version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, commit: str | None, count: int = 3) -> list[str]:
+    clone, hashes = _clone_with_commits(tmp_path, count)
+    install = tmp_path / "install"
+    install.mkdir()
+    if commit is not None:
+        (install / "COMMIT").write_text((hashes[int(commit)] if commit.isdigit() else commit) + "\n")
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(f'[service]\ninstall_dir = "{install}"\n')
+    monkeypatch.setattr(owlcode, "REPO", clone)
+    return owlcode.version_lines(config)
+
+
+def test_version_two_commits_behind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = _version(tmp_path, monkeypatch, "0")
+    assert re.fullmatch(r"installed: [0-9a-f]+ \(\d{4}-\d\d-\d\d, Merge pull request #0\)", lines[0])
+    assert lines[1:] == ["origin/main: 2 commits after it: run owlcode install"]
+
+
+def test_version_at_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = _version(tmp_path, monkeypatch, "2")
+    assert lines[0].startswith("installed: ") and lines[1:] == ["origin/main: no commit after it"]
+
+
+def test_version_without_commit_and_with_an_unknown_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _version(tmp_path, monkeypatch, None) == ["not installed: run owlcode install"]
+    unknown = "a" * 40
+    (tmp_path / "b").mkdir()
+    assert _version(tmp_path / "b", monkeypatch, unknown) == [f"installed {unknown}: not a commit of this checkout"]
+
+
+def test_version_says_a_failed_fetch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone, hashes = _clone_with_commits(tmp_path, 2)
+    install = tmp_path / "install"
+    install.mkdir()
+    (install / "COMMIT").write_text(hashes[0])
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(f'[service]\ninstall_dir = "{install}"\n')
+    monkeypatch.setattr(owlcode, "REPO", clone)
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        done = owlcode.git_out(*args)
+        return subprocess.CompletedProcess(done.args, 1, "", "no network") if args[0] == "fetch" else done
+    lines = owlcode.version_lines(config, git)
+    assert lines[1] == "fetch failed: the count uses the last origin/main" and "1 commit after it" in lines[2]
+
+
+def test_version_is_in_the_list_and_takes_no_argument(capsys: pytest.CaptureFixture[str]) -> None:
+    assert "owlcode version " in owlcode.help_text()
+    assert owlcode.main(["version", "x"]) == 2
+
+
+def test_version_refuses_when_origin_main_cannot_be_counted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone, hashes = _clone_with_commits(tmp_path, 1)
+    install = tmp_path / "install"
+    install.mkdir()
+    (install / "COMMIT").write_text(hashes[0])
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(f'[service]\ninstall_dir = "{install}"\n')
+    monkeypatch.setattr(owlcode, "REPO", clone)
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        done = owlcode.git_out(*args)
+        return subprocess.CompletedProcess(done.args, 128, "", "bad revision") if args[0] == "rev-list" else done
+    with pytest.raises(owlcode.Refused, match=r"cannot count the commits of origin/main.*bad revision"):
+        owlcode.version_lines(config, git)

@@ -104,3 +104,29 @@ def test_an_issue_a_product_files_in_the_loops_team_names_no_product_in_each_pla
     for path in ("agents/README.md", "agents/implementer.md", "agents/planner.md", ".agents/skills/issue/SKILL.md"):
         text = " ".join((REAL_REPO / path).read_text().split())
         assert sentence in text, f"{path} lacks the rule for an issue that a product's run files in the loop's team"
+
+
+def test_a_product_issue_that_waits_for_a_loop_issue_gets_no_relation_in_each_place():
+    """OWL-98: the loop's issue holds no relation; the product's issue waits with a trigger line in Backlog."""
+    sentence = "holds no relation to the product's issue and no comment about it"
+    trigger = "`Take it when: the loop bump that contains LOOP-ISSUE-URL merges`"
+    for path in ("agents/README.md", "agents/implementer.md", "agents/planner.md", ".agents/skills/issue/SKILL.md"):
+        text = " ".join((REAL_REPO / path).read_text().split())
+        assert sentence in text and trigger in text, f"{path} lacks the no-relation rule for a product's issue"
+
+
+def test_the_found_in_line_names_the_loop_team_exception():
+    """OWL-98: AGENTS.md and agents/README.md give the exception to the `Found in KEY` line."""
+    exception = "a product's run that files in the loop's team writes `From: a product's run, DATE` instead"
+    for path in ("AGENTS.md", "agents/README.md"):
+        text = " ".join((REAL_REPO / path).read_text().split())
+        assert exception in text, f"{path} lacks the exception to the `Found in KEY` line"
+
+
+def test_the_no_link_steps_of_a_product_issue_are_held():
+    """OWL-98: the implementer's steps and the README's words for a product's issue that needs a loop change first."""
+    implementer = " ".join((REAL_REPO / "agents/implementer.md").read_text().split())
+    assert "link no issues" in implementer and "`state KEY Backlog`" in implementer
+    assert '`trigger KEY --when "the loop bump that contains LOOP-ISSUE-URL merges"`' in implementer
+    readme = " ".join((REAL_REPO / "agents/README.md").read_text().split())
+    assert "but with no blocked-by link" in readme

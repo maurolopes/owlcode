@@ -2707,6 +2707,27 @@ def test_a_repository_that_the_app_does_not_reach_and_a_missing_key_are_refused(
             agent.service_app_token(sh, app, "acme/product", not_installed, lambda: 1_800_000_000.0)
 
 
+ALL_APP_PERMISSIONS = {"actions": "read", "checks": "read", "contents": "read", "statuses": "read", "metadata": "read",
+                       "issues": "write", "pull_requests": "write"}
+
+
+def test_the_app_check_fails_for_each_missing_or_lower_permission(app_key):
+    app = agent.ServiceApp("Iv23liORCHESTRA1", APP_ITEM, ("acme/product",))
+
+    def check(permissions):
+        def api(method, path, bearer, body=None):
+            return {"slug": "acme-orchestrator"} if path == "/app" else {"id": 77, "permissions": permissions}
+        return agent.app_check(app_sh(app_key), app, api, lambda: 1_800_000_000.0)
+
+    no_actions = {k: v for k, v in ALL_APP_PERMISSIONS.items() if k != "actions"}
+    assert check(no_actions) == [(agent.FAIL, "github: the orchestrator's app acme-orchestrator on acme/product lacks actions: "
+        "read (gh reads each check's workflow run): add it on the app's page (Permissions & events), then accept it on the installation")]
+    lines = check({**ALL_APP_PERMISSIONS, "issues": "read"})
+    assert [l[0] for l in lines] == [agent.FAIL] and "lacks issues: write" in lines[0][1]
+    assert check({**ALL_APP_PERMISSIONS, "issues": "admin"}) == [(agent.OK, "github: the orchestrator's app acme-orchestrator reaches acme/product")]
+    assert len(check({})) == 7 and len(check(None)) == 7, "an installation with no permissions lacks them all"
+
+
 def test_the_app_check_names_the_app_and_each_repository_it_reaches_or_not(app_key):
     app = agent.ServiceApp("Iv23liORCHESTRA1", APP_ITEM, ("acme/product", "other/xyz"))
 
@@ -2716,7 +2737,7 @@ def test_the_app_check_names_the_app_and_each_repository_it_reaches_or_not(app_k
             return {"slug": "acme-orchestrator", "id": 5}
         if path == "/repos/other/xyz/installation":
             raise http_error(path, 404)
-        return {"id": 77}
+        return {"id": 77, "permissions": ALL_APP_PERMISSIONS}
 
     assert agent.app_check(app_sh(app_key), app, api, lambda: 1_800_000_000.0) == [
         (agent.OK, "github: the orchestrator's app acme-orchestrator reaches acme/product"),

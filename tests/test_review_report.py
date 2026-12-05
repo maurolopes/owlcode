@@ -250,3 +250,70 @@ def test_the_owners_approve_reads_only_the_current_round_count_and_keeps_open_fi
     assert run.returncode == 0, run.stdout + run.stderr
     lines = (tmp_path / "cap" / "work" / "ABC-303-follow-up.md").read_text().splitlines()
     assert len(lines) == 6 and lines[-1] == "- [ ] R1-4 b.py:9: Stale."
+
+
+def merge_files(name: str) -> tuple[str, str, int]:
+    return ("pulls/7/files", json.dumps({"filename": name, "status": "modified", "patch": "+a"}) + "\n", 0)
+
+
+def test_auto_merge_tries_again_when_github_says_the_pull_request_is_clean_or_unstable(tmp_path):
+    """OWL-104: GitHub refuses auto-merge for a pull request that it can merge at once ("is in unstable status", "is in clean
+    status"): the next try merges at once. Before, the step failed with no label and no move, and nothing merged the pull request."""
+    view = [("--json headRefName", "abc-104-x\n", 0), ("--json title", "A title\n", 0)]
+    more = {"TRIES": "3", "WAIT": "0", "LINEAR_API_KEY": "key"}
+    files = {".github/linear.py": FAKE_LINEAR}
+    for word in ("unstable", "clean", "has_hooks"):
+        refusal = f"GraphQL: Pull request Pull request is in {word} status (enablePullRequestAutoMerge)\n"
+        rules = [merge_files("app/x.py"), (MERGE, refusal, 1, 1), ("--json state,autoMergeRequest", "no\n", 0), *view]
+        run, calls = run_step(tmp_path / word, "report", REPORT_MERGE, rules, files, more)
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert calls.count(MERGE) == 2 and ADD_LABEL not in calls and not any(c.startswith("linear ") for c in calls), word
+    # still refused on the last try: the label, the move to Escalated with GitHub's answer and the run's link, exit 1
+    refusal = "GraphQL: Pull request Pull request is in unstable status (enablePullRequestAutoMerge)\n"
+    rules = [merge_files("app/x.py"), (MERGE, refusal, 1), ("--json state,autoMergeRequest", "no\n", 0), *view]
+    run, calls = run_step(tmp_path / "never", "report", REPORT_MERGE, rules, files, {**more, "GITHUB_RUN_ID": "555"})
+    assert run.returncode == 1 and calls.count(MERGE) == 3 and ADD_LABEL in calls, run.stdout + run.stderr
+    assert [c for c in calls if c.startswith("linear ")][-1] == "linear state ABC-9 Escalated"
+    text = (tmp_path / "never" / "work" / "retry.md").read_text()
+    assert "is in unstable status" in text and "run 555" in text and "after 3 tries" in text
+
+
+def test_a_retry_never_makes_the_app_merge_a_workflow_file(tmp_path):
+    """OWL-104: the workflow-file check runs before each try. A pull request that changes a workflow file is "blocked" at the
+    first try (gh asks for auto-merge: refused as "clean"), and is clean at the retry: it gets the comment and no second merge."""
+    workflow = merge_files(".github/workflows/x.yml")
+    refusal = "GraphQL: Pull request Pull request is in clean status (enablePullRequestAutoMerge)\n"
+    state = "--json mergeStateStatus"
+    # a workflow file is a code owner's file: only the owner's label for this head sends it to auto_merge
+    more = {"TRIES": "3", "WAIT": "0", "OWNER_APPROVED": "true", "HEAD": HEAD}
+    head = ("--json headRefOid", HEAD + "\n", 0)
+    # clean at the first read: the comment at once, no merge at all
+    run, calls = run_step(tmp_path / "clean", "report", REPORT_MERGE, [workflow, head, (state, "CLEAN\n", 0)], more=more)
+    assert run.returncode == 0 and MERGE not in calls and any(c.startswith("pr comment 7") for c in calls), run.stdout
+    # blocked at the first read, refused as "clean", clean at the retry: one merge try, then the comment
+    rules = [workflow, head, (state, "BLOCKED\n", 0, 1), (state, "CLEAN\n", 0), (MERGE, refusal, 1),
+             ("--json state,autoMergeRequest", "no\n", 0)]
+    run, calls = run_step(tmp_path / "retry", "report", REPORT_MERGE, rules, more=more)
+    assert run.returncode == 0 and calls.count(MERGE) == 1, run.stdout + run.stderr
+    assert sum(c.startswith("pr comment 7") for c in calls) == 1 and ADD_LABEL not in calls
+    assert calls.index(next(c for c in calls if c.startswith("pr comment 7"))) > calls.index(MERGE)
+
+
+def test_an_unknown_refusal_of_auto_merge_escalates_at_once(tmp_path):
+    """OWL-104: any answer that a new try cannot fix gets the label and the move to Escalated with GitHub's answer, and the
+    step fails. Before, it failed with no label and no move."""
+    view = [("--json headRefName", "abc-104-x\n", 0), ("--json title", "A title\n", 0)]
+    answer = "GraphQL: Pull request is not mergeable (enablePullRequestAutoMerge)\n"
+    more = {"TRIES": "3", "WAIT": "0", "LINEAR_API_KEY": "key", "GITHUB_RUN_ID": "555"}
+    run, calls = run_step(tmp_path / "unknown", "report", REPORT_MERGE, [merge_files("app/x.py"), (MERGE, answer, 1), *view],
+                          {".github/linear.py": FAKE_LINEAR}, more)
+    assert run.returncode == 1 and calls.count(MERGE) == 1 and ADD_LABEL in calls, run.stdout + run.stderr
+    assert [c for c in calls if c.startswith("linear ")][1:] == ["linear comment ABC-9 --body-file retry.md",
+                                                                 "linear state ABC-9 Escalated"]
+    text = (tmp_path / "unknown" / "work" / "retry.md").read_text()
+    assert "not mergeable" in text and "run 555" in text and "after 1 try" in text
+    # a pull request that merged meanwhile keeps its issue, and still gets the label
+    run, calls = run_step(tmp_path / "merged", "report", REPORT_MERGE,
+                          [merge_files("app/x.py"), (MERGE, answer, 1), ("--json state --jq .state", "MERGED\n", 0), *view],
+                          {".github/linear.py": FAKE_LINEAR}, more)
+    assert run.returncode == 1 and ADD_LABEL in calls and "linear state ABC-9 Escalated" not in calls

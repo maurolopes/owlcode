@@ -6,6 +6,7 @@
 # The service reads the installed copy only at its start: an edit of it takes effect after `owlcode restart`.
 
 poll_seconds = 60       # the sleep between two rounds
+alert_failed_rounds = 15  # a team's failed rounds in a row before the service files an issue in that team (about 20 minutes at 60 s: rounds also take time)
 halt_check_minutes = 5  # retry the setup preflight this often while starts are halted
 max_runs = 3            # how many runs may build at once (`building`): every issue in In Progress, whatever its pull request and its
                         # session show (a fix round too), and a start of this process or a busy session of an issue in Todo

@@ -55,7 +55,7 @@ product's repository by design and writes no code, so the count gives no WARN, a
 public repository shares its implementer app (the orchestrator's app is installed on N repositories)`. `owlcode check`
 (`deploy/install.py`) then runs the installed `agent_user.py app-check` as the service's user: one line for each
 product's repository, `ok   github: the orchestrator's app NAME reaches OWNER/NAME` or `FAIL github: the orchestrator's
-app NAME is not installed on OWNER/NAME` (NAME: the app's slug, from `GET /app`).
+app NAME is not installed on OWNER/NAME`, or one `FAIL github: the orchestrator's app NAME on OWNER/NAME lacks PERM: LEVEL (WHY): add it on the app's page (Permissions & events), then accept it on the installation` for each permission that the installation lacks or holds too low, and no `ok` line (NAME: the app's slug, from `GET /app`).
 With the orchestrator's app, the check cannot see the installations of the implementer apps: the owner checks them in each implementer app's settings, as for the reviewer app.
 Each product names its session endpoint, where its sessions run: the first product with three keys at the top of the
 config, a later one in its `[[product]]` table. Each key is optional, and a product with none of them runs in the local
@@ -161,6 +161,18 @@ key besides `LINEAR_API_KEY` from the agents' keychain: the item is the variable
 environment inside `agent_user.py run`, which clears the key variables of its caller. Only `install` writes the plist that holds that
 lookup: a new `linear_key_env` takes effect after `owlcode install`, never after `owlcode restart` (a restart keeps the
 plist, and `install.py check` says so in its FAIL line for that key).
+
+**A team whose rounds fail** (OWL-113). While a team's round fails (`round failed (TEAM): ...`), the service starts, wakes and
+escalates nothing for that team, and another team's recent round makes the check of the service pass. So `owlcode check` prints one
+line for each team, from the state file: `ok   TEAM: last round passed 1 min ago`, or `FAIL TEAM: no round passed for 45 min; the
+last error: RuntimeError: gh pr list failed: ...` (error text cut to 200 characters) when its last passed round is older than
+three poll periods. After `alert_failed_rounds` (15) failed rounds in a row, the service also files one issue in that team's own
+Linear team for each kind of error (the exception's type and the first words of its message): title `The orchestrator's rounds fail:
+RuntimeError: gh pr list failed`, Triage, labels `hands-off` and (when the team has it) the Area label of the setup notice,
+priority Urgent, no size. The state file keeps the streak and the issue's key (`streak`, `alerts`), so a restart makes no second
+issue. The first passed round adds `Rounds pass again since TIME, after N failed rounds.` and moves the issue to Done. When Linear
+itself fails, the service logs `alert not written (TEAM): ERROR` once for each failed write and tries again in the next round; the
+FAIL line of `owlcode check` still shows the failure. A dry run counts and writes nothing.
 
 `dry_run` (the default) writes nothing to Linear or GitHub and starts nothing. Each round writes its plan as JSON to
 `state_file` (default `~/.local/state/orchestrator/state.json`): a GUI, `--check` and `--watch` read that file,

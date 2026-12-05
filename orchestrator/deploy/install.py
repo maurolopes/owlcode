@@ -1168,7 +1168,7 @@ def app_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
     """With the orchestrator's own app (`[service] app_client_id`, OWL-70): the installed `agent_user.py app-check` as the
     service's user, whose keychain holds the app's key: one line for each product's repository, `ok   github: the
     orchestrator's app NAME reaches OWNER/NAME` or `FAIL github: the orchestrator's app NAME is not installed on
-    OWNER/NAME`. No line without the app: the installed `--check`'s `GitHub` line covers the implementer key."""
+    OWNER/NAME`, or one FAIL line for each permission that the installation lacks. No line without the app: the installed `--check`'s `GitHub` line covers the implementer key."""
     if not svc.app_client_id:
         return []
     done = run(["sudo", "-u", svc.user, "-H", "/usr/bin/python3", "-I", str(svc.install_dir / "agent_user.py"), "app-check"],
