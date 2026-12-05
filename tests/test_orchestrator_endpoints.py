@@ -462,3 +462,29 @@ def test_the_record_holds_each_paseo_session_s_endpoint_and_a_named_endpoint_sta
     mixed = orch.Hosts("herdr", orch.ProcessHost(tmp_path), {"paseo": host}.__getitem__,
                        {"sessions": [rows["agent-0001"], old_row]}, endpoints={HOST_A, ""}, make_endpoint=lambda e: Keychain())
     assert sorted(mixed.others) == ["paseo", f"paseo@{HOST_B}"] and mixed.old_endpoints == {f"paseo@{HOST_B}": orch.Endpoint(HOST_B, "xyz-pw")}
+
+
+def test_a_product_that_leaves_an_endpoint_that_another_product_still_names_keeps_its_session_there(tmp_path: Path) -> None:
+    """ABC and XYZ were on the local daemon. ABC moved to endpoint A while ABC-7 still runs on the local daemon, and XYZ
+    stays there (the first product of the move to project users). The local daemon is still in force, so no old host:
+    the wake and the retry close of ABC-7 go to the endpoint that lists it, never to ABC's new endpoint A."""
+    cfg = config(tmp_path, f'paseo_host = "{HOST_A}"\npaseo_password_item = "abc-pw"\n', XYZ)
+    host = orch.make_host(cfg, password=Keychain())
+    new, local = Daemon([]), Daemon([{**AGENTS[0], "id": "agent-0201", "name": "ABC-7 ·", "status": "idle"},
+                                     {**AGENTS[0], "id": "agent-0101", "name": "XYZ-3 ·", "status": "idle"}])
+    host.of_key("ABC-1").run, host.of_key("XYZ-1").run = new, local
+    record = {"in_force": "paseo", "sessions": [{"host": "paseo", "key": "ABC-7", "id": "agent-0201", "seen": "2026-12-01T10:00:00Z",
+                                                 "endpoint": ""}]}
+    hosts = orch.hosts_of(cfg, host, record)
+    assert hosts.others == {}
+    assert sorted(s["label"] for s in hosts.workspaces()) == ["ABC-7 ·", "XYZ-3 ·"], "each session listed once"
+    assert hosts.wake("ABC-7", "wake up") is True and "send" in local.verbs() and "send" not in new.verbs()
+    # the agent archived, its workspace's archive failed: the retry close goes to the endpoint that listed the workspace
+    local.agents = local.agents[1:]
+    host.of_key("XYZ-1").retry.add("ABC-7")
+    assert "workspace:ABC-7:wks_1" in [s["workspace_id"] for s in hosts.workspaces()]
+    new.calls.clear()
+    hosts.close("workspace:ABC-7:wks_1")
+    assert "workspace archive" in local.verbs() and new.calls == []
+    # a key that no list shows still goes to its team's endpoint, as before
+    assert hosts.wake("ABC-8", "x") is False and "ls" in new.verbs()

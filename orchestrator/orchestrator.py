@@ -2639,8 +2639,9 @@ class PaseoHost:
 
 class PaseoEndpoints:
     """The Paseo host of products of more than one session endpoint (`make_host`): one `PaseoHost` for each endpoint, and
-    each call goes to the endpoint of its product. A start, a wake and a key's workspace go to the endpoint of the key's
-    team; a session or a workspace id goes to the endpoint that started or listed it. The list is every endpoint's, as one
+    each call goes to the endpoint of its product. A start goes to the endpoint of the key's team; a session or a workspace
+    id goes to the endpoint that started or listed it; a wake goes to an endpoint that the last list showed the key at
+    (`wake`), else to the endpoint of the key's team. The list is every endpoint's, as one
     daemon's list was every product's: the Runners, `Hosts` and `Stops` see one host. A list fails when one endpoint does not
     answer, so no round decides on half a list. The stops of every endpoint are read; for one profile, the first endpoint's
     stop counts (the products' order)."""
@@ -2650,6 +2651,7 @@ class PaseoEndpoints:
         self.default = default  # the first product's endpoint: a key of no team
         self.hosts = list(dict.fromkeys([default, *self.by_team.values()]))  # each endpoint once, the first product's first
         self.where: dict[str, PaseoHost] = {}  # a session or workspace id -> the endpoint that started or listed it
+        self.listed: dict[str, list[PaseoHost]] = {}  # an issue key -> the endpoints whose last list showed it: `wake`
 
     def of_key(self, key: str | None) -> PaseoHost:
         return self.by_team.get((key or "").partition("-")[0].upper(), self.default)
@@ -2688,19 +2690,28 @@ class PaseoEndpoints:
 
     def workspaces(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
+        listed: dict[str, list[PaseoHost]] = {}
         for host in self.hosts:
             for entry in host.workspaces():
                 self.where[str(entry.get("workspace_id") or "")] = host
+                if (key := space_key(entry)) and host not in listed.setdefault(key, []):
+                    listed[key].append(host)
                 out.append(entry)
+        self.listed = listed
         return out
 
     def close(self, workspace: str) -> None:
-        if workspace.startswith(WORKSPACE_PREFIX):
-            return self.of_key(workspace[len(WORKSPACE_PREFIX):].partition(":")[0]).close(workspace)
+        if workspace.startswith(WORKSPACE_PREFIX):  # the endpoint that listed the workspace, else the key's team's
+            return (self.where.get(workspace) or self.of_key(workspace[len(WORKSPACE_PREFIX):].partition(":")[0])).close(workspace)
         return self.of_session(workspace).close(workspace)
 
     def wake(self, key: str, text: str) -> bool:
-        return self.of_key(key).wake(key, text)
+        """The endpoint that the last list showed the key's sessions at (OWL-87): after a change of a product's
+        `paseo_host`, a session at the old endpoint, which another product still names, gets its wake there. With sessions
+        at several endpoints, the endpoint of the key's team comes first: new starts go there, so its session is the
+        newest. With no list that shows the key, the endpoint of the key's team, as before."""
+        team, listed = self.of_key(key), self.listed.get(key, [])
+        return (team if team in listed or not listed else listed[0]).wake(key, text)
 
     def paused(self) -> dict[str | None, tuple[str, str]]:
         found: dict[str | None, tuple[str, str]] = {}
@@ -2873,7 +2884,8 @@ class Hosts:
     A change of a product's `paseo_host` works the same way: a Paseo session's row also holds its endpoint (`endpoint`,
     the address, empty for the local daemon, and `item`, its password item), and a session at an endpoint that no
     product names any more (not in `endpoints`) is on the old host `paseo@ADDRESS`, a Paseo host of that endpoint alone
-    (`make_endpoint`), until its last session closes."""
+    (`make_endpoint`), until its last session closes. A session at an endpoint that another product still names stays
+    on the host in force: `PaseoEndpoints` sends its wake and its close to the endpoint that lists it."""
 
     def __init__(self, name: str, primary: Host, make: Callable[[str], Host], record: object = None,
                  clock: Callable[[], float] = time.time, drop_after: float = 12 * HOUR,

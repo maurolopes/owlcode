@@ -196,7 +196,9 @@ host in force after `claim_wait_seconds`; it leaves after 12 hours with no answe
 own view, and Linear is shared. A change of a product's `paseo_host` works the same way: the record's row of a Paseo
 session also holds its endpoint (`endpoint`, and `item`, its password item), and a session at an endpoint that no product
 names any more stays on the old host `paseo@ADDRESS` (its list, its wakes and its close there, with the recorded password
-item) until its last session closes. Keep the old password item in the keychain until then.
+item) until its last session closes. Keep the old password item in the keychain until then. When another product still
+names the old endpoint, the host in force lists it, and a wake and the close of a workspace go to the endpoint that
+listed the key's session, not to the key's new endpoint.
 
 `deploy/` holds the service. It merges on the verdict, and the owner checks it when it runs: each `owlcode` command
 goes through the owner's launcher `.workflow/approved_run.py`, which shows what changed in `install.py`, `service.py`
