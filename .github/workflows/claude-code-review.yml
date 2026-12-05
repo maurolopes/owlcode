@@ -496,11 +496,11 @@ jobs:
       # owner's file joined the pull request) is turned off: GitHub keeps it after a push by an account with write access, so
       # it would merge on this approve. GitHub refuses the auto-merge with "Base branch was modified" when another
       # pull request merged in the same seconds (measured): the step tries again a few times. It tries again
-      # on a 502, 503 or 504 from GitHub too, and before each new try it reads the pull request: a 503 came after GitHub
-      # turned auto-merge on (measured), so a merge or an auto-merge that is on ends the step with success
-      #. When every try fails, the pull request gets the label escalated and its issue goes to Escalated with a
-      # comment that quotes GitHub's last answer, since branch-update queues only a pull request with auto-merge on
-      #. Any other refusal fails the step, as before.
+      # on "is in clean (unstable, has_hooks) status" and on a 502, 503 or 504 from GitHub too, and before each new try
+      # it reads the pull request: a 503 came after GitHub turned auto-merge on (measured), so a merge or an auto-merge
+      # that is on ends the step with success. When every try fails, and on any other refusal, the pull request gets the
+      # label escalated and its issue goes to Escalated with a comment that quotes GitHub's last answer, since
+      # branch-update queues only a pull request with auto-merge on. The step then fails.
       - name: Auto-merge on an approve; the owner's files wait in Escalated
         if: steps.check.outputs.conclusion == 'success'
         env:
