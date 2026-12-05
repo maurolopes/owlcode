@@ -936,13 +936,15 @@ and their tests) are not in the copy: the machine's commands run from the loop's
    the API keys, personal API keys of the owner's Linear account (so `linear.py create --assignee me` assigns an issue to
    the owner), one for each place it is kept, so one can be revoked alone: one as the Actions secret `LINEAR_API_KEY`
    (`gh secret set NAME -R OWNER/REPO`, since run from another checkout it lands in that repository), one in the agent
-   user's keychain (`agent_user.py user`); never in a file ("The record"). Each has the permissions Read, Issues and
-   Create comments, limited to the team: no Write (a steered run cannot delete or archive issues, edit comments, or
-   change the team's labels, workflow states or projects; an issue's own state and labels are Issues, so every run
-   still moves its issue and labels a new one) and no Admin (no webhooks, integrations or members). `linear.py setup` needs Write:
-   the owner runs it with a key of its own. When a run fails with a permission error at a blocked-by link
-   (`issueRelationCreate`) or a new project (`projectCreate`), Write goes on that one key. On the owner's machine,
-   Linear's MCP server signed in once.
+   user's keychain (`agent_user.py user`); never in a file ("The record"). Each is limited to the team and has no Admin
+   (no webhooks, integrations or members). The Actions secret has the permissions Read, Issues and Create comments: no
+   Write (a steered workflow cannot delete or archive issues, edit comments, or change the team's labels, workflow
+   states or projects; an issue's own state and labels are Issues, so it still moves an issue and labels a new one).
+   The key in the agents' user's keychain has Read and Write (the owner's call, 2026-12-05, OWL-87): a run there also
+   makes blocked-by links (`issueRelationCreate`) and projects (`projectCreate`). README.md "The agents' macOS user"
+   lists each key with the calls that need each permission. `linear.py setup` needs Write: the owner runs it with a key
+   of its own. When a workflow fails with a permission error at a blocked-by link or a new project, Write goes on that
+   one key. On the owner's machine, Linear's MCP server signed in once.
 3. **The ruleset, the merge settings, the variables and the apps:** `owlcode github-setup OWNER/REPO --check GATE` (one
    for each required gate of the product) `--check verdict --code-owners --bypass-admin --auto-merge --app
    OWNER-NAME-implementer --app OWNER-NAME-reviewer --variable REVIEWER_APP_CLIENT_ID=ID --variable
