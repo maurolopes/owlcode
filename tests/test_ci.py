@@ -600,17 +600,52 @@ def test_a_rerun_moves_the_issue_to_approved_before_auto_merge_and_escalates_whe
     assert calls.count(MERGE) == 3 and calls.count("pr view 7 -R owner/repo --json state,autoMergeRequest --jq "
                                                     'if .state == "MERGED" or .autoMergeRequest != null then "yes" else "no" end') == 3
     assert ADD_LABEL in calls and issue_calls(calls)[-1] == "linear state ABC-9 Escalated" and REMOVE_LABEL not in calls
-    assert "GitHub refused auto-merge 3 times (GraphQL: Base branch was modified" in run.stdout
+    assert "GitHub refused auto-merge after 3 tries (GraphQL: Base branch was modified" in run.stdout
     # a 5xx answer after GitHub did the work: the next read finds auto-merge on, and the step ends with success
     run, calls = rerun_merge(tmp_path / "done", [open_, code, ("--json state,autoMergeRequest", "yes\n", 0),
                                                  (MERGE, "HTTP 502: Bad Gateway", 1)])
     assert run.returncode == 0 and calls.count(MERGE) == 1 and REMOVE_LABEL in calls and "has auto-merge on" in run.stdout
-    # any other refusal fails the step at once, after one try
-    run, calls = rerun_merge(tmp_path / "other", [open_, code, (MERGE, "pull request is in clean status", 1)])
-    assert run.returncode == 1 and calls.count(MERGE) == 1 and ADD_LABEL not in calls
+    # any other refusal is not tried again: after one try the label, the move to Escalated and a failed step (OWL-109)
+    run, calls = rerun_merge(tmp_path / "other", [open_, code, (MERGE, "GraphQL: Pull request is not mergeable", 1)])
+    assert run.returncode == 1 and calls.count(MERGE) == 1 and ADD_LABEL in calls and REMOVE_LABEL not in calls
+    assert issue_calls(calls)[-1] == "linear state ABC-9 Escalated"
+    assert "GitHub refused auto-merge after 1 try (GraphQL: Pull request is not mergeable" in run.stdout
     # with no token of the implementer app the step warns and does nothing else
     run, calls = rerun_merge(tmp_path / "token", [open_, code], {"GH_TOKEN": ""})
     assert run.returncode == 0 and calls == [] and "no implementer app token" in run.stdout
+
+
+@pytest.mark.parametrize("answer", ["Pull request is in unstable status", "GraphQL: Pull request is in clean status",
+                                    "Pull request is in has_hooks status"])
+def test_a_rerun_tries_auto_merge_again_when_github_could_merge_at_once(tmp_path: Path, answer: str):
+    """OWL-109: GitHub refuses auto-merge for a pull request that it can merge at once (clean, unstable, has_hooks), and the next
+    try merges it, as `report` does after OWL-104. The refusal once returned 1 with no label and no move."""
+    code = ("pulls/7/files", json.dumps({"filename": "app/x.py", "status": "modified", "patch": "+a"}) + "\n", 0)
+    open_ = ("--json state --jq .state", "OPEN\n", 0)
+    refused, read = (MERGE, answer, 1, 1), ("--json state,autoMergeRequest", "no\n", 0)
+    run, calls = rerun_merge(tmp_path / "again", [open_, code, refused, read])
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert calls.count(MERGE) == 2 and ADD_LABEL not in calls and REMOVE_LABEL in calls
+    assert issue_calls(calls)[-1] == "linear state ABC-9 Approved"
+    # every try refused with the same answer: 3 tries, then the label, the move to Escalated and a failed step
+    run, calls = rerun_merge(tmp_path / "always", [open_, code, (MERGE, answer, 1), read])
+    assert run.returncode == 1 and calls.count(MERGE) == 3 and ADD_LABEL in calls and REMOVE_LABEL not in calls
+    assert issue_calls(calls)[-1] == "linear state ABC-9 Escalated"
+    assert "GitHub refused auto-merge after 3 tries" in run.stdout and answer in run.stdout
+
+
+def test_a_rerun_checks_the_workflow_file_case_before_each_retry(tmp_path: Path):
+    """OWL-109: a retry never makes the app merge a workflow file. The first read of the merge state is BLOCKED, so auto-merge is
+    asked for and refused with "unstable"; the second read is CLEAN, so the step comments and calls no second merge."""
+    wf = ("pulls/7/files", json.dumps({"filename": ".github/workflows/x.yml", "status": "modified", "patch": "+a"}) + "\n", 0)
+    label = {"event": "labeled", "actor": {"login": "maurolopes"}, "created_at": "2026-11-23T01:00:00Z", "label": {"name": "owner-approved"}}
+    rules = [("--json state --jq .state", "OPEN\n", 0), wf, ("issues/7/events", json.dumps(label) + "\n", 0),
+             ("--json mergeStateStatus", "BLOCKED\n", 0, 1), ("--json mergeStateStatus", "CLEAN\n", 0),
+             (MERGE, "Pull request is in unstable status", 1), ("--json state,autoMergeRequest", "no\n", 0)]
+    run, calls = rerun_merge(tmp_path / "wf", rules)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert calls.count(MERGE) == 1 and COMMENT in calls and REMOVE_LABEL in calls
+    assert calls.index(MERGE) < calls.index(COMMENT)
 
 
 def test_a_rerun_lifts_the_code_owners_guard_only_for_the_owners_label_on_githubs_facts(tmp_path: Path):
