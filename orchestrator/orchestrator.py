@@ -1935,7 +1935,7 @@ def _one_line(items: Sequence[str], width: int, first: str) -> str:
     return first  # not reached: shown == 0 returns
 
 
-def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None) -> list[str]:
+def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None, commit: str = "") -> list[str]:
     """The plan as the lines of a screen `width` wide and `height` tall: the round's local time, the counts and the plan's
     age (in a narrow pane `updated` goes first, then the counts' names `b` and `r`, then the age); each Area in bold with the issues that hold it (`●` building, `◐` in review) and its Todo queue after
     `▸`, wrapped; then `yours`: what waits on the owner with its reason (bold yellow), `pull requests`: each other open
@@ -1944,7 +1944,8 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
     When the plan is taller than the screen, each queue takes one line ending in `+N more`; when it is still taller, the
     queues go, and then the lines past the screen's last (`+N more`), so the top line always shows. The marks carry the meaning, so the lines read with no color. A pure function: the
     tests need no terminal. While the state file's round start is newer than its plan and its process still runs, the first line is `round running for N min
-    (since HH:MM)`."""
+    (since HH:MM)`. With a `commit` (the installed copy's), the top line ends with `· owlcode COMMIT`; a narrow pane drops it
+    before the counts' words and the age's."""
     def paint(text: str, code: str) -> str:
         return f"\x1b[{code}m{text}\x1b[0m" if color and code else text
 
@@ -1963,11 +1964,13 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
         ages = [f"updated {_ago(age)} ago", f"{_ago(age)} ago"]
         # The longest top line that fits: the word `updated` goes first, then the counts' names, and the age last (a narrow pane).
         # The age stays as long as it can: its red color shows a stalled orchestrator.
-        count, tail = next(((c, t) for c in counts for t in ages if len(f"{at} · {c} · you {mark}" + (f" · {t}" if t else "")) <= width),
-                           (counts[-1], ""))
+        mine = f" · owlcode {commit}" if commit else ""
+        count, tail, mine = next(((c, t, k) for c in counts for t in ages for k in dict.fromkeys((mine, ""))
+                                  if len(f"{at} · {c} · you {mark}" + (f" · {t}" if t else "") + k) <= width),
+                                 (counts[-1], "", ""))
         head, you = f"{at} · {count} · ", f"you {mark}"
         old = age > 3 * int(plan.get("poll_seconds") or 60)
-        top.append(head + paint(you, BOLD_YELLOW if mark else "") + (" · " + paint(tail, RED if old else GRAY) if tail else ""))
+        top.append(head + paint(you, BOLD_YELLOW if mark else "") + (" · " + paint(tail, RED if old else GRAY) if tail else "") + (paint(mine, GRAY) if mine else ""))
     elif not top:
         top.append("no round yet")
 
@@ -2014,24 +2017,25 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
     return (top + body + [paint(text, code) for text, code, _ in rest])[:max(height, 1)]  # never taller: the pane would scroll
 
 
-def render_all(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None) -> list[str]:
+def render_all(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None, commit: str = "") -> list[str]:
     """The state file's content as a screen: one team's plan as `render` draws it; with `others`, each team apart,
     under its key in bold, the screen's height shared between them."""
     others = [o for o in plan.get("others") or [] if isinstance(o, dict)]
     if not others:
-        return render(plan, now, width, height, color, tz)
+        return render(plan, now, width, height, color, tz, commit)
     plans = [dict(plan, halted=None), *others]
     lines = [f"\x1b[{RED}m{line[:width]}\x1b[0m" if color else line[:width] for line in halt_banner(plan)]
     each = max((height - len(lines)) // len(plans), 3)
-    for p in plans:
+    for n, p in enumerate(plans):
         head = str(p.get("team") or "")
         lines.append(f"\x1b[1m{head}\x1b[0m" if color else head)
-        lines += render(p, now, width, each - 1, color, tz)
+        lines += render(p, now, width, each - 1, color, tz, commit if n == 0 else "")
     return lines[:max(height, 1)]
 
 
 def watch(path: Path, write: Callable[[str], None], size: Callable[[], tuple[int, int]], color: bool,
-          sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time, once: bool = False) -> int:
+          sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time, once: bool = False,
+          commit: str = "") -> int:
     """Draw the plan of `path` each time the file or the screen changes, and each time the age changes: it reads only that
     file, never Linear or GitHub. Ctrl-C ends it. With `once` (`--watch --once`, `owlcode watch --once`) it prints the
     plan one time, with no clear of the screen, and ends."""
@@ -2052,7 +2056,7 @@ def watch(path: Path, write: Callable[[str], None], size: Callable[[], tuple[int
                     mtime = seen
             seen = mtime
             width, height = size()
-            lines = render_all(plan, clock(), width, height, color) if plan else [f"no plan yet in {path}"]
+            lines = render_all(plan, clock(), width, height, color, None, commit) if plan else [f"no plan yet in {path}"]
             if once:
                 write("\n".join(lines) + "\n")
                 return 0
@@ -5029,6 +5033,15 @@ def read_sessions(run: Run = run_quiet) -> list[dict[str, Any]]:
     return [s for s in spaces if isinstance(s, dict)]
 
 
+def installed_commit_short(folder: Path | None = None) -> str:
+    """The short commit of this installed copy, from the `COMMIT` beside this file, or "" when there is none. A file read
+    only: the watch redraws often, so it makes no git call and no GitHub call."""
+    try:
+        return ((folder or Path(__file__).resolve().parent) / "COMMIT").read_text().strip()[:7]
+    except OSError:
+        return ""
+
+
 def read_installed(cfg: Config, run: Run = run_quiet) -> tuple[str | None, list[str] | None]:
     """The installed COMMIT and the commits of the clone's origin/main under the installed files that it lacks. A failed
     fetch leaves the clone's origin/main as it was: the comparison then reads what the last fetch saw. A COMMIT that the
@@ -5412,7 +5425,8 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
             sys.stdout.flush()
 
         return watch(Path(cfg.state_file).expanduser(), write, terminal_size,
-                     sys.stdout.isatty() and not os.environ.get("NO_COLOR"), sleep, once=args.once)
+                     sys.stdout.isatty() and not os.environ.get("NO_COLOR"), sleep, once=args.once,
+                     commit=installed_commit_short())
     def setup() -> list[Check]:
         return preflight(cfg, probes.profile_key if probes else lambda: profile_key(cfg),
                          probes.model if probes else lambda model: pi_model_exists(cfg, model),
