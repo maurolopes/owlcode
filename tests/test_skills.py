@@ -115,6 +115,16 @@ def test_a_product_issue_that_waits_for_a_loop_issue_gets_no_relation_in_each_pl
         assert sentence in text and trigger in text, f"{path} lacks the no-relation rule for a product's issue"
 
 
+def test_the_readme_has_the_product_side_comment_for_loop_work_that_is_not_waited_for():
+    """OWL-110: for loop work that the product's issue does not wait for, the product's issue records the key."""
+    sentence = (
+        "For loop work that the product's issue does not wait for, the run puts the loop issue's key "
+        "in one comment on its own product issue"
+    )
+    text = " ".join((REAL_REPO / "agents/README.md").read_text().split())
+    assert sentence in text
+
+
 def test_the_found_in_line_names_the_loop_team_exception():
     """OWL-98: AGENTS.md and agents/README.md give the exception to the `Found in KEY` line."""
     exception = "a product's run that files in the loop's team writes `From: a product's run, DATE` instead"
