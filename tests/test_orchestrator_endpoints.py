@@ -400,3 +400,91 @@ def test_the_preflight_runs_no_key_check_when_every_product_has_its_own_user_and
         lines = orch.preflight(kept, key, lambda _: True, cell_key=cell)
         assert asked[:1] == ["profile"] and (orch.FAIL, "inference profile: claude, its key is not in the keychain: store it as the "
                                              "agents' user with `agent_user.py user` (README.md \"The agents' macOS user\")") in lines
+
+
+# -- A change of a product's paseo_host needs no wait (Hosts, as for a switch of session_host) ------------------------
+
+
+def test_after_a_change_of_paseo_host_the_old_endpoint_s_sessions_are_listed_woken_and_closed_there(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ABC moved from endpoint B to endpoint A. The record of the last process names a session of ABC-7 at B: B stays an old
+    host until that session ends. Without it, no host reaches B: the session gets no wake and no close."""
+    new = Daemon([])
+    old = Daemon([{**AGENTS[0], "id": "agent-0201", "name": "ABC-7 ·", "status": "idle"}])
+    made: list[Any] = []
+
+    real = orch.endpoint_host
+
+    def endpoint_host(cfg: Any, endpoint: Any, password: Any = None) -> Any:
+        if endpoint.host != HOST_B:
+            return real(cfg, endpoint, password)
+        made.append(endpoint)
+        return orch.PaseoHost(old, endpoint=endpoint, password=Keychain())
+    monkeypatch.setattr(orch, "endpoint_host", endpoint_host)
+    cfg = config(tmp_path, f'paseo_host = "{HOST_A}"\npaseo_password_item = "abc-pw"\n')
+    record = {"in_force": "paseo", "sessions": [{"host": "paseo", "key": "ABC-7", "id": "agent-0201", "seen": "2026-12-01T10:00:00Z",
+                                                 "endpoint": HOST_B, "item": "old-pw"}]}
+    hosts = orch.hosts_of(cfg, orch.make_host(cfg, password=Keychain()), record)
+    assert made == [orch.Endpoint(HOST_B, "old-pw")] and list(hosts.others) == [f"paseo@{HOST_B}"]
+    hosts.primary.run = new  # the endpoint in force, A, lists no session
+    listed = hosts.workspaces()
+    assert [(s["host"], s["workspace_id"]) for s in listed] == [(f"paseo@{HOST_B}", "agent-0201")]
+    assert orch.hosts_text({"hosts": hosts.record()}) == ["paseo (new starts): no session", f"paseo@{HOST_B} (old host): ABC-7"]
+    assert hosts.record()["sessions"] == [{"host": f"paseo@{HOST_B}", "key": "ABC-7", "id": "agent-0201",
+                                           "seen": "2026-12-01T10:00:00Z", "endpoint": HOST_B, "item": "old-pw"}]
+    assert hosts.wake("ABC-7", "wake up") is True and "send" in old.verbs() and "send" not in new.verbs()
+    hosts.close("agent-0201")
+    assert "archive" in old.verbs() and "archive" not in new.verbs()
+    assert all(argv[1:3] == ["--host", HOST_B] and env == {orch.PASSWORD_VARIABLE: PASSWORD} for argv, env in old.calls)
+    # the next process reads the same record and keeps the old endpoint until its last session ends
+    again = orch.hosts_of(cfg, orch.make_host(cfg, password=Keychain()), hosts.record())
+    assert list(again.others) == [f"paseo@{HOST_B}"]
+    old.agents = []
+    again.primary.run = new
+    assert again.workspaces() == [] and again.others == {} and again.record()["sessions"] == []
+
+
+def test_the_record_holds_each_paseo_session_s_endpoint_and_a_named_endpoint_stays_in_force(tmp_path: Path) -> None:
+    cfg = config(tmp_path, f'paseo_host = "{HOST_A}"\npaseo_password_item = "abc-pw"\n', XYZ)  # ABC at A, XYZ at the local daemon
+    host = orch.make_host(cfg, password=Keychain())
+    host.of_key("ABC-1").run = Daemon()
+    host.of_key("XYZ-1").run = Daemon([{**AGENTS[0], "id": "agent-0101", "name": "XYZ-3 ·"}])
+    hosts = orch.hosts_of(cfg, host, None)
+    hosts.workspaces()
+    rows = {r["id"]: r for r in hosts.record()["sessions"]}
+    assert rows["agent-0001"]["endpoint"] == HOST_A and rows["agent-0001"]["item"] == "abc-pw"
+    assert rows["agent-0101"]["endpoint"] == "" and "item" not in rows["agent-0101"], "the local daemon: no address, no password item"
+    # a record whose endpoints a product still names makes no old host
+    again = orch.hosts_of(cfg, host, hosts.record())
+    assert again.others == {} and {r["host"] for r in again.record()["sessions"]} == {"paseo"}
+    # with herdr in force, a Paseo session at a named endpoint is on the old host `paseo`, one at an old endpoint on its own
+    old_row = {**rows["agent-0101"], "endpoint": HOST_B, "item": "xyz-pw", "id": "agent-0102"}
+    mixed = orch.Hosts("herdr", orch.ProcessHost(tmp_path), {"paseo": host}.__getitem__,
+                       {"sessions": [rows["agent-0001"], old_row]}, endpoints={HOST_A, ""}, make_endpoint=lambda e: Keychain())
+    assert sorted(mixed.others) == ["paseo", f"paseo@{HOST_B}"] and mixed.old_endpoints == {f"paseo@{HOST_B}": orch.Endpoint(HOST_B, "xyz-pw")}
+
+
+def test_a_product_that_leaves_an_endpoint_that_another_product_still_names_keeps_its_session_there(tmp_path: Path) -> None:
+    """ABC and XYZ were on the local daemon. ABC moved to endpoint A while ABC-7 still runs on the local daemon, and XYZ
+    stays there (the first product of the move to project users). The local daemon is still in force, so no old host:
+    the wake and the retry close of ABC-7 go to the endpoint that lists it, never to ABC's new endpoint A."""
+    cfg = config(tmp_path, f'paseo_host = "{HOST_A}"\npaseo_password_item = "abc-pw"\n', XYZ)
+    host = orch.make_host(cfg, password=Keychain())
+    new, local = Daemon([]), Daemon([{**AGENTS[0], "id": "agent-0201", "name": "ABC-7 ·", "status": "idle"},
+                                     {**AGENTS[0], "id": "agent-0101", "name": "XYZ-3 ·", "status": "idle"}])
+    host.of_key("ABC-1").run, host.of_key("XYZ-1").run = new, local
+    record = {"in_force": "paseo", "sessions": [{"host": "paseo", "key": "ABC-7", "id": "agent-0201", "seen": "2026-12-01T10:00:00Z",
+                                                 "endpoint": ""}]}
+    hosts = orch.hosts_of(cfg, host, record)
+    assert hosts.others == {}
+    assert sorted(s["label"] for s in hosts.workspaces()) == ["ABC-7 ·", "XYZ-3 ·"], "each session listed once"
+    assert hosts.wake("ABC-7", "wake up") is True and "send" in local.verbs() and "send" not in new.verbs()
+    # the agent archived, its workspace's archive failed: the retry close goes to the endpoint that listed the workspace
+    local.agents = local.agents[1:]
+    host.of_key("XYZ-1").retry.add("ABC-7")
+    assert "workspace:ABC-7:wks_1" in [s["workspace_id"] for s in hosts.workspaces()]
+    new.calls.clear()
+    hosts.close("workspace:ABC-7:wks_1")
+    assert "workspace archive" in local.verbs() and new.calls == []
+    # a key that no list shows still goes to its team's endpoint, as before
+    assert hosts.wake("ABC-8", "x") is False and "ls" in new.verbs()
