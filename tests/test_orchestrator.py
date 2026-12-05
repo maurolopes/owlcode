@@ -6768,6 +6768,10 @@ def test_check_reads_an_old_hosts_sessions_when_process_is_in_force(tmp_path: Pa
     said: list[str] = []
     orch.run_check(process, probes(sessions=old, started=lambda key: NOW - 25 * HOUR), said.append)
     assert "WARN sessions: ABC-7 (on herdr) still works, 25 hours after its start" in said
+    # an old Paseo endpoint (a change of `paseo_host`, OWL-87) is an old host too
+    old = [{"workspace_id": "a1", "label": "ABC-9 ·", "agent_status": "working", "host": "paseo@10.0.0.2:6767"}]
+    orch.run_check(process, probes(sessions=old, started=lambda key: NOW - 25 * HOUR), said.append)
+    assert "WARN sessions: ABC-9 (on paseo@10.0.0.2:6767) still works, 25 hours after its start" in said
 
 
 # -- OWL-34: each run gets its share of the Mac's CPUs for `pytest -n auto` ------------------------------------
