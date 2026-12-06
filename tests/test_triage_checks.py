@@ -261,7 +261,7 @@ def stale(issues: list[dict[str, Any]]) -> list[dict[str, str]]:
 
 
 def test_hands_off_stale_passes_a_live_task_and_a_live_command():
-    text = "Run `mise run linear:read -- list OWL`, then:\n\n    mise run gates\n\n`owlcode check` and owlcode install.\n"
+    text = "Run `mise run linear:read -- list OWL`, then:\n\n    mise run gates\n\n`owlcode check` and\n`owlcode install`.\n"
     assert stale([issue("ABC-1", "Todo", labels=HANDS, description=text)]) == []
 
 
@@ -280,7 +280,7 @@ def test_hands_off_stale_reads_the_comments_and_each_name_once():
 
 
 def test_hands_off_stale_leaves_out_other_issues_placeholders_and_prose():
-    prose = "Run mise run TASK, `mise run NAME`; the owlcode repository and owlcode --help need nothing; owlcode help."
+    prose = "Run mise run TASK, `mise run NAME`; the owlcode repository and owlcode --help need nothing; and\n`owlcode help`."
     issues = [issue("ABC-1", "Todo", description="mise run gone"),
               issue("ABC-2", "Todo", labels=HANDS, description=prose)]
     assert stale(issues) == []
