@@ -887,7 +887,7 @@ token is not on the line stops at its claim (implementer.md step 4); a session s
 own run line comes after its claim and has no token, so an issue that a run claimed and gave back is free again. What
 remains: two starters that read within one round trip of the line's write both start (Linear has no compare-and-set), a
 start whose run line was not written has no guard, and a dead start elsewhere holds the issue for the 10 minutes. A token that
-ends with the orchestrator's own host name is its own, after a restart too (`Runner.own_token`), so its unclaimed start does
+holds the orchestrator's own host name is its own, after a restart too (`Runner.own_token`), so its unclaimed start does
 not wait for the 10 minutes.
 
 In any harness, `/implement` (the skill `implement`) shows the list of "What can start now" and `/implement KEY` runs one issue, and `/issue` writes the issues for an idea (`planner.md`). Several sessions can run at once, one issue each.

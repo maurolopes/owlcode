@@ -2780,6 +2780,60 @@ def test_a_restart_keeps_the_count_of_starts_from_the_issue_s_run_lines(tmp_path
     assert [label for label, _, _ in host.starts] == ["ABC-635 ·"]
 
 
+def test_the_start_of_a_setup_failure_is_no_try_in_the_count_from_the_run_lines(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path)
+    todo = [issue("ABC-635", area="docs")]
+    runner.start_round(todo, [], dry=False)
+    host.failed_sessions.add("s1")  # the agent is in error before its claim: a halt, and its try is not counted
+    clock.now += 10
+    runner.setup_failure_events(todo)
+    assert runner.halt.cause and runner.discounted == {"ABC-635": 1}
+    lines = [start_comment(clock.now - 600, "20261102T095000Z-mini"), start_comment(clock.now - 300, "20261102T095500Z-mini")]
+    assert runner.start_count(dict(todo[0], comments=lines)) == 1 and runner.start_count(todo[0]) == 0
+    assert runner.start_count(dict(todo[0], comments=lines[:1])) == 0
+
+
+def test_a_failed_history_read_and_a_failed_tail_leave_the_count_and_the_note_standing(tmp_path: Path) -> None:
+    clock = Clock()
+    host, writes = FakeHost(), FakeWrites()
+    lines = [start_comment(clock.now - 900, "20261102T094500Z-mini"), start_comment(clock.now - 600, "20261102T095000Z-mini")]
+    todo = dict(issue("ABC-635", area="docs"), comments=lines)
+    runner = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
+    reads: list[str] = []
+
+    def broken(key: str, state: str) -> float | None:
+        reads.append(key)
+        raise RuntimeError("Linear did not answer")
+
+    assert runner.start_count(todo, broken) == 2 and runner.start_count(todo, broken) == 2 and reads == ["ABC-635"]  # an hour of backoff
+    clock.now += 3601
+    assert runner.start_count(todo, lambda key, state: clock.now - 10) == 0  # read again after the hour
+    # a start that the list finds only by its workspace id, and a tail that cannot be read
+    host.tail = lambda session: (_ for _ in ()).throw(RuntimeError("no pane"))  # type: ignore[method-assign]
+    other = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
+    other.start_round([issue("ABC-7", area="docs")], [], dry=False)
+    host.spaces = [{"workspace_id": "s1", "label": "unrelated", "agent_status": "done"}]
+    assert other.start_round([issue("ABC-7", area="docs")], [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium)"]
+    assert other.errors == {"ABC-7": ""}
+
+
+def test_a_label_that_two_workspaces_hold_does_not_end_a_fresh_start(tmp_path: Path) -> None:
+    """A restart numbers the labels again: an older workspace at rest with the label of the new start is no sign for it."""
+    runner, host, _, clock = runner_of(tmp_path)
+    todo = [issue("ABC-635", area="docs")]
+    runner.start_round(todo, [], dry=False)
+    clock.now += 10
+    host.spaces = [ended_space("ABC-635 ·"), dict(ended_space("ABC-635 ·"), workspace_id="other")]
+    assert runner.start_round(todo, [], dry=False) == [] and len(host.starts) == 1
+
+
+def test_a_host_name_that_the_token_changes_is_still_the_service_s_own() -> None:
+    runner = orch.Runner(CFG, FakeHost(), None, Clock())
+    runner.host_name = "mac_mini"
+    assert runner.own_token(orch.start_token(T0, "mac_mini")) and orch.start_token(T0, "mac_mini").endswith("-mac-mini")
+    assert not runner.own_token(orch.start_token(T0, "other-mac_mini"))
+
+
 def test_the_plan_names_a_wait_for_a_slot_and_a_start_never_claimed(tmp_path: Path) -> None:
     runner, host, _, clock = runner_of(tmp_path, max_runs=1)
     todo = [issue("ABC-635", area="docs"), issue("ABC-645", priority="low", area="frontend")]

@@ -1191,11 +1191,15 @@ def run_line(model: str, effort: str, review: tuple[str, str] = ("", ""), token:
     return f"{line} (start {token})" if token else line
 
 
+def token_host(host_name: str) -> str:
+    """The host's name as a start token holds it: characters outside the token's set become `-`, then a cut."""
+    return re.sub(r"[^A-Za-z0-9.-]+", "-", host_name).strip(".-")[:63] or "host"
+
+
 def start_token(at: float, host_name: str) -> str:
     """The token of one start: its UTC time to the second and the host's name, so two starts of one key never
     share it. The orchestrator writes it in its run line and gives it to the session in its start prompt (`{token}`)."""
-    name = re.sub(r"[^A-Za-z0-9.-]+", "-", host_name).strip(".-")[:63] or "host"
-    return f"{datetime.fromtimestamp(at, UTC):%Y%m%dT%H%M%SZ}-{name}"
+    return f"{datetime.fromtimestamp(at, UTC):%Y%m%dT%H%M%SZ}-{token_host(host_name)}"
 
 
 RUN_TOKEN = re.compile(r"^Run: [^\n]*\(start ([0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]{1,63})\)")
@@ -4149,10 +4153,10 @@ class Runner:
             idle = {k for k, status in spaces if status == "idle"} - busy
             recent |= busy
             todo_now = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
-            # The start's own workspace, found by its label (or its id), not the key's: an older session of the key may stand at rest.
-            ended = {k for k, started in self.live.items() if k in todo_now and k not in busy and any(
-                s.get("agent_status") in FINISHED and started.session and (s.get("label") == started.label or s.get("workspace_id") == started.session)
-                for s in listed)}
+            # The start's own workspace, found by its id, else by a label that only it has (a restart numbers the labels again): an
+            # older session of the key may stand at rest.
+            ended = {k for k, started in self.live.items() if k in todo_now and k not in busy and started.session
+                     and self.at_rest(started, listed)}
         except Exception as e:
             no_list = True
             lines.append(Event("start_failed", "", f"no start this round: the session list failed: {type(e).__name__}", type(e).__name__))
@@ -4401,10 +4405,17 @@ class Runner:
             lines.append(Event("run_line_written", key, f"run line of {key} written on a second try"))
         return lines
 
+    @staticmethod
+    def at_rest(started: Started, listed: Sequence[Mapping[str, Any]]) -> bool:
+        """The list shows the start's own workspace at rest: the one whose id is the session, else the only one with its label."""
+        mine = [s for s in listed if s.get("workspace_id") == started.session]
+        mine = mine or ([s for s in listed if s.get("label") == started.label] if started.label else [])
+        return len(mine) == 1 and mine[0].get("agent_status") in FINISHED
+
     def own_token(self, token: str) -> bool:
         """A start token that this process made, or that an earlier process of this host made (it ends with `-HOST`: `start_token`,
         so a restart of the service keeps its own start from waiting on itself)."""
-        return token in self.own_tokens or token.endswith(f"-{self.host_name}")
+        return token in self.own_tokens or token.partition("Z-")[2] == token_host(self.host_name)
 
     def todo_since(self, key: str, entered: Callable[[str, str], float | None] | None) -> float | None:
         """When the issue's stay in Todo began, read once for each stay (`entered`, the issue's history). None for an issue made in
