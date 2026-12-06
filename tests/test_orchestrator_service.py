@@ -477,7 +477,7 @@ def test_each_command_of_the_agents_user_starts_in_a_folder_it_can_read(tmp_path
     checked = CheckFake()
     _check(tmp_path, checked)
     agent = [cwd for cmd, cwd in checked.cwds if cmd[:3] == ["sudo", "-u", "agents"]]
-    assert len(agent) == 3  # the check, `which gh`, and the search for the clones of the product's user
+    assert len(agent) == 4  # the service keychain's lock probe, the check, `which gh`, and the search for the clones of the product's user
     assert all(cwd == Path("/") for cwd in agent)
 
 
@@ -654,10 +654,47 @@ def test_the_check_action_runs_the_installed_check_as_the_agents_user_and_passes
     code, said = _check(tmp_path, fake)
     assert code == 1  # the inner check failed, though every property passed
     assert said[0] == "ok   keys: ABC: LINEAR_API_KEY is set"
-    cmd = next(c for c in fake.calls if c[0] == "sudo")
+    cmd = next(c for c in fake.calls if c[0] == "sudo" and "agent_user.py" in c[-1])
     assert cmd[:4] == ["sudo", "-u", "agents", "-H"]
-    assert "/usr/local/lib/orchestrator/agent_user.py run -- /usr/local/bin/python3 -I -u /usr/local/lib/orchestrator/orchestrator.py" in cmd[-1]
+    assert "/usr/local/lib/orchestrator/agent_user.py run --no-unlock -- /usr/local/bin/python3 -I -u /usr/local/lib/orchestrator/orchestrator.py" in cmd[-1]
     assert cmd[-1].endswith("--check")
+
+
+def test_check_on_a_locked_service_keychain_names_the_unlock_of_the_owner_s_session_and_exits_1(tmp_path: Path) -> None:
+    """OWL-118: `owlcode unlock` unlocks the service's session, not the one that the probe reads: the line names
+    the step that `restart` and `install` name."""
+    fake = CheckFake(locked=("agents",))
+    code, said = _check(tmp_path, fake)
+    assert code == 1
+    assert said[0] == ("wait the keychain of agents is locked in this session: run sudo -u agents -H security "
+                       "unlock-keychain /Users/agents/Library/Keychains/agent.keychain-db, then owlcode check")
+    assert "owlcode unlock" not in said[0]
+
+
+def test_check_on_a_locked_service_keychain_still_prints_the_install_s_lines_but_runs_no_agent_user(tmp_path: Path) -> None:
+    fake = CheckFake(locked=("agents",))
+    _, said = _check(tmp_path, fake)
+    assert not [c for c in fake.calls if any("agent_user.py" in word for word in c)], "no installed --check, no which gh, no app-check"
+    rows = said[-1].splitlines()
+    assert any("process 4242 runs as agents" in r for r in rows) and any("the boot job" in r or "the plist has KeepAlive" in r for r in rows)
+    assert not any("the service's PATH finds" in r for r in rows) and not any(r.startswith("ok   keys: ABC") for r in rows + said)
+
+
+def test_check_on_an_unlocked_service_keychain_runs_the_installed_check_with_no_unlock(tmp_path: Path) -> None:
+    fake = CheckFake()
+    code, said = _check(tmp_path, fake)
+    assert code == 0 and said[0] == "ok   keys: ABC: LINEAR_API_KEY is set"
+    cmd = next(c for c in fake.calls if c[0] == "sudo" and "agent_user.py" in c[-1])
+    assert "agent_user.py run --no-unlock -- " in cmd[-1], "the run refuses a locked keychain in place of a prompt"
+    assert "--no-unlock" not in installer.as_agent(svc(tmp_path), svc(tmp_path).install_dir, "--once")[-1]
+
+
+def test_every_agent_user_run_of_the_check_has_no_unlock(tmp_path: Path) -> None:
+    """OWL-118: the `which gh` step ran `agent_user.py run` too, and its unlock would ask for the password."""
+    fake = CheckFake()
+    _check(tmp_path, fake)
+    runs = [c[-1] for c in fake.calls if c[0] == "sudo" and "agent_user.py run" in c[-1]]
+    assert len(runs) >= 2 and all("agent_user.py run --no-unlock -- " in r for r in runs)
 
 
 def test_check_prints_each_property_of_the_install_and_passes_when_all_hold(tmp_path: Path) -> None:
@@ -1888,6 +1925,18 @@ def test_check_prints_the_app_check_s_lines_only_with_the_orchestrator_s_app(tmp
     assert said[-1].splitlines()[-1] == "FAIL github: the orchestrator's app check failed (exit 1): agent_user.py: cannot read the file"
 
 
+def test_check_runs_no_app_check_on_a_locked_service_keychain_with_the_orchestrator_s_app(tmp_path: Path) -> None:
+    """OWL-118 (review R1-1): `app-check` reads the app's key with `security find-generic-password`, which shows a dialog on
+    a locked keychain. With the app in the config and a locked keychain, no `app-check` runs and no `github:` line prints."""
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text().replace("[service]\n", "[service]\n" + APP_KEYS, 1))
+    fake = CheckFake(locked=("agents",))
+    said: list[str] = []
+    assert installer.main(["check", "--config", str(config)], run=fake, out=said.append) == 1
+    assert not [c for c in fake.calls if "app-check" in c]
+    assert "github:" not in "\n".join(said)
+
+
 class UsersProfileFake(ProfileFake):
     """ProfileFake for design b2: the keys are in each product's own user, so the `key_check` runs as that user (`missing`
     words as in CheckFake) and the home comes from `dscl`."""
@@ -2034,7 +2083,7 @@ def test_every_key_check_and_lock_probe_runs_with_no_terminal_and_an_empty_stdin
     assert installer.main(["check", "--config", str(service_.config)], run=fake, out=said.append) == 1, "a wait line is no ok"
     assert said[-1].splitlines()[-1].startswith("wait DEF: acme-def's keychain is locked")
     keyed = [(cmd, kw) for cmd, kw in fake.kws if installer.LOCK_PROBE in cmd or "find-generic-password" in cmd]
-    assert len(keyed) == 3, "two probes and the one find of the unlocked user"
+    assert len(keyed) == 4, "the service keychain's probe, two probes and the one find of the unlocked user"
     assert all(kw.get("no_tty") is True and kw.get("stdin") == "" and kw.get("cwd") == Path("/") for _, kw in keyed)
 
 
