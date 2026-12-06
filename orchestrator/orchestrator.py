@@ -1893,8 +1893,17 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     return lines
 
 
+# A halt whose cause is a locked keychain or a daemon that did not start: after a restart of the Mac the step is `owlcode up`.
+HALT_AFTER_RESTART = re.compile(r"keychain|locked|Paseo daemon not started", re.IGNORECASE)
+
+
 def halt_banner(plan: Mapping[str, Any]) -> list[str]:
-    return [f"halted: {plan['halted']}"] if plan.get("halted") else []
+    """The banner line of a halt. A cause that a restart of the Mac leaves (a locked keychain, a daemon not started) names
+    `owlcode up` as the step (OWL-139)."""
+    if not plan.get("halted"):
+        return []
+    cause = str(plan["halted"])
+    return [f"halted: {cause}" + (": run owlcode up" if HALT_AFTER_RESTART.search(cause) else "")]
 
 
 def event_json(plan: Mapping[str, Any]) -> list[str]:
@@ -4662,7 +4671,7 @@ def round_time(state: str | None) -> float | None:
 # agents' user domain. A pane has a session of its own after a restart, so the unlock goes through `launchctl asuser`
 # (`owlcode unlock`); the install's own lines below name an older LaunchDaemon, whose session no unlock reaches.
 KEYCHAIN_LOCKED = ("the service: the agent's keychain is locked in the service's session: from your account, run "
-                   "`owlcode unlock` (an unlock in a pane does not reach the service); when the "
+                   "`owlcode up` (an unlock in a pane does not reach the service); when the "
                    "waiting lines go on, read the line on an older LaunchDaemon below")
 
 
