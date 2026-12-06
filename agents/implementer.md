@@ -170,7 +170,11 @@ The blocked-by link stays as it is: the start reads it, and the issue tracker sh
   them, so that the loop's rules stay the same for each product.
 - Open the pull request as a draft at your first push. Its text says what changes and why; you complete it before the
   ready mark.
-- Run the gates that AGENTS.md names for the files you touch, before and after the change. A gate passes by its exit code.
+- Run the gates that AGENTS.md names for the files you touch, after the change only (the owner's call, 2026-12-06).
+  Main's newest `gates` run is the baseline: do not run the gates before your change. When a test fails that the change
+  does not reach, read that baseline first (`gh run list --workflow gates --branch main --limit 1`). A red main is fixed
+  first. A flake or a race that the change did not cause gets its issue, as AGENTS.md "Rules" says. A gate passes by its
+  exit code.
   A command that the run starts locally and that runs long (a gate, a test run) goes to the background, and the harness
   tells the run when it ends. Do not wait for it in a loop on `pgrep`, `sleep` or a polling `until`. This does not cover
   the wait on GitHub that "When you are done" step 6 asks for.
