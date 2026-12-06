@@ -1408,7 +1408,8 @@ def pytest_workers(max_runs: int, cpus: int | None = None) -> int:
     for all products, so the products of one endpoint can hold every slot of it: the products on one machine share its CPUs,
     and a product on another machine uses that machine's count. A count of the slots that the endpoint holds now would give
     the first run all CPUs, and the runs that start after it would overload the machine. Without the share each run starts one
-    worker per CPU, and `max_runs` runs overload the Mac (OWL-34: a load average of 21 on 14 cores)."""
+    worker per CPU, and `max_runs` runs overload the Mac (OWL-34: a load average of 21 on 14 cores). The share is a floor:
+    the plugin `.workflow/pytest_workers.py` raises a run's count while the machine's load average shows idle CPUs."""
     return max(2, (cpus or os.cpu_count() or 1) // max(1, max_runs))
 
 
@@ -1928,8 +1929,18 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     return lines
 
 
+# A halt whose cause an unlock or a daemon start clears: after a restart of the Mac the step is `owlcode up`. A key that is
+# missing from the keychain is no such cause.
+HALT_AFTER_RESTART = re.compile(r"keychain is locked|Tailscale is not connected", re.IGNORECASE)
+
+
 def halt_banner(plan: Mapping[str, Any]) -> list[str]:
-    return [f"halted: {plan['halted']}"] if plan.get("halted") else []
+    """The banner line of a halt. A cause that a restart of the Mac leaves (a locked keychain, a daemon not started) names
+    `owlcode up` as the step (OWL-139)."""
+    if not plan.get("halted"):
+        return []
+    cause = str(plan["halted"])
+    return [f"halted: {cause}" + (": run owlcode up" if HALT_AFTER_RESTART.search(cause) else "")]
 
 
 def event_json(plan: Mapping[str, Any]) -> list[str]:
@@ -4852,7 +4863,7 @@ def round_time(state: str | None) -> float | None:
 # agents' user domain. A pane has a session of its own after a restart, so the unlock goes through `launchctl asuser`
 # (`owlcode unlock`); the install's own lines below name an older LaunchDaemon, whose session no unlock reaches.
 KEYCHAIN_LOCKED = ("the service: the agent's keychain is locked in the service's session: from your account, run "
-                   "`owlcode unlock` (an unlock in a pane does not reach the service); when the "
+                   "`owlcode up` (an unlock in a pane does not reach the service); when the "
                    "waiting lines go on, read the line on an older LaunchDaemon below")
 
 

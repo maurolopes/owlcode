@@ -80,7 +80,7 @@ choice: write the recommendation for the owner, and the issue stays in Decide. Y
 your comment has the owner's Linear account as its author, so a review could read it as the owner's "done".
 
 Also, never add or remove the label `owner-approved`, never grant a permission, and never tell a run to work around a
-refused tool call (implementer.md "A refused tool call is a question for the owner"). A refused call can still get an
+refused tool call (implementer-cases.md "A refused tool call"). A refused call can still get an
 answer that passes the tests: a cause that the run can fix inside the rules (a wrong path, a step that the rules do
 another way). An answer that gives the run a new permission, a new rule for a guard, or another tool for the same
 step is the owner's.
@@ -110,7 +110,7 @@ When the three tests pass and the choice is on no item of the list:
 2. Add the label `decided` (`python3 .github/linear.py label KEY decided`).
 3. Move the issue to Todo (`python3 .github/linear.py state KEY Todo`). That move is the answer, as the owner's move
    is (agents/README.md "Who moves an issue"). When the issue has a pull request, the next run removes the label
-   `decide` from it (implementer.md "After the owner's decision"): leave it.
+   `decide` from it (implementer-cases.md "After the owner's decision"): leave it.
 
 ## No answer
 

@@ -48,7 +48,7 @@ def test_the_guards_and_the_gates_tools_are_the_owners() -> None:
                  "/agents/", "/mise.toml", "/pyproject.toml", "/uv.lock", "/.python-version", "/.gitleaks.toml", "/tests/conftest.py"):
         assert path in owned, path
     alone = [l[0] for l in owners_lines() if len(l) == 1]
-    assert alone == ["/.workflow/agent_user.py", "/.agents/skills/", "/agents/README.md", "/agents/implementer.md", "/agents/planner.md"]
+    assert alone == ["/.workflow/agent_user.py", "/.agents/skills/", "/agents/README.md", "/agents/implementer.md", "/agents/implementer-cases.md", "/agents/planner.md"]
     assert "/AGENTS.md" not in owned, "AGENTS.md is the owner's only in its section Autonomous runs: verdict.py holds it"
 
 

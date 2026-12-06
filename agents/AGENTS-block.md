@@ -9,7 +9,7 @@
   request is merged and whose tree is clean (finished work, whoever made it; the others are listed with why they stay),
   makes `.claude/worktrees/NAME` from the newest `origin/main` (fewer conflicts later; from the branch NAME with its
   commits when it exists: a restarted run's, agents/implementer.md; with `--from BRANCH`, from that branch: a draft
-  stack, agents/implementer.md "A draft stack"), installs its dependencies there (the product's task `start:deps`) and
+  stack, agents/implementer-cases.md "A draft stack"), installs its dependencies there (the product's task `start:deps`) and
   warms its caches in the background (the product's task `start:warm`, when it has one). Edits already made in the main
   checkout move with `--carry` (add the new files' paths). In a harness that has the guards' adapter (Claude Code and
   pi), the edit guard refuses the file tools in the main checkout (agents/README.md "The guards of a run"), and the
