@@ -265,7 +265,10 @@ issue, then starts the session with `decide_prompt` on the product's session end
 `Decider:` line of the stay, whoever wrote it (this service before a restart, another orchestrator, a session started by
 hand), ends the stay's starts: a decider that ends with no answer gets no second start, and the issue waits for the owner.
 The service's own start holds for the whole stay in memory, so a line that Linear does not show yet (`claim_grace_seconds`)
-starts no second session. A halt, a paused profile and the owner's pause hold the start, and the setup preflight runs
+starts no second session. A start that the host refuses with no session created (not `LaunchUnknown`) frees the stay: the
+service edits its own `Decider:` line of that start to `Decider start refused: ...`, which no reader takes for a claim (this
+service after a restart, another orchestrator, the decider's own claim step), so the stay gets its decider when the halt ends.
+A start that may have made a session (`LaunchUnknown`), or a line that the edit cannot reach, keeps the hold. A halt, a paused profile and the owner's pause hold the start, and the setup preflight runs
 before it. A decider holds no slot of `max_runs` and gets no pytest workers: it changes no file. Its session's label is
 `KEY · decide` (on Paseo, in a workspace titled `KEY decide`): a wake for the key, the busy and idle sessions of a start or
 a fix, the slots and the stops never read it, so a wake goes to the run's newest session. The session closes when its
