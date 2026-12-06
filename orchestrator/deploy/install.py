@@ -1418,7 +1418,7 @@ def service_user_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
 def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
     """The installed copy's `orchestrator.py --check` as the agents' user, through the installed `agent_user.py run` (the
     keys of the service), then the install's own properties, each product's agents' user (`project_lines`), the keys
-    in that user's keychain (`key_lines`), the reach of the orchestrator's own app (`app_lines`) and, for the orchestrator's own user, its boot job
+    in that user's keychain (`key_lines`), the reach of the orchestrator's own app (`app_lines`; a failed lock probe of the service's keychain gives one FAIL line and no app check, OWL-119) and, for the orchestrator's own user, its boot job
     (`boot_lines`) and what a session would leave there (`service_user_lines`). The exit code is 1 when either part fails."""
     require_owner(svc, run)
     # `agent_user.py run` unlocks a locked keychain, which asks for a password on a terminal that the check has captured:
@@ -1435,8 +1435,14 @@ def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
     for text in (done.stdout, done.stderr) if done else ():
         if text.strip():
             out(text.rstrip())
+    # A probe that failed (an exit code that is not 0, 2 or 10) leaves the lock state unknown: `app-check` could show the
+    # dialog, so it does not run. With no app in the config no line prints (as `app_lines`), and `key_lines` does the same
+    # for a user whose probe failed (OWL-80).
+    unknown = bool(keychain) and not locked and bool(svc.app_client_id)
+    app = ([_line(False, f"github: the lock probe of {svc.user}'s keychain failed (exit {code}): no app check runs there, "
+                         "so no password is asked")] if unknown else [] if locked else app_lines(svc, run))
     rows = (own_properties(svc, run, locked) + project_lines(svc, run) + key_lines(svc, run)
-            + ([] if locked else app_lines(svc, run)) + boot_lines(svc, run) + service_user_lines(svc, run))
+            + app + boot_lines(svc, run) + service_user_lines(svc, run))
     out("\n".join(line for _, line in rows))
     return 1 if done is None or done.returncode != 0 or not all(ok for ok, _ in rows) else 0
 
