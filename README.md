@@ -130,7 +130,7 @@ your checkout's `origin` (the repository's name); in the agents' account, the lo
 which `su` keeps); `AGENT_USER=NAME` overrides both (with sudo: `sudo AGENT_USER=NAME ...`). The rows below call that
 user `agents`. An issue with the Area `workflow` runs there too: the app cannot push a file under `.github/workflows/`,
 so the run writes that change as a patch on its pull request, and the owner's label `apply-workflow-patch` applies it
-(agents/implementer.md step 6). Never run the agents' checkout from your account: its hooks and scripts would run as
+(agents/implementer-cases.md "A workflow patch"). Never run the agents' checkout from your account: its hooks and scripts would run as
 you.
 
 

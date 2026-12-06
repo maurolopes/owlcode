@@ -31,7 +31,7 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
     python3 .github/linear.py link KEY [--related OTHER]... [--blocks OTHER]... [--blocked-by OTHER]...
                                                                link an issue that exists to others that exist (a run whose
                                                                base is not on main yet: `--blocked-by` the issue that holds
-                                                               it, agents/implementer.md "While you work"); every key is
+                                                               it, agents/implementer-cases.md "A task that must come first"); every key is
                                                                read first, and a link that exists is not made again
     python3 .github/linear.py project TEAM --name NAME --body-file FILE
                                                                a new project of the team, the file its content (a feature's
@@ -479,7 +479,7 @@ class Linear:
 
     def trigger(self, key: str, when: str) -> None:
         """Put the trigger line in the issue's text (`with_trigger`); one read and one write, so an edit of the text in
-        between is lost: the run that parks an issue is the only one on it (agents/implementer.md)."""
+        between is lost: the run that parks an issue is the only one on it (agents/implementer-cases.md "A flake issue")."""
         issue = self.issue(key)
         text = with_trigger(issue["description"], when)
         mutation = "mutation Describe($id: String!, $text: String!) { issueUpdate(id: $id, input: { description: $text }) { success } }"
@@ -655,8 +655,8 @@ class Linear:
     def link(self, key: str, related: Sequence[str] = (), blocks: Sequence[str] = (),
              blocked_by: Sequence[str] = ()) -> list[str]:
         """Link an issue that exists to others that exist: a run that finds its base on another issue's open
-        pull request links its issue as blocked by that issue, and the start reads the link (agents/implementer.md "While
-        you work"). Every key is read before the first link, so a typo links nothing. A link that the issue has already
+        pull request links its issue as blocked by that issue, and the start reads the link (agents/implementer-cases.md
+        "A task that must come first"). Every key is read before the first link, so a typo links nothing. A link that the issue has already
         is not made again, so a second run can give the same command. Every other link is tried; a failure names each
         missing one. One line for each link asked."""
         wanted = [(kind, other.upper()) for kind, others in (("related", related), ("blocks", blocks), ("blocked-by", blocked_by))
