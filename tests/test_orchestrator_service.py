@@ -1937,6 +1937,22 @@ def test_check_runs_no_app_check_on_a_locked_service_keychain_with_the_orchestra
     assert "github:" not in "\n".join(said)
 
 
+def test_check_runs_no_app_check_when_the_service_keychain_s_lock_probe_fails_with_the_orchestrator_s_app(tmp_path: Path) -> None:
+    """OWL-119: a probe that exits with a code that is not 0, 2 or 10 leaves the lock state unknown, and `app-check` could
+    show a dialog: no `app-check` runs, and one FAIL line says why. Without the app in the config, no such line prints."""
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text().replace("[service]\n", "[service]\n" + APP_KEYS, 1))
+    fake = CheckFake(probe_code={"agents": 1})
+    said: list[str] = []
+    assert installer.main(["check", "--config", str(config)], run=fake, out=said.append) == 1
+    assert not [c for c in fake.calls if "app-check" in c]
+    assert "FAIL github: the lock probe of agents's keychain failed (exit 1): no app check runs there, so no password is asked" in said[-1].splitlines()
+    config.write_text(EXAMPLE.read_text())
+    said.clear()
+    installer.main(["check", "--config", str(config)], run=CheckFake(probe_code={"agents": 1}), out=said.append)
+    assert "github:" not in "\n".join(said)
+
+
 class UsersProfileFake(ProfileFake):
     """ProfileFake for design b2: the keys are in each product's own user, so the `key_check` runs as that user (`missing`
     words as in CheckFake) and the home comes from `dscl`."""
