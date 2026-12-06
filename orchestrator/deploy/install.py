@@ -1270,6 +1270,16 @@ def sudo_error(done: subprocess.CompletedProcess[str]) -> str:
     return lines[-1] if done.returncode != 0 and lines else ""
 
 
+def prime_sudo(run: Run) -> None:
+    """Get the owner's sudo credential, in the owner's own terminal, before a `sudo -n` call (OWL-117). `sudo -v`
+    may ask for the password there. `asks_nothing` never asks, so without this call a terminal with no cached
+    credential would refuse every call, and a second run would give the same refusal."""
+    done = run(["sudo", "-v"])
+    if done.returncode != 0:
+        raise Refused(f"sudo -v failed ({sudo_error(done) or done.stderr.strip() or 'exit ' + str(done.returncode)}): "
+                      "run this command again and type your password")
+
+
 def asks_nothing(run: Run, cmd: Sequence[str], wrap: bool = True) -> subprocess.CompletedProcess[str]:
     """`sudo -u USER -H COMMAND...` that never asks for a password (OWL-79, OWL-117). `sudo -n` never asks: it fails
     with its own error, which `SudoFailed` carries, so it never reads as the command's exit code. The command runs in `/`
@@ -1289,6 +1299,7 @@ def asks_nothing(run: Run, cmd: Sequence[str], wrap: bool = True) -> subprocess.
 def locked_keychain(run: Run, user: str, commands: Sequence[Sequence[str]]) -> tuple[str, int]:
     """The first keychain that `commands` name and that `user` cannot use in this session, with the probe's exit code:
     `LOCKED` for a locked one, another code for a probe that failed (the lock state is not known). ("", 0) when none."""
+    prime_sudo(run)  # the first `sudo -n` call of `check`, `restart`, `set`, `profile` and `install` is a probe (OWL-117)
     for keychain in dict.fromkeys(filter(None, map(check_keychain, commands))):
         probe = ["sudo", "-u", user, "-H", "/usr/bin/python3", "-I", "-c", LOCK_PROBE, keychain]
         code = asks_nothing(run, probe, wrap=False).returncode

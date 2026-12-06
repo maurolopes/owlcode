@@ -592,6 +592,8 @@ class CheckFake:
         def done(out: str = "", code: int = 0, err: str = "") -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(cmd, code, out, err)
 
+        if cmd == ["sudo", "-v"]:  # the owner's credential (OWL-117)
+            return done()
         if cmd == ["id", "-un"]:
             return done(self.over.get("me", "owner") + "\n")
         if cmd == ["id", "-Gn"]:
@@ -774,6 +776,8 @@ def test_check_reports_a_command_that_fails_as_a_line_not_an_exception(tmp_path:
         cmd = plain(cmd)
         if cmd[0] == "id":
             return subprocess.CompletedProcess(cmd, 0, "owner" if cmd[1] == "-un" else "staff admin", "")
+        if cmd == ["sudo", "-v"]:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
         return subprocess.CompletedProcess(cmd, 1, "", "no such file")
 
     code, said = _check(tmp_path, run)  # type: ignore[arg-type]
@@ -2567,3 +2571,46 @@ def test_check_prints_a_sudo_failure_once(tmp_path: Path) -> None:
     fake = NeedsPassword(users={"acme-abc": "/Users/acme-abc", "acme-def": "/Users/acme-def"})
     installer.main(["check", "--config", str(two_users(tmp_path).config)], run=fake, out=said.append)
     assert "\n".join(said).count("FAIL ABC: sudo -u acme-abc failed") == 1
+
+
+class TicketFake(CheckFake):
+    """`sudo -n` fails until a plain `sudo -v` ran: the owner's credential comes from that call (OWL-117)."""
+
+    def __init__(self, **over: Any) -> None:
+        super().__init__(**over)
+        self.primed = False
+
+    def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if list(cmd) == ["sudo", "-v"]:
+            self.primed = True
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if list(cmd)[:2] == ["sudo", "-n"] and not self.primed:
+            return subprocess.CompletedProcess(cmd, 1, "", "sudo: a password is required\n")
+        return super().__call__(cmd, **kw)
+
+
+def test_check_gets_the_sudo_credential_before_its_first_sudo_n_call_and_prints_its_lines(tmp_path: Path) -> None:
+    fake, said = TicketFake(users={"acme-abc": "/Users/acme-abc", "acme-def": "/Users/acme-def"}), []
+    installer.main(["check", "--config", str(two_users(tmp_path).config)], run=fake, out=said.append)
+    assert fake.primed
+    assert "sudo -u" not in "\n".join(said) and "ok   ABC: run_cwd" in "\n".join(said)
+
+
+def test_the_probe_of_restart_set_and_profile_gets_the_credential_first(tmp_path: Path) -> None:
+    """`require_unlocked` (restart, set, install) and `credential` of profile both start at `locked_keychain`."""
+    seen: list[list[str]] = []
+
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    installer.require_unlocked(svc(tmp_path), run)
+    assert next(c for c in seen if c[0] == "sudo") == ["sudo", "-v"], "the credential comes before any other sudo call"
+
+
+def test_a_failed_sudo_v_stops_the_command_with_one_line(tmp_path: Path) -> None:
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 1, "", "sudo: 1 incorrect password attempt\n")
+
+    with pytest.raises(installer.Refused, match=r"sudo -v failed \(sudo: 1 incorrect password attempt\)"):
+        installer.require_unlocked(svc(tmp_path), run)
