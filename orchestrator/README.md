@@ -17,7 +17,7 @@ starts issues from Todo as sessions in a session host (herdr, Paseo, or a plain 
 within `max_runs` (one number for all teams: one round reads every team of the config, the first from its own
 tables and each later one from a `[[product]]` table with its team, repo and `run_cwd`; `--check`, `--watch` and
 the state file show each team apart, the queue issue holds all; each started session gets `PYTEST_XDIST_AUTO_NUM_WORKERS`, the
-CPU count of its session endpoint's machine (`cpus`, below) divided by `max_runs` and at least 2, so `pytest -n auto` of the runs together does not overload that machine, and its run line says `pytest workers N`), none related to an issue that runs and one per Area while
+CPU count of its session endpoint's machine (`cpus`, below) divided by `max_runs` and at least 2, so `pytest -n auto` of the runs together does not overload that machine (the share is a floor: the plugin `.workflow/pytest_workers.py` raises a run's count while the load average shows idle CPUs, see `cpus` below), and its run line says `pytest workers N`), none related to an issue that runs and one per Area while
 `distinct_areas` is on, a follow-up only when its pull request is no longer open, each on the model and
 effort level that the issue's difficulty labels map to (the cells of the inference profile in force, `inference_profile`
 and `[profiles.NAME]`; each profile names its harness, whose `[harnesses.NAME]` table holds the prompt
@@ -73,7 +73,7 @@ Paseo daemon of the service's user, as before.
   endpoint, gets only `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR` of the service's environment (with `PASEO_PASSWORD`
   for an endpoint): never a team's Linear key or `GH_TOKEN`. A run's own variables go only in `paseo run --env`.
 - `cpus`: the CPU count of the endpoint's machine (default: the CPU count of the machine of the service). A run's
-  share of pytest workers is `cpus` divided by `max_runs`, at least 2. `max_runs` stays one cap for all products, so the
+  share of pytest workers is `cpus` divided by `max_runs`, at least 2. It is the floor: the plugin `.workflow/pytest_workers.py` raises the count of `pytest -n auto` to half the CPUs when the machine's 1-minute load average leaves that many idle (OWL-137). `max_runs` stays one cap for all products, so the
   products of one endpoint can hold all of its slots: two products on one machine share its CPUs, and a product on
   another machine uses that machine's count.
 

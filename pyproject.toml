@@ -38,6 +38,8 @@ strict = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# .workflow/ holds the plugin that tests/conftest.py loads (pytest_workers.py)
+pythonpath = [".workflow"]
 # in parallel, one worker per CPU (pytest-xdist); `-n 0` for --pdb or a quiet log. worksteal: an idle worker takes waiting tests
 addopts = "-q -n auto --dist worksteal"
 # every test ends within this many seconds (pytest-timeout): a test that waits for a property hangs on a bug, and this ends it red

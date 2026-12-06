@@ -1406,7 +1406,8 @@ def pytest_workers(max_runs: int, cpus: int | None = None) -> int:
     for all products, so the products of one endpoint can hold every slot of it: the products on one machine share its CPUs,
     and a product on another machine uses that machine's count. A count of the slots that the endpoint holds now would give
     the first run all CPUs, and the runs that start after it would overload the machine. Without the share each run starts one
-    worker per CPU, and `max_runs` runs overload the Mac (OWL-34: a load average of 21 on 14 cores)."""
+    worker per CPU, and `max_runs` runs overload the Mac (OWL-34: a load average of 21 on 14 cores). The share is a floor:
+    the plugin `.workflow/pytest_workers.py` raises a run's count while the machine's load average shows idle CPUs."""
     return max(2, (cpus or os.cpu_count() or 1) // max(1, max_runs))
 
 
