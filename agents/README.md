@@ -617,8 +617,11 @@ What keeps an agent from merging its own work, or from changing the rules that w
   the issue that adds a harness adds its adapter.
 - **The review watchdog** (`.github/workflows/review-watchdog.yml`, `.github/review_watchdog.py`). The ruleset
   requires the check `verdict`, and only the review workflow writes it, so a ready mark that starts no review leaves the
-  pull request waiting with nobody told (one waited about four hours). Every 15 minutes the watchdog reads the open
-  pull requests. It acts on a pull request that is not a draft, whose head has no check `verdict` and no queued or running
+  pull request waiting with nobody told (one waited about four hours). The watchdog reads the open pull requests on
+  the cron `7,22,37,52 * * * *` and on the end of each run of `gates` and of `Claude Code Review` (a cancelled run
+  starts no pass; a concurrency group keeps one pass at a time). GitHub runs the cron far less often than it says:
+  2.7 runs a day, with gaps of 5 to 26 hours, measured 2026-11-22 to 2026-12-06 (the owner's call, 2026-12-06). The run
+  ends bring the pass within minutes, and the waits below stay, so an early pass does nothing for a young head. It acts on a pull request that is not a draft, whose head has no check `verdict` and no queued or running
   review, 15 minutes or more after its last ready mark or push. When the owner approved that head on GitHub and the label
   `owner-approved` is not there, it comments once that the label is the owner's Approved here; it never adds the label.
   A pull request with `escalated` and no such approve waits on the owner: nothing. Else it starts the review again by
@@ -666,7 +669,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   long jobs. The other short jobs run on GitHub's `ubuntu-latest` (the review's
   `start`, `report` and `carry`, branch-update's `update`, gates-failed's `failed`, verdict-rerun's `rerun`, gates-retry's `retry`,
   `attribution`, the gates' `changes`): a short job waited minutes behind the gates for a Namespace machine. The
-  watchdog's `watch` runs 96 times a day, and GitHub bills each job as at least a minute: a repository that
+  watchdog's `watch` has a cron of 96 runs a day (GitHub ran it about 2.7 times a day) and a run on the end of each `gates` and review run, and GitHub bills each job as at least a minute: a repository that
   pays for GitHub minutes sets `LOOP_WATCH_RUNNER`. tests/test_ci.py names each job's runner, so a new job chooses one
   on purpose. The product's own jobs and their containers are in the files that its AGENTS.md points to.
   The short jobs run main's `.github/*.py` scripts with the runner's `python3` (3.12), not the project's 3.14:

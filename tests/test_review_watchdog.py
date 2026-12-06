@@ -480,7 +480,10 @@ def test_the_gates_step_reads_the_runs_of_gates_workflow(tmp_path: Path):
 def test_the_workflow_runs_mains_code_every_15_minutes_and_writes_no_check():
     flow = yaml.safe_load(WATCHDOG.read_text())
     triggers = flow[True]  # YAML 1.1 reads the key `on` as True
-    assert set(triggers) == {"schedule", "workflow_dispatch"}, "never a pull request's code"
+    assert set(triggers) == {"schedule", "workflow_run", "workflow_dispatch"}, "never a pull request's code"
+    assert triggers["workflow_run"] == {"workflows": ["gates", "Claude Code Review"], "types": ["completed"]}
+    assert "'cancelled'" in flow["jobs"]["watch"]["if"], "a cancelled run starts no pass"
+    assert flow["concurrency"] == {"group": "review-watchdog", "cancel-in-progress": False}, "one pass at a time"
     minutes = triggers["schedule"][0]["cron"].split()[0].split(",")
     assert len(minutes) == 4 and all(int(b) - int(a) == 15 for a, b in pairwise(minutes))
     job = flow["jobs"]["watch"]

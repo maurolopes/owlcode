@@ -15,6 +15,8 @@ LIMIT = 20_000  # the common path stays under 20 kB (OWL-138 "Done when")
 
 # The old brief's sentences that the move changed on purpose, each with the reason.
 REWRITTEN = {
+    "When it failed in attempt 1 with no job (`gh api repos/OWNER/REPO/actions/runs/ID/jobs --jq .total_count` prints 0) and ended less than 25 minutes ago, the review watchdog's rerun can come: when `gates-retry` failed at startup too (as on 2026-11-09), the watchdog's pass every 15 minutes reruns such a run 5 minutes or more after its end.":
+        "OWL-133: the watchdog also starts on the end of a gates or review run, so its pass is no longer every 15 minutes",
     'It carries `restart`: remove the label before anything else (`unlabel KEY restart`).':
         'now cases "A restart", which names the case in its own words',
     'Write the run line (below), then go on from step 5, with the issue as it is now.':

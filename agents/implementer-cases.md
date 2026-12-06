@@ -350,7 +350,7 @@ failed `gates` run of the head (`gh run list --branch BRANCH --workflow gates.ym
 then match `headSha`; a completed run's `updatedAt` is its end time). When it ended less than 2 minutes ago, or its attempt 2 is queued or in progress, `gates-retry`'s
 rerun can come or runs. When it failed in attempt 1 with no job (`gh api repos/OWNER/REPO/actions/runs/ID/jobs --jq .total_count`
 prints 0) and ended less than 25 minutes ago, the review watchdog's rerun can come: when `gates-retry` failed at startup too (as
-on 2026-11-09), the watchdog's pass every 15 minutes reruns such a run 5 minutes or more after its end. In
+on 2026-11-09), the watchdog's next pass (the cron, or the end of a `gates` or review run) reruns such a run 5 minutes or more after its end. In
 either case, do not wait in the session (the owner's call, 2026-11-16: no session waits) and do not mark the
 pull request draft: end your turn. While a rerun runs or can still come (25 minutes for the watchdog's), the orchestrator starts no session and
 escalates nothing (the owner's call, 2026-11-18). A rerun that passes writes the check `verdict` from the approve, and a

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The review watchdog, for the workflow review-watchdog.yml (agents/README.md "The guards"): a pull request that is
 ready for review, but whose head got no check `verdict`, waits for ever, since only the review workflow writes that check
-and the ruleset `main` requires it. Every 15 minutes the watchdog finds such a pull request and starts its review again, or
+and the ruleset `main` requires it. On its cron and on the end of each run of the gates and of the review, the watchdog finds such a pull request and starts its review again, or
 says what it waits for.
 
     python3 .github/review_watchdog.py query
