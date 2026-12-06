@@ -47,6 +47,13 @@ NEEDS_OWNER = re.compile(r"^#+\s*Needs the owner\s*$", re.IGNORECASE)
 # the colon inside or outside the bold: the text after it is the field
 NEEDS_OWNER_LINE = re.compile(r"^[-*•\s]*Needs the owner(?:\**\s*:|:\s*\**)\**\s*(.*)$", re.IGNORECASE)
 HEADING = re.compile(r"^#+\s")
+# `mise run TASK` and `owlcode WORD` in an issue's text. A task name has a lower-case start (an upper-case word is a
+# placeholder: `mise run TASK`); `owlcode WORD` counts at the start of a line or after a backtick or `$`, so prose
+# ("the owlcode repository") is no command.
+MISE_RUN = re.compile(r"\bmise run\s+([a-z0-9_][\w:.-]*)")
+OWLCODE_WORD = re.compile(r"(?:^|[`$])[ \t]*owlcode[ \t]+([a-z][\w-]*)", re.MULTILINE)
+# What `owlcode` takes besides the commands of its list
+OWLCODE_BUILTIN = ("help",)
 # What a "Needs the owner" section holds when it asks nothing of the owner
 EMPTY_NEEDS = {"", "none", "none.", "nothing", "nothing.", "-", "n/a"}
 
@@ -344,6 +351,26 @@ def todo_large(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
             if issue.get("size") == "L" and makes_pull_request(issue)]
 
 
+def hands_off_stale(issues: Iterable[Mapping[str, Any]], mise_tasks: Collection[str] | None,
+                    owlcode_commands: Collection[str] | None) -> list[Case]:
+    """An open issue with `hands-off` whose text or comments name `mise run TASK` with a TASK that `mise_tasks` lacks, or
+    `owlcode WORD` with a WORD that `owlcode_commands` lacks: the owner cannot do such a step as written. None for either
+    collection: the repository has no such list, so that part gives no case."""
+    found: list[Case] = []
+    for issue in sorted((i for i in issues if HANDS_OFF in i.get("labels", [])), key=number):
+        text = "\n".join([str(issue.get("description") or ""), *(str(c.get("body") or "") for c in issue.get("comments") or [])])
+        reasons: list[str] = []
+        if mise_tasks is not None:
+            gone = dict.fromkeys(t for m in MISE_RUN.findall(text) if (t := m.rstrip(".:-")) and t not in mise_tasks)
+            reasons += [f"names `mise run {t}`, which no task has" for t in gone]
+        if owlcode_commands is not None:
+            gone = dict.fromkeys(w for w in OWLCODE_WORD.findall(text) if w not in owlcode_commands and w not in OWLCODE_BUILTIN)
+            reasons += [f"names `owlcode {w}`, which is no command" for w in gone]
+        if reasons:
+            found.append(case(issue, "; ".join(reasons)))
+    return found
+
+
 CHECKS: dict[str, str] = {
     "triage_unset": "an issue in Triage with no priority, or no size when it becomes a pull request",
     "area_count": "an open issue with no Area label, or more than one",
@@ -355,16 +382,19 @@ CHECKS: dict[str, str] = {
     "related_missing": "two issues that can run and name a file in common (no document), with no link between them",
     "wrong_team": "in a product, an issue in Triage or Todo that names a file of the loop (with the team's repository only)",
     "todo_large": "an issue in Todo of size L",
+    "hands_off_stale": "an open `hands-off` issue that names a `mise run` task or an `owlcode` command that does not exist",
 }
 
 
 def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], areas: Collection[str],
            closed: Collection[str], now: datetime, canceled: Collection[str] = (),
            loop_file: Callable[[str], bool] | None = None,
-           trigger_states: Mapping[str, str] | None = None) -> dict[str, Any]:
+           trigger_states: Mapping[str, str] | None = None, mise_tasks: Collection[str] | None = None,
+           owlcode_commands: Collection[str] | None = None) -> dict[str, Any]:
     """Every issue in Triage in full, and the cases of each check (an empty list when it found none), with what was read.
     `loop_file` tells a file of the loop in a product (`wrong_team`). `trigger_states` is the state of each issue that a
-    Backlog trigger names and that is not open (`backlog_due`)."""
+    Backlog trigger names and that is not open (`backlog_due`). `mise_tasks` and `owlcode_commands` are the repository's
+    task names and `owlcode` commands (`hands_off_stale`); None: not known."""
     found: dict[str, list[Case]] = {
         "triage_unset": triage_unset(issues),
         "area_count": area_count(issues, areas),
@@ -377,6 +407,7 @@ def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any
         "related_missing": related_missing(issues),
         "wrong_team": wrong_team(issues, loop_file),
         "todo_large": todo_large(issues),
+        "hands_off_stale": hands_off_stale(issues, mise_tasks, owlcode_commands),
     }
     return {"read": {"open_issues": len(issues), "open_pull_requests": len(pulls), "at": now.isoformat(timespec="seconds")},
             "triage": in_state(issues, "Triage"),
