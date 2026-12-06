@@ -12,7 +12,7 @@ the checkout of the head under review: review/ (pr.json, issue.json, rules/) goe
     trusted      main's copies of the scripts and of the rules (AGENTS.md, DECISIONS.md, agents/) that the review applies
     facts        the merge with main, code or docs, the issue and the round (outputs branch, merge, code, key,
                  round)
-    label-off    a round removes the label `escalated` from the pull request
+    label-off    a round removes the labels `escalated` and `decide` from the pull request
     manual       the owner's run by hand with round 1 posts the comment that starts the count again
     past-third   a round past the third gets the owner's four actions and no review
     gates        whether the gates workflow is on (output on)
@@ -183,7 +183,7 @@ def facts() -> int:
     code = diff_into("code-changed.sh")
     # the issue, from the key in the branch name or the title (Linear's own link)
     key = text(main_script("linear.py", "key-from", branch, title))
-    # the issue's stays in Escalated: main's verdict.py reads the owner's answers from them and the reviews
+    # the issue's stays in Decide or Escalated: main's verdict.py reads the owner's answers from them and the reviews
     (HERE / "escalated.json").write_text("")
     if key and linear_key:
         with open("review/issue.json", "w") as out:
@@ -203,7 +203,7 @@ def facts() -> int:
         with open(HERE / name, "w") as out:
             gh("api", repo_api(f"{path}?per_page=100"), "--paginate", "--jq", ".[]", stdout=out)
     manual_runs(reviewer)
-    # when the owner last answered the issue in Escalated: an exit to In Progress that a request-changes did not cause is
+    # when the owner last answered the issue in Decide or Escalated: an exit to In Progress that a request-changes did not cause is
     # an answer too, which Linear merged with the claim after it
     answered = main_script("verdict.py", "answered", str(HERE / "escalated.json"), str(HERE / "reviews.jsonl"),
                            "--reviewer", reviewer, check=False)
@@ -225,17 +225,23 @@ def facts() -> int:
     return 0
 
 
+# The labels of the states that wait on the owner (DECISIONS.md "Two states wait on the owner"): a round takes them off
+OWNER_LABELS = ("escalated", "decide")
+
+
 def label_off() -> int:
     """A round starts after the owner's answer or after a fix round: the pull request no longer waits on the owner, so the
-    label `escalated` goes first. A failure only warns, and the review goes on."""
+    labels `escalated` and `decide` go first. A failure only warns, and the review goes on."""
     pr = env("PR")
     labels = gh("api", repo_api(f"issues/{pr}/labels?per_page=100"), "--jq", ".[].name", check=False)
     if labels.returncode != 0:
-        say("::warning::the labels of the pull request could not be read: remove the label escalated by hand if it is there")
+        say("::warning::the labels of the pull request could not be read: remove the labels escalated and decide by hand"
+            " if they are there")
         return 0
-    if "escalated" in text(labels).split("\n"):
-        if gh("api", "-X", "DELETE", repo_api(f"issues/{pr}/labels/escalated"), stdout=QUIET, check=False).returncode:
-            say("::warning::the label escalated could not be removed from the pull request: remove it by hand")
+    found = text(labels).split("\n")
+    for name in [n for n in OWNER_LABELS if n in found]:
+        if gh("api", "-X", "DELETE", repo_api(f"issues/{pr}/labels/{name}"), stdout=QUIET, check=False).returncode:
+            say(f"::warning::the label {name} could not be removed from the pull request: remove it by hand")
     return 0
 
 
@@ -257,16 +263,16 @@ def manual() -> int:
 
 
 def past_third() -> int:
-    """A round past the third gets no review: the issue waits in Escalated, so the pull request gets the label (a
+    """A round past the third gets no review: the issue waits in Decide, so the pull request gets the label `decide` (a
     failure only warns) and a comment with the owner's four actions, each with what to type. A move out of
-    Escalated starts the count again (verdict.py answered)."""
+    Decide starts the count again (verdict.py answered)."""
     pr, round_, key = env("PR"), env("ROUND"), env("KEY")
-    if gh("api", "-X", "POST", repo_api(f"issues/{pr}/labels"), "-f", "labels[]=escalated", stdout=QUIET,
+    if gh("api", "-X", "POST", repo_api(f"issues/{pr}/labels"), "-f", "labels[]=decide", stdout=QUIET,
           check=False).returncode:
-        say("::warning::the label escalated could not be added to the pull request: add it by hand")
+        say("::warning::the label decide could not be added to the pull request: add it by hand")
     implement = f"`/implement {key}`" if key else "`/implement` and the issue's key"
     actions = "\n".join([
-        f"**Round {round_} is not reviewed: three rounds is the maximum.** The issue waits for you in Escalated. Do one of these:",
+        f"**Round {round_} is not reviewed: three rounds is the maximum.** The issue waits for you in Decide. Do one of these:",
         "",
         "1. **Have an implementer fix it:** move the issue to **Todo** in Linear (that starts the count again). Until an "
         f"orchestrator runs, also start the run with {implement}: an orchestrator starts it by itself, and a second start "
@@ -291,9 +297,9 @@ def past_third() -> int:
         return 0
     Path("third.md").write_text(f"PR #{pr} was marked ready for round {round_}.\n\n{actions}")
     moved = main_script("linear.py", "comment", key, "--body-file", "third.md", stdout=None, check=False).returncode == 0 \
-        and main_script("linear.py", "state", key, "Escalated", stdout=None, check=False).returncode == 0
+        and main_script("linear.py", "state", key, "Decide", stdout=None, check=False).returncode == 0
     if not moved:
-        say(f"::warning::the Linear comment or the move of {key} to Escalated failed: move it by hand")
+        say(f"::warning::the Linear comment or the move of {key} to Decide failed: move it by hand")
     return 0
 
 

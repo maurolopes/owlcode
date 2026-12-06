@@ -19,7 +19,7 @@ It reads and prints: it changes nothing on GitHub or in Linear, and it needs no 
    Read the issues of each team of AGENTS.md "The teams" with their labels, states and comments, in every state,
    into one file in the session's temporary folder (the teams' lists joined into one JSON list): `python3
    .github/linear.py list TEAM --state Triage --state Backlog --state Todo --state "In
-   Progress" --state "In Review" --state Approved --state Escalated --state Done --state Canceled` (the key in the
+   Progress" --state "In Review" --state Approved --state Escalated --state Decide --state Done --state Canceled` (the key in the
    environment, never in a file), or the same issues with the harness's own Linear connection, written in that
    command's shape (identifier, state, labels, created, comments with created and body). Never a key in a file or in
    the chat (AGENTS.md "Secrets"). A team whose key is missing (`linear.py: no VARIABLE in the environment`, which `linear:read` prints too) is one line in the report, and the other teams still show (agents/README.md "The teams"). Leave that team's

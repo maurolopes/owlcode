@@ -315,20 +315,25 @@ def test_facts_fail_when_the_reviews_cannot_be_read(tmp_path: Path):
     assert ran.code != 0 and ran.outputs == ""
 
 
-# the label escalated, the run by hand, the round past the third
+# the labels escalated and decide, the run by hand, the round past the third
 
 LABELS = "issues/7/labels?per_page=100"
 
 
 @pytest.mark.parametrize("case, rules, removed, warns", [
-    ("on", [(LABELS, "bug\nescalated\n", 0)], True, False),
-    ("off", [(LABELS, "bug\nnot-escalated\n", 0)], False, False),
-    ("unread", [(LABELS, "", 1)], False, True),
-    ("refused", [("-X DELETE", "", 1), (LABELS, "escalated\n", 0)], True, True),
+    ("on", [(LABELS, "bug\nescalated\n", 0)], ["escalated"], False),
+    ("decide", [(LABELS, "decide\nbug\n", 0)], ["decide"], False),
+    ("both", [(LABELS, "decide\nescalated\n", 0)], ["escalated", "decide"], False),
+    ("off", [(LABELS, "bug\nnot-escalated\nundecided\n", 0)], [], False),
+    ("unread", [(LABELS, "", 1)], [], True),
+    ("refused", [("-X DELETE", "", 1), (LABELS, "escalated\n", 0)], ["escalated"], True),
 ])
-def test_a_round_removes_the_label_escalated(tmp_path: Path, case: str, rules: list, removed: bool, warns: bool):
+def test_a_round_removes_the_labels_of_the_owners_states(tmp_path: Path, case: str, rules: list, removed: list, warns: bool):
+    """A round no longer waits on the owner: the labels of Escalated and Decide go (DECISIONS.md "Two states wait on the
+    owner")."""
     ran = both(tmp_path / case, "labels/escalated", "label-off", rules)
-    assert ran.code == 0 and ("api -X DELETE repos/owner/repo/issues/7/labels/escalated" in ran.calls) == removed
+    deleted = [c.rsplit("/", 1)[1] for c in ran.calls if c.startswith("api -X DELETE repos/owner/repo/issues/7/labels/")]
+    assert ran.code == 0 and deleted == removed
     assert ("::warning::" in ran.log) == warns
 
 
@@ -359,12 +364,13 @@ def test_a_run_by_hand_with_round_1_posts_mains_words(tmp_path: Path, case: str,
 def test_a_round_past_the_third_gets_the_owners_four_actions(tmp_path: Path, case: str, rules: list, env: dict, moved: bool):
     ran = both(tmp_path / case, "third.md", "past-third", rules, {"ROUND": "4", "LINEAR_API_KEY": "lin", **env},
                files=("actions.md", "third.md"))
-    assert ("state ABC-5 Escalated" in ran.calls) == moved
+    assert ("state ABC-5 Decide" in ran.calls) == moved
+    assert "api -X POST repos/owner/repo/issues/7/labels -f labels[]=decide" in ran.calls, "the label of the state Decide"
     if case == "comment-fails":
         assert ran.code != 0
         return
     assert ran.code == 0 and "pr comment 7 --body-file actions.md" in ran.calls
-    assert ("::warning::the label escalated could not be added" in ran.log) == (case == "label-refused"), ran.log
+    assert ("::warning::the label decide could not be added" in ran.log) == (case == "label-refused"), ran.log
     text = (ran.work / "actions.md").read_text()
     assert text.startswith("**Round 4 is not reviewed") and "gh workflow run claude-code-review.yml -f pr=7 -f round=1" in text
     assert ("`/implement ABC-5`" in text) == (env["KEY"] == "ABC-5")
@@ -372,12 +378,12 @@ def test_a_round_past_the_third_gets_the_owners_four_actions(tmp_path: Path, cas
 
 def test_the_third_round_comment_names_the_owners_four_actions_with_the_commands(tmp_path: Path):
     """The comment names what the owner can do, with what to type: the issue's key in `/implement` and the pull
-    request's number in the run by hand. The issue's comment (third.md) holds the same text, and its move to Escalated comes
+    request's number in the run by hand. The issue's comment (third.md) holds the same text, and its move to Decide comes
     after the comment."""
     ran = both(tmp_path / "key", "third.md", "past-third", [("--json state", "OPEN\n", 0)],
                {"ROUND": "4", "KEY": "ABC-617", "LINEAR_API_KEY": "lin"}, files=("actions.md", "third.md"))
     text = (ran.work / "actions.md").read_text()
-    assert text.startswith("**Round 4 is not reviewed: three rounds is the maximum.** The issue waits for you in Escalated.")
+    assert text.startswith("**Round 4 is not reviewed: three rounds is the maximum.** The issue waits for you in Decide.")
     lines = [line for line in text.splitlines() if line[:3] in ("1. ", "2. ", "3. ", "4. ")]
     assert [line[:3] for line in lines] == ["1. ", "2. ", "3. ", "4. "], text
     assert "move the issue to **Todo**" in lines[0] and "`/implement ABC-617`" in lines[0]
@@ -386,7 +392,7 @@ def test_the_third_round_comment_names_the_owners_four_actions_with_the_commands
     assert "   gh workflow run claude-code-review.yml -f pr=7 -f round=1" in text.splitlines()
     assert "`owner-approved`" in lines[2] and "**Canceled**" in lines[3] and "close the pull request" in lines[3]
     assert (ran.work / "third.md").read_text() == f"PR #7 was marked ready for round 4.\n\n{text}", "the issue's comment says the same"
-    comment, state = "comment ABC-617 --body-file third.md", "state ABC-617 Escalated"
+    comment, state = "comment ABC-617 --body-file third.md", "state ABC-617 Decide"
     assert comment in ran.calls and state in ran.calls and ran.calls.index(comment) < ran.calls.index(state)
     ran = both(tmp_path / "nokey", "third.md", "past-third", [], {"ROUND": "3", "KEY": "", "LINEAR_API_KEY": "lin"},
                files=("actions.md",))

@@ -177,7 +177,8 @@ def choose(reply: dict[str, Any], skip: Collection[int] = ()) -> str:
         return not p["isDraft"] and bool(p.get("headRef")) and checks(p) not in FAILED and approved(p) and p["number"] not in skip
 
     queue = [p for p in pulls if ready(p) and p.get("autoMergeRequest")]
-    # the owner's merges: a needs-decision or a third round carries `escalated` too, but no successful `verdict`
+    # the owner's merges: the label `escalated` (a needs-decision or a round past the third carries `decide`, and has no
+    # successful `verdict`)
     owners = [p for p in pulls if ready(p) and not p.get("autoMergeRequest") and escalated(p)]
     stale = [p for p in queue if conflicting(p)]
     if stale:

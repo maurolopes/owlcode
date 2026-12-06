@@ -92,14 +92,15 @@ say so and ask the owner first.
     app's update when it brings in a change to `.github/workflows/`, since GitHub writes the merge, so no third app is
     needed. The resolution of such a conflict is reviewed as round 1 again (the owner's call, 2026-10-28): a pull
     request approved in round 2 would otherwise reach a third round and wait for the owner for a mechanical step. A
-    third ready mark without the owner's answer also moves the issue to Escalated. Failed gates on an approved head
+    third ready mark without the owner's answer also moves the issue to Decide (Escalated before OWL-1). Failed gates on an approved head
     start the count again too (the owner's call, 2026-10-28), since main's change usually made them fail. An approved
     pull request that waits for the owner's merge (a code owner's file) is checked for a conflict too, after the
     auto-merge ones, and a conflict on it takes the same path: the comment, the label `escalated` off and the issue to
     In Progress, so the orchestrator wakes the session that opened the pull request (the owner's call, 2026-11-23). The
     owner only merges. A real commit after an approve gets a new review, whose verdict moves the issue out of Escalated
     (the owner's call, 2026-10-28): the approve no longer covers the code the owner would merge. That move answers
-    nothing, so it starts no count: only the owner's answer does (a move from Escalated to Todo, Approved or Canceled),
+    nothing, so it starts no count: only the owner's answer does (a move from Decide or Escalated to Todo, Backlog,
+    Approved or Canceled),
     and the fix after such a review is round 2.
   - **The verdict is a required check, not an approval** (2026-10-25, the owner's call: GitHub counts an approval only
     from an account with push access, which the reviewer's app has not). The review workflow reports the check
@@ -113,16 +114,20 @@ say so and ask the owner first.
   - **GitHub merges on the verdict** (2026-10-25, the owner's call: an approved pull request waited for the owner's
     click, and Linear is where the owner sees what waits). An approve turns on GitHub's auto-merge, and GitHub merges
     when the ruleset lets the pull request through. A pull request that changes a code owner's file gets no auto-merge
-    on the reviewer app's approve: the owner merges it, and its issue goes to Escalated, the one state that waits on the
-    owner, whose notifications come from Linear. The ruleset's code owner review did not hold it (three pull requests
+    on the reviewer app's approve: the owner merges it, and its issue goes to Escalated, a state that waits on the
+    owner (the other is Decide: the entry below), whose notifications come from Linear. The ruleset's code owner review did not hold it (three pull requests
     merged on the reviewer app's approve alone, the owner their author, 2026-10-26). The owner's label
     `owner-approved` is also the owner's merge (2026-11-05, the owner's call): on its head, auto-merge goes on for a
     code owner's file too, since the owner saw the head (two pull requests waited for a third click after the label).
     The merge is GitHub's, under the ruleset, or the owner's; no agent merges. The state was named Needs decision until
     the same day; "Blocked" was rejected, since it reads as blocked by another task.
 - **Two states wait on the owner: Decide holds an issue with an open choice, Merge holds a pull request that waits for
-  the owner's action** (2026-11-24). The rule takes effect in this repository (OWL-1). Until then, Escalated and the
-  `Question:` issues stay as the entry above and agents/planner.md "The issue" say. The rule:
+  the owner's action** (2026-11-24). The rule takes effect in this repository in three steps, since one pull request
+  was too large (the owner's comment on OWL-1, 2026-12-06: split over about 400 lines). OWL-1 brings Decide and the
+  label `decide` for started work: a run's question, a `needs-decision` verdict and a round past the last go there.
+  OWL-127 brings the section "Decision" for a new issue; until then a new issue's choice stays a `Question:` issue, as
+  agents/planner.md "The issue" says. OWL-128 renames Escalated to Merge; until then the state is named Escalated and
+  its label `escalated`. The rule:
   - One feature is one issue. Its open choice is a section "Decision" in that issue: the question, the options, what
     each costs and a recommendation. This reverses the rule of 2026-11-23 that put each choice in a second issue,
     `Question: ...`, that blocked the work issue: one feature became two issues, and its record was in two places.

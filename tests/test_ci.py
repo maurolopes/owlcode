@@ -768,6 +768,7 @@ for n, (part, reply, code, *times) in enumerate(json.load(open(os.path.join(fake
         sys.exit(code)
 """
 ADD_LABEL = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=escalated'
+ADD_DECIDE = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=decide'  # a needs-decision: the state Decide
 REMOVE_LABEL = "api -X DELETE repos/owner/repo/issues/7/labels/escalated"
 
 
@@ -1192,9 +1193,9 @@ def reviews_line(state: str, word: str, when: str) -> str:
                        "html_url": "https://github.com/owner/repo/pull/7#review-1"}) + "\n"
 
 
-def test_a_needs_decision_adds_the_label_escalated(tmp_path):
+def test_a_needs_decision_adds_the_label_decide(tmp_path):
     """Blocking findings after round 3, or a finding that is the owner's call, give a needs-decision: the reviewer moves the
-    issue to Escalated, and the job `report` adds the label from the verdict this run wrote the check from. A failure only
+    issue to Decide, and the job `report` adds the label `decide` from the verdict this run wrote the check from. A failure only
     warns: the check `verdict` is written already."""
     steps = yaml.safe_load(REVIEW.read_text())["jobs"]["report"]["steps"]
     step = the_step("report", NEEDS_DECISION)
@@ -1202,7 +1203,7 @@ def test_a_needs_decision_adds_the_label_escalated(tmp_path):
     assert next(i for i, s in enumerate(steps) if s.get("id") == "check") < steps.index(step)
     needs = reviews_line("CHANGES_REQUESTED", "needs-decision", "2026-10-28T10:30:00Z")
     run, calls = run_step(tmp_path / "needs", "report", NEEDS_DECISION, [], {"reviews.jsonl": needs})
-    assert run.returncode == 0 and calls == [ADD_LABEL]
+    assert run.returncode == 0 and calls == [ADD_DECIDE]
     changes = reviews_line("CHANGES_REQUESTED", "request-changes", "2026-10-28T10:30:00Z")
     run, calls = run_step(tmp_path / "changes", "report", NEEDS_DECISION, [], {"reviews.jsonl": changes})
     assert run.returncode == 0 and calls == [], "a request for changes goes to In Progress"
@@ -1210,7 +1211,7 @@ def test_a_needs_decision_adds_the_label_escalated(tmp_path):
     run, calls = run_step(tmp_path / "earlier", "report", NEEDS_DECISION, [], {"reviews.jsonl": earlier})
     assert run.returncode == 0 and calls == [], "a verdict before this run is not this run's"
     run, calls = run_step(tmp_path / "refused", "report", NEEDS_DECISION, [("-X POST", "", 1)], {"reviews.jsonl": needs})
-    assert run.returncode == 0 and "::warning::" in run.stdout and calls == [ADD_LABEL]
+    assert run.returncode == 0 and "::warning::" in run.stdout and calls == [ADD_DECIDE]
     # main's verdict.py before this change has no command `escalates`: the step warns and adds nothing
     run, calls = run_step(tmp_path / "old", "report", NEEDS_DECISION, [],
                           {"reviews.jsonl": needs, ".github/verdict.py": "import sys\nsys.exit(2)\n"})

@@ -45,7 +45,8 @@ BARE = {"id": "team-uuid", "key": "ABC", "triageEnabled": False,
                                           {"id": "a-main", "event": "start", "state": {"id": "s-done", "name": "Done"}, "targetBranch": {"id": "b-main"}}]}}
 # the same team after it: every state, every automation as wanted, the inbox on
 READY = {"id": "team-uuid", "key": "ABC", "triageEnabled": True,
-         "states": {"nodes": [*STATES, {"id": "s-review", "name": "In Review", "type": "started", "position": 3}, {"id": "s-done", "name": "Done", "type": "completed", "position": 6}]},
+         "states": {"nodes": [*STATES, {"id": "s-decide", "name": "Decide", "type": "unstarted", "position": 1.5},
+                              {"id": "s-review", "name": "In Review", "type": "started", "position": 3}, {"id": "s-done", "name": "Done", "type": "completed", "position": 6}]},
          "gitAutomationStates": {"nodes": [{"id": "a-draft", "event": "draft", "state": {"id": "s-progress", "name": "In Progress"}, "targetBranch": None},
                                            {"id": "a-start", "event": "start", "state": {"id": "s-review", "name": "In Review"}, "targetBranch": None},
                                            {"id": "a-merge", "event": "merge", "state": {"id": "s-done", "name": "Done"}, "targetBranch": None}]}}
@@ -459,7 +460,7 @@ def test_link_links_nothing_when_a_key_is_wrong_and_names_a_link_that_failed(cap
 
 
 def test_escalated_lists_each_stay_with_its_exit(capsys):
-    """The stays in Escalated, oldest first, whatever order the history comes in: `verdict.py answered` reads the owner's
+    """The stays in Escalated or Decide, oldest first, whatever order the history comes in: `verdict.py answered` reads the owner's
     answers from them. A stay that has not ended is left out; one whose entry the history does not reach starts
     at ""."""
     history = [
@@ -470,13 +471,19 @@ def test_escalated_lists_each_stay_with_its_exit(capsys):
         {"createdAt": "2026-10-23T10:00:00.000Z", "fromState": {"name": "Approved"}, "toState": {"name": "Escalated"}},
         {"createdAt": "2026-10-24T10:00:00.000Z", "fromState": None, "toState": None},
         {"createdAt": "2026-10-25T10:00:00.000Z", "fromState": {"name": "In Review"}, "toState": {"name": "Escalated"}},
+        {"createdAt": "2026-10-26T10:00:00.000Z", "fromState": {"name": "Escalated"}, "toState": {"name": "Decide"}},
+        {"createdAt": "2026-10-27T10:00:00.000Z", "fromState": {"name": "Decide"}, "toState": {"name": "Backlog"}},
+        {"createdAt": "2026-10-28T10:00:00.000Z", "fromState": {"name": "In Progress"}, "toState": {"name": "Decide"}},
+        {"createdAt": "2026-10-29T10:00:00.000Z", "fromState": {"name": "Decide"}, "toState": {"name": "Todo"}},
     ]
     assert linear.run(["escalated", "ABC-12"], post=Fake(history=history)) == 0
     assert json.loads(capsys.readouterr().out) == [
         {"entered": "", "left": "2026-10-20T10:00:00.000Z", "to": "Todo"},
         {"entered": "2026-10-21T10:00:00.000Z", "left": "2026-10-22T10:00:00.000Z", "to": "Canceled"},
         {"entered": "2026-10-23T10:00:00.000Z", "left": "2026-10-23T18:00:00.000Z", "to": "In Progress"},
-    ]
+        {"entered": "2026-10-25T10:00:00.000Z", "left": "2026-10-27T10:00:00.000Z", "to": "Backlog"},
+        {"entered": "2026-10-28T10:00:00.000Z", "left": "2026-10-29T10:00:00.000Z", "to": "Todo"},
+    ], "Decide waits on the owner too, and a move from Escalated to Decide is part of one stay"
     assert linear.run(["escalated", "ABC-12"], post=Fake(history=[])) == 0
     assert json.loads(capsys.readouterr().out) == []
 
@@ -491,6 +498,8 @@ def test_setup_makes_the_states_labels_automations_and_inbox_the_loop_needs(caps
     fake = Fake()
     assert linear.run(["setup", "abc"], post=fake) == 0
     out = capsys.readouterr().out.splitlines()
+    assert out[0] == "state Decide: new (unstarted)", "the state of an open choice (DECISIONS.md \"Two states wait on the owner\")"
+    out = out[1:]
     assert out[:6] == ["state Todo: exists", "state In Progress: exists", "state In Review: new (started)", "state Escalated: new (started)",
                        "state Approved: new (started)", "state Done: exists"]
     assert out[6:12] == ["label follow-up: exists (the workspace's)", "label fast-lane: new", "label hands-off: new", "label restart: new",
@@ -503,9 +512,11 @@ def test_setup_makes_the_states_labels_automations_and_inbox_the_loop_needs(caps
                          "automation mergeable: none (unchanged)", "automation merge: Done (unchanged)"]
     assert out[15] == "triage: off -> on" and out[16].startswith("team ABC now: states Todo, In Progress, Done, Canceled; triage off; no Triage state yet")
     made = [(name, v) for name, v in fake.calls if name == "StateCreate"]
-    assert [v["input"]["name"] for _, v in made] == ["In Review", "Escalated", "Approved"]
-    assert [v["input"]["position"] for _, v in made] == [3, 4, 5], "after In Progress, in the order the loop walks them"
-    assert all(v["input"]["type"] == "started" and v["input"]["teamId"] == "team-uuid" and v["input"]["color"] for _, v in made)
+    assert [v["input"]["name"] for _, v in made] == ["Decide", "In Review", "Escalated", "Approved"]
+    assert [v["input"]["position"] for _, v in made] == [2, 3, 4, 5], "Decide after Todo; the rest after In Progress, in the order the loop walks them"
+    assert made[0][1]["input"]["type"] == "unstarted", "an issue in Decide can be new: no run started it"
+    assert all(v["input"]["type"] == "started" for _, v in made[1:])
+    assert all(v["input"]["teamId"] == "team-uuid" and v["input"]["color"] for _, v in made)
     labels = [v["input"] for name, v in fake.calls if name == "LabelCreate"]
     assert [lb["name"] for lb in labels] == ["fast-lane", "hands-off", "restart", "needs-judgment", "intricate", "Area", "backend", "frontend",
                                                "workflow", "infra", "orchestrator", "docs", "business"]

@@ -1596,6 +1596,9 @@ def test_an_issue_in_escalated_holds_no_area_but_holds_its_related_links(tmp_pat
         "ABC-647 waits: related to ABC-9, which waits for the owner"]
     # with no open pull request it holds nothing (a question for the owner)
     assert runner.start_round(issues, [], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, medium)", "would start ABC-646 (claude-sonnet-5-5, medium)", "would start ABC-647 (claude-sonnet-5-5, medium)"]
+    # the same issue in Decide holds no Area either (DECISIONS.md "Two states wait on the owner")
+    decide = [dict(issues[0], state="Decide"), *issues[1:]]
+    assert runner.start_round(decide, [pr(9, "abc-9-y")], dry=True) == runner.start_round(issues, [pr(9, "abc-9-y")], dry=True)
     # the same issue in In Review still holds its Area
     issues[0] = dict(issues[0], state="In Review")
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True)[0] == "ABC-635 waits: area docs: ABC-9 runs"
@@ -1609,6 +1612,9 @@ def test_an_issue_this_process_started_holds_no_area_in_escalated_while_its_sess
     assert host.alive("s1")
     issues = [issue("ABC-9", state="Escalated", area="docs"), issue("ABC-635", area="docs")]
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, medium)"]
+    # a run that asked the owner a choice moved its issue to Decide: the same
+    assert runner.start_round([dict(issues[0], state="Decide"), issues[1]], [pr(9, "abc-9-y")], dry=True) == \
+        ["would start ABC-635 (claude-sonnet-5-5, medium)"]
     # in In Progress (the owner's answer, a fix round) it holds its Area again
     issues[0] = dict(issues[0], state="In Progress")
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == ["ABC-635 waits: area docs: ABC-9 runs"]
@@ -4474,6 +4480,9 @@ def test_a_stale_pull_request_goes_back_to_a_normal_state() -> None:
 def test_what_waits_on_the_owner_and_why() -> None:
     assert status(open_pr(), "Escalated") == ("waits on the owner", "not clear: read the issue")
     assert status(open_pr(labels=("escalated",)), "Approved") == ("waits on the owner", "not clear: read the issue")
+    # Decide waits on the owner as Escalated does (DECISIONS.md "Two states wait on the owner"), by its state or its label
+    assert status(open_pr(), "Decide") == ("waits on the owner", "not clear: read the issue")
+    assert status(open_pr(labels=("decide",)), "In Progress") == ("waits on the owner", "not clear: read the issue")
     owned = "The reviewer approved PR #7. It changes files that only the owner merges (.github/CODEOWNERS, ...):"
     assert status(open_pr(), "Escalated", comments=((owned, ago(2)),)) == ("waits on the owner", "code owner's file: owner-approved or merge")
     refused = "The reviewer approved PR #7, but GitHub refused to turn on auto-merge 5 times."
@@ -4486,8 +4495,8 @@ def test_what_waits_on_the_owner_and_why() -> None:
                          ("The gates failed on this approved head abc1234.", "failed gates on an approved head: rerun"),
                          (orch.ESCALATION + " (changes requested), and no session took it", "no session took the fix")):
         assert status(open_pr(), "Escalated", comments=((said, ago(2)),)) == ("waits on the owner", reason)
-    blocked = "**Round 4 is not reviewed: three rounds is the maximum.** The issue waits for you in Escalated."
-    assert status(open_pr(comments=((blocked, ago(2)),)), "Escalated") == ("waits on the owner", "blocked after the last round")
+    blocked = "**Round 4 is not reviewed: three rounds is the maximum.** The issue waits for you in Decide."
+    assert status(open_pr(comments=((blocked, ago(2)),)), "Decide") == ("waits on the owner", "blocked after the last round")
     # R1-1: an old reason from a wait that ended (before the fix's commit) gives way to the reviewer's needs-decision review
     asked = dict(open_pr(commit=10, comments=(("The gates failed on this approved head abc1234.", ago(30)),)),
                  reviews=[{"state": "CHANGES_REQUESTED", "submittedAt": ago(3), "body": "Needs decision: which limit holds?"}])

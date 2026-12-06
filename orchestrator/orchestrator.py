@@ -220,6 +220,9 @@ class Config:
     todo: str = "Todo"
     in_progress: str = "In Progress"
     escalated: str = "Escalated"
+    # Decide holds an issue with an open choice (DECISIONS.md "Two states wait on the owner"); linear.py `setup` makes it
+    # and the review workflow's scripts name it, so it is no key of the config file
+    decide: str = "Decide"
     stack_states: tuple[str, ...] = ()
     closed_states: tuple[str, ...] = ("Done", "Canceled", "Duplicate")
     skip_labels: tuple[str, ...] = ()
@@ -234,6 +237,7 @@ class Config:
     conflict_comment: str = ""
     conflict_author: str = ""
     escalated_label: str = "escalated"
+    decide_label: str = "decide"  # the label on the pull request of an issue in Decide (the review workflow adds it)
     log_file: str = ""  # the [service] table: what `--check` reads
     service_user: str = ""  # the agents' macOS user: the fix of a Paseo daemon on another profile names it
     install_dir: str = ""
@@ -1558,8 +1562,14 @@ def _queue_order(items: Sequence[Mapping[str, Any]], ahead: set[str], cfg: Confi
     return out
 
 
+def waits_on_owner(issue: Mapping[str, Any], cfg: Config) -> bool:
+    """The issue is in a state that waits on the owner: Escalated or Decide. Only the owner moves it out, so it gets no
+    start and holds no Area."""
+    return issue.get("state") in (cfg.escalated, cfg.decide)
+
+
 def _holder_kind(issue: Mapping[str, Any], cfg: Config) -> str:
-    """How the view marks an issue that holds an Area: building or review. An Escalated issue holds no Area."""
+    """How the view marks an issue that holds an Area: building or review. An issue in Escalated or Decide holds no Area."""
     return "review" if issue.get("state") in cfg.review_states else "building"
 
 
@@ -1573,15 +1583,15 @@ def last_commit(pr: Mapping[str, Any]) -> float | None:
 
 def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Config) -> tuple[str, float | None] | None:
     """Why the issue and its pull request wait on the owner, and since when, or None when they do not: the issue is in
-    Escalated, the pull request carries the label `escalated`, or the review workflow's comment `WORKFLOW_MERGE` is newer
+    Escalated or Decide, the pull request carries the label `escalated` or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
     than its last commit. The reason comes from the newest comment or review that `OWNER_REASONS` knows and that is newer
     than the pull request's last commit: each of them comes after the head it is about, and a fix always pushes a commit,
     so an older one is from a wait that ended. With none: an issue with no pull request holds a question, and else the
     owner reads both.
 
     A `WORKFLOW_MERGE` comment does not hold a pull request whose branch conflicts with main after its last commit: that
-    conflict sends the pull request back to its session, whatever the comment says. The issue's own Escalated
-    state and the label `escalated` still hold it, since the owner's action is what those wait for."""
+    conflict sends the pull request back to its session, whatever the comment says. The issue's own state and the
+    labels still hold it, since the owner's action is what those wait for."""
     pr = pr or {}
     labels = {str(x.get("name") if isinstance(x, Mapping) else x) for x in pr.get("labels") or []}
     said = [(t, str(c.get("body") or "")) for c in issue.get("comments") or [] if (t := _seconds(c.get("created"))) is not None]
@@ -1590,7 +1600,7 @@ def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Conf
     commit = last_commit(pr)
     said = [(t, body) for t, body in said if commit is None or t > commit]
     merge = any(body.startswith(WORKFLOW_MERGE) for _, body in said) and not conflict_after_last_commit(pr, cfg)
-    if issue.get("state") != cfg.escalated and cfg.escalated_label not in labels and not merge:
+    if not waits_on_owner(issue, cfg) and not labels & {cfg.escalated_label, cfg.decide_label} and not merge:
         return None
     for t, body in sorted(said, key=lambda s: -s[0]):
         if reason := next((why for pattern, why in OWNER_REASONS if pattern.search(body)), None):
@@ -1659,7 +1669,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
             states.append({"key": key, "number": int(found.get("number") or 0), "state": state, "reason": reason, "since": _stamp(since)})
             if state == PR_OWNER:
                 yours.append({"key": key, "pr": states[-1]["number"], "reason": reason})
-        elif i.get("state") == cfg.escalated and (owner := owner_wait(i, None, cfg)):
+        elif waits_on_owner(i, cfg) and (owner := owner_wait(i, None, cfg)):
             yours.append({"key": key, "pr": None, "reason": owner[0]})
     with_pr = open_pr_keys(issues, prs)
     started = [e.key for e in events if e.kind in STARTS]
@@ -1694,7 +1704,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
         if held or queue:
             queues.append({"area": name, "holders": held, "queue": queue,
                            "next": next((q["key"] for q in queue if q["mark"] is None), None)})
-    reviewing = [i for i in issues if i.get("state") in cfg.review_states and i.get("state") != cfg.escalated
+    reviewing = [i for i in issues if i.get("state") in cfg.review_states and not waits_on_owner(i, cfg)
                  and str(i["identifier"]) in with_pr]
     hands_off = sum(1 for i in issues if i.get("state") == cfg.todo and set(i.get("labels") or []) & set(cfg.skip_labels))
     return {
@@ -3977,7 +3987,7 @@ class Runner:
                      labels: Callable[[str], list[str]] | None = None, branch: Callable[[int], str] | None = None) -> StartRound:
         """Start the issues that `pick_starts` picks, within `max_runs`. An issue runs when it is In Progress, or in
         review with its pull request open (agents/README.md "What can start now"), or when this process started it, unless
-        it is in Escalated: an interactive session stays alive after its run ends, and an issue that waits for the owner holds
+        it is in Escalated or Decide: an interactive session stays alive after its run ends, and an issue that waits for the owner holds
         no Area. A key started less than `claim_grace_seconds` ago runs too: Linear may not show its claim yet. The implementer's own
         claim, the move to In Progress, is the guard against a second start; the table of starts is lost at a restart, so
         the session host's list is the second guard: a key whose session carries the orchestrator's label and is
@@ -4009,11 +4019,11 @@ class Runner:
             no_list = True
             lines.append(Event("start_failed", "", f"no start this round: the session list failed: {type(e).__name__}", type(e).__name__))
         running = [i for i in issues if i.get("state") == self.cfg.in_progress
-                   or (str(i["identifier"]) in recent and i.get("state") != self.cfg.escalated)
+                   or (str(i["identifier"]) in recent and not waits_on_owner(i, self.cfg))
                    or (i.get("state") in self.cfg.review_states and pr_for(str(i["identifier"]), prs) is not None)]
-        # An issue in Escalated holds no Area: it waits for the owner, often overnight. Its pull request still holds its
-        # related links.
-        waiting = [i for i in issues if i.get("state") == self.cfg.escalated and i not in running
+        # An issue in Escalated or Decide holds no Area: it waits for the owner, often overnight. Its pull request still
+        # holds its related links.
+        waiting = [i for i in issues if waits_on_owner(i, self.cfg) and i not in running
                    and pr_for(str(i["identifier"]), prs) is not None]
         for key in [k for k in self.tries if all(str(i["identifier"]) != k or i.get("state") != self.cfg.todo
                                                  or self.claimed_since_start(i) for i in issues)]:

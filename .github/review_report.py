@@ -12,7 +12,7 @@
     python3 .github/review_report.py pushed
         a real commit pushed while the review ran: the reviewer app's comment, then a new review of main's workflow
     python3 .github/review_report.py escalated
-        a needs-decision: the label `escalated` on the pull request
+        a needs-decision: the label `decide` on the pull request (the reviewer moved the issue to Decide)
     python3 .github/review_report.py owner-approved
         the owner's label `owner-approved` gave the check: the issue to Approved, and the follow-up lines of the last review
         that ended in a question for the owner into the Area's collecting issue (`linear.py follow-up`)
@@ -103,10 +103,14 @@ def view(field: str, default: str | None = None) -> str:
     return must(done).rstrip("\n") if default is None else word(done, default)
 
 
-def add_escalated_label() -> None:
-    done = gh("api", "-X", "POST", f"repos/{env('GITHUB_REPOSITORY')}/issues/{env('PR')}/labels", "-f", "labels[]=escalated")
+def add_label(name: str) -> None:
+    done = gh("api", "-X", "POST", f"repos/{env('GITHUB_REPOSITORY')}/issues/{env('PR')}/labels", "-f", f"labels[]={name}")
     if done.returncode != 0:
-        say("::warning::the label escalated could not be added to the pull request: add it by hand")
+        say(f"::warning::the label {name} could not be added to the pull request: add it by hand")
+
+
+def add_escalated_label() -> None:
+    add_label("escalated")
 
 
 def auto_merge_on() -> str:
@@ -212,13 +216,14 @@ def pushed() -> int:
 
 
 def escalated() -> int:
-    """The verdict this run wrote the check from is a needs-decision: the label. A failure only warns."""
+    """The verdict this run wrote the check from is a needs-decision: the label `decide`, the label of the state the
+    reviewer moved the issue to (DECISIONS.md "Two states wait on the owner"). A failure only warns."""
     done = script("verdict.py", "escalates", "reviews.jsonl", "--reviewer", env("REVIEWER"), "--since", env("SINCE"))
     if done.returncode != 0:
-        say("::warning::main's verdict.py could not read the verdict: on a needs-decision, add the label escalated by hand")
+        say("::warning::main's verdict.py could not read the verdict: on a needs-decision, add the label decide by hand")
         return 0
     if word(done) == "true":
-        add_escalated_label()
+        add_label("decide")
     return 0
 
 

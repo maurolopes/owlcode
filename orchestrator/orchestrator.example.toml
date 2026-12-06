@@ -237,7 +237,7 @@ halt_notice_area = "orchestrator"   # Area label of the hands-off setup notice i
 team = "ABC"
 # linear_key_env = "LINEAR_API_KEY"   # optional: the variable of this team's Linear key; this is the default (see [[product]] below)
 script = ".github/linear.py"        # the module that reads Linear (its `Linear` class and `http_post`), a path from the working folder
-read_states = ["Todo", "In Progress", "In Review", "Approved", "Escalated"]
+read_states = ["Todo", "In Progress", "In Review", "Approved", "Escalated", "Decide"]   # Decide: an open choice; its issue waits on the owner, as in Escalated
 todo = "Todo"
 in_progress = "In Progress"
 escalated = "Escalated"
@@ -250,10 +250,10 @@ skip_labels = ["hands-off"]   # the owner's own work: the orchestrator never sta
 restart_label = "restart"
 too_big_size = "L"
 areas = ["backend", "frontend", "workflow", "infra", "orchestrator", "docs", "business"]   # the label group Area (.github/linear.py AREAS)
-# With its pull request open, an issue here still runs (its session waits) and holds its Area. Escalated is not here (the
+# With its pull request open, an issue here still runs (its session waits) and holds its Area. Escalated and Decide are not here (the
 # owner's call, 2026-11-10): an issue there waits for the owner, often overnight, and would stop its Area's queue.
 # The cost is a possible conflict with the next pull request of the Area: `branch-update` finds it after a merge and sends
-# the pull request back for a merge of main. An issue in Escalated with its pull request open still holds its related links.
+# the pull request back for a merge of main. An issue in Escalated or Decide with its pull request open still holds its related links.
 review_states = ["In Review", "Approved"]
 
 [github]

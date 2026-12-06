@@ -9,7 +9,7 @@ model and the effort are the orchestrator's settings, never part of a rule.
   verdict and the issue's state.
 - **Never ask in the session: nobody answers there.** Every harness's interactive question tool is off for these runs. A
   question for the owner is one comment on the issue (the question, the options, what each costs, a recommendation); the
-  run then moves the issue to Escalated and stops. The owner's calls: anything DECISIONS.md holds or would hold, a
+  run then moves the issue to Decide and stops. The owner's calls: anything DECISIONS.md holds or would hold, a
   product or design choice, a change of scope, a cost or security trade-off, and two issues or pull requests that disagree.
 - **Work found on the way is a new issue, never a wider pull request.** A task that must come first is created, the
   current issue is linked as blocked by it and goes back to Todo, and the run stops (a product's issue that needs a change in
@@ -57,7 +57,7 @@ model and the effort are the orchestrator's settings, never part of a rule.
   and `fix_now` findings and the lines changed since. A `fix_now` finding still open in round 2 becomes a follow-up line,
   never a block. Round 2 asks for changes when a blocking finding is open. Round 3 checks only the blocking findings that
   round 2 left open and the lines changed since round 2: it marks no `fix_now` and writes no new non-blocking finding. A
-  pull request still blocked after round 3 goes to Escalated with its open findings; the owner decides. The owner moves the issue
+  pull request still blocked after round 3 goes to Decide with its open findings; the owner decides. The owner moves the issue
   to Todo (implement the fix; a comment on the issue only when the implementer needs one, and until an orchestrator
   exists the owner also starts the run with `/implement KEY`), or Canceled (drop it: the owner closes the pull request on GitHub, and
   Done means merged), or accepts the pull request as it is with the label `owner-approved` on GitHub: the review workflow
@@ -70,7 +70,8 @@ model and the effort are the orchestrator's settings, never part of a rule.
   request through, and the issue goes to Done (the owner's call, 2026-10-25; DECISIONS.md "Delivery"). A pull request that
   changes a file of `.github/CODEOWNERS` gets no auto-merge on the reviewer's approve: the job moves its issue to Escalated
   with the files, and the owner merges it on GitHub, or adds the label `owner-approved`, which is the owner's
-  merge too: auto-merge then goes on for that head. Escalated is the one state that waits on the owner. While a pull
+  merge too: auto-merge then goes on for that head. Escalated and Decide are the two states that wait on the owner
+  (DECISIONS.md "Two states wait on the owner"): Decide for a choice, Escalated for an action on a pull request. While a pull
   request has no required checks (only when the `gates` workflow is disabled), the reviewer runs the gates on the
   branch merged with main, and "green" means that its verdict lists each required gate and each one passed (`agents/README.md`). No agent merges by hand, turns on auto-merge another way, or changes the repository's rules.
   No agent adds or removes the label `owner-approved`: the workflow cannot tell a session that holds the owner's login
