@@ -900,3 +900,126 @@ def test_a_merged_or_closed_pull_request_ends_the_moves_of_its_review(tmp_path):
                               capture_output=True, text=True, check=False)
         assert done.returncode == code, (state, done.stderr)
         assert done.stdout == (f"::notice::PR #7 is {state.lower()}: ABC-9 stays as it is\n" if code == 0 else "")
+
+
+# OWL-124 (the owner's call, 2026-12-06): a guarded file merges on the reviewer's guard check
+
+
+def cli(command: str, text: str, owners: Path, *more: str, **run: object) -> list[str]:
+    """`verdict.py COMMAND OWNERS MORE... < TEXT`, its lines."""
+    out = subprocess.run([sys.executable, "-I", str(REAL_REPO / ".github" / "verdict.py"), command, str(owners), *more],
+                         input=text, capture_output=True, text=True, check=True, **run)  # type: ignore[call-overload]
+    return list(out.stdout.splitlines())
+
+
+def listed(folder: Path, guards: str | None = "/.workflow/ guarded\n") -> Path:
+    """A CODEOWNERS that names .github/verdict.py, with the list `guarded` beside it (None: no list); its path."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "CODEOWNERS").write_text("/.github/verdict.py @o\n")
+    if guards is not None:
+        (folder / "guarded").write_text(guards)
+    return folder / "CODEOWNERS"
+
+
+def test_guarded_gives_each_kind_of_guarded_change_and_never_an_owners_file():
+    """A file of the list (also by the name before a move), AGENTS.md's section "Autonomous runs", and an owner's key of
+    limits.toml are guarded. An owner's file and a free file are not; a file that the list takes out again is not."""
+    rules = verdict.read_owners("/.github/workflows/ @o\n/.github/verdict.py @o\n")
+    guards = verdict.read_owners("/.github/ guarded\n/.workflow/ guarded\n/.workflow/free.py\n")
+    changes = [change(".workflow/start.py"), change("app/a.py"), change(".github/verdict.py"), change(".github/workflows/x.yml"),
+               change(".workflow/free.py"), change("tools/x.py", "", status="renamed", previous_filename=".github/x.py"),
+               change(AGENTS, "@@ -7,2 +7,3 @@\n - the merge bar\n - the rounds\n+- a new rule"),
+               change(LIMITS, "@@ -1,1 +1,2 @@\n a = 1\n+monthly_budget = 2")]
+    assert verdict.guarded_changes(rules, guards, changes, MAIN) == [".workflow/start.py", ".github/x.py", AGENTS, LIMITS]
+    assert verdict.owned_changes(rules, changes, MAIN, listed=True) == [".github/verdict.py", ".github/workflows/x.yml"]
+    # outside the section, and a new key that is not the owner's: neither guarded nor the owner's
+    free = [change(AGENTS, "@@ -3,2 +3,3 @@\n ## Rules\n - rule\n+- rule two"), change(LIMITS, "@@ -1,1 +1,2 @@\n a = 1\n+b = 2")]
+    assert verdict.guarded_changes(rules, guards, free, MAIN) == [] and verdict.owned_changes(rules, free, MAIN, listed=True) == []
+    # with no list, nothing is guarded and the owner's files are as before
+    assert verdict.guarded_changes(rules, None, changes, MAIN) == []
+    assert verdict.owned_changes(rules, changes, MAIN) == [".github/verdict.py", ".github/workflows/x.yml", AGENTS, LIMITS]
+
+
+def test_with_no_list_guarded_prints_nothing_and_owned_gives_what_it_gave_before(tmp_path):
+    """A product that takes this change with a bump keeps its rules until it splits its own CODEOWNERS: CODEOWNERS before
+    OWL-124 (a copy of it, with no list beside it) owns what it owned, also AGENTS.md's section and an owner's limit."""
+    before = tmp_path / "before"
+    before.mkdir()
+    (before / "CODEOWNERS").write_text("/.github/ @o\n/.githooks/ @o\n/.workflow/ @o\n/.workflow/agent_user.py\n/mise.toml @o\n")
+    (tmp_path / AGENTS).write_text(MAIN)
+    text = "".join(json.dumps(one) + "\n" for one in (
+        change(".githooks/pre-push"), change(".workflow/start.py"), change(".workflow/agent_user.py"), change("app/a.py"),
+        change("mise.toml"), change(AGENTS, "@@ -7,2 +7,3 @@\n - the merge bar\n - the rounds\n+- a new rule"),
+        change(LIMITS, "@@ -1,1 +1,2 @@\n a = 1\n+monthly_budget = 2")))
+    owners = before / "CODEOWNERS"
+    assert cli("owned", text, owners, cwd=tmp_path) == [".githooks/pre-push", ".workflow/start.py", "mise.toml", AGENTS, LIMITS]
+    assert cli("guarded", text, owners, cwd=tmp_path) == []
+
+
+def approve_with(guards: list[dict] | None, when: str = "2026-12-06T10:00:00Z", login: str = "rev[bot]") -> dict:
+    data: dict = {"pull_request": 7, "commit": "a" * 40, "round": 1, "verdict": "approve", "summary": "ok", "findings": []}
+    if guards is not None:
+        data["guards"] = guards
+    return {"user": {"login": login}, "state": "APPROVED", "submitted_at": when, "html_url": "u",
+            "body": f"Summary.\n\n```json\n{json.dumps(data)}\n```\n"}
+
+
+def test_merge_waits_merges_a_guarded_change_only_when_each_entry_says_no():
+    """The one decision: an owner's file always waits; a guarded change merges only with `weakens: no` in every entry
+    for it; `yes`, `unsure`, no entry, a verdict with no `guards` and no verdict wait, with the reviewer's reason."""
+    start = ".workflow/start.py"
+
+    def waits(guards: list[dict] | None, owned: list[str] = (), guarded: list[str] = (start,)) -> dict:  # type: ignore[assignment]
+        return verdict.merge_waits(list(owned), list(guarded), verdict.last_verdict([approve_with(guards)], "rev[bot]"))
+
+    assert waits([{"file": start, "weakens": "no", "reason": "a new flag only"}])["waits"] == []
+    unsure = waits([{"file": start, "weakens": "unsure", "reason": "the new command's input is not checked."}])
+    assert unsure["waits"] == [{"file": start, "weakens": "unsure", "reason": "the new command's input is not checked."}]
+    assert unsure["text"] == f"{start} (unsure: the new command's input is not checked)"
+    assert waits([{"file": start, "weakens": "yes", "reason": "it drops the hook"}])["text"] == f"{start} (yes: it drops the hook)"
+    assert waits([{"file": "other.py", "weakens": "no", "reason": "x"}])["waits"][0]["weakens"] == "", "a missing entry never merges"
+    assert waits([])["text"] == f"{start} (no entry: the verdict has no guard check for it)"
+    assert waits(None)["waits"] and verdict.merge_waits([], [start], None)["waits"], "no `guards`, and no verdict"
+    two = [{"file": start, "weakens": "no", "reason": "a"}, {"file": start, "weakens": "unsure", "reason": "b"}]
+    assert waits(two)["waits"][0]["weakens"] == "unsure", "every entry for a name must say no"
+    assert waits([{"file": start, "weakens": "no", "reason": "x"}], owned=[".github/verdict.py"]) == {
+        "owned": [".github/verdict.py"], "guarded": [start], "waits": [], "text": ""}, "an owner's file waits whatever the verdict says"
+    assert waits([], guarded=[]) == {"owned": [], "guarded": [], "waits": [], "text": ""}, "nothing guarded: nothing waits"
+
+
+def test_merges_reads_the_reviewers_last_verdict_since_the_time_and_no_file_is_no_verdict(tmp_path):
+    """`verdict.py merges` as `report` and `verdict-rerun` run it: the verdict posted at SINCE or later decides; a verdict
+    of another account, or an older one, does not. With no list, nothing is guarded and nothing waits but the owner's files."""
+    owners = listed(tmp_path / "lists")
+    text = json.dumps(change(".workflow/start.py")) + "\n" + json.dumps(change(".github/verdict.py")) + "\n"
+    ok = approve_with([{"file": ".workflow/start.py", "weakens": "no", "reason": "a flag"}])
+    reviews = tmp_path / "reviews.jsonl"
+
+    def merges(*rows: dict, since: str = "") -> dict:
+        reviews.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        [line] = cli("merges", text, owners, str(reviews), "--reviewer", "rev[bot]", "--since", since)
+        return json.loads(line)
+
+    assert merges(ok) == {"owned": [".github/verdict.py"], "guarded": [".workflow/start.py"], "waits": [], "text": ""}
+    assert merges(ok, since="2026-12-07T00:00:00Z")["waits"][0]["file"] == ".workflow/start.py", "an older verdict"
+    assert merges(approve_with([{"file": ".workflow/start.py", "weakens": "no", "reason": "a"}], login="other"))["waits"]
+    [line] = cli("merges", text, owners, str(tmp_path / "none.jsonl"), "--reviewer", "rev[bot]")
+    assert json.loads(line)["waits"][0]["weakens"] == "", "no reviews file: no verdict"
+    [line] = cli("merges", text, listed(tmp_path / "bare", None), str(tmp_path / "none.jsonl"), "--reviewer", "rev[bot]")
+    assert json.loads(line) == {"owned": [".github/verdict.py"], "guarded": [], "waits": [], "text": ""}
+
+
+def test_guarded_reads_the_list_beside_codeowners_and_mains_agents_md(tmp_path):
+    """`verdict.py guarded` as the review's facts run it: the list beside CODEOWNERS, and main's AGENTS.md from `--agents`
+    (the review's review/rules/AGENTS.md), else from the current folder; no copy of it: a change of it is guarded."""
+    owners = listed(tmp_path / "lists")
+    main = tmp_path / "rules"
+    main.mkdir()
+    (main / AGENTS).write_text(MAIN)
+    inside = change(AGENTS, "@@ -7,2 +7,3 @@\n - the merge bar\n - the rounds\n+- a new rule")
+    outside = change(AGENTS, "@@ -3,2 +3,3 @@\n ## Rules\n - rule\n+- rule two")
+    text = "".join(json.dumps(one) + "\n" for one in (change(".workflow/start.py"), change(".github/verdict.py"), inside))
+    assert cli("guarded", text, owners, "--agents", str(main / AGENTS), cwd=tmp_path) == [".workflow/start.py", AGENTS]
+    assert cli("guarded", json.dumps(outside) + "\n", owners, cwd=main) == []
+    assert cli("guarded", json.dumps(outside) + "\n", owners, cwd=tmp_path) == [AGENTS], "no copy of main's AGENTS.md"
+    assert cli("owned", text, owners, cwd=main) == [".github/verdict.py"], "with a list, AGENTS.md leaves `owned`"

@@ -567,11 +567,11 @@ def issue_calls(calls: list[str]) -> list[str]:
     return [c for c in calls if c.startswith("linear ") and not c.startswith("linear key-from")]
 
 
-def rerun_merge(tmp_path: Path, rules: list[tuple], more: dict[str, str] | None = None):
+def rerun_merge(tmp_path: Path, rules: list[tuple], more: dict[str, str] | None = None, files: dict[str, str] | None = None):
     base = {"BRANCH": "abc-9-x", "HEAD": "a" * 40, "OWNER": "maurolopes", "RUN_CREATED": "2026-11-23T00:00:00Z", "TRIES": "3",
             "WAIT": "0", "LINEAR_API_KEY": "key", **(more or {})}
-    return run_step(tmp_path, "rerun", RERUN_MERGE, [("--json title", "ABC-9: x\n", 0), *rules], {".github/linear.py": FAKE_LINEAR},
-                    base, flow=RERUN)
+    return run_step(tmp_path, "rerun", RERUN_MERGE, [("--json title", "ABC-9: x\n", 0), *rules],
+                    {".github/linear.py": FAKE_LINEAR, **(files or {})}, base, flow=RERUN)
 
 
 def test_a_rerun_moves_the_issue_to_approved_before_auto_merge_and_escalates_when_auto_merge_fails(tmp_path: Path):
@@ -666,7 +666,7 @@ def test_a_rerun_lifts_the_code_owners_guard_only_for_the_owners_label_on_github
         assert calls.index("pr merge 7 -R owner/repo --disable-auto") < calls.index(ADD_LABEL), "auto-merge goes off first"
     run, calls = rerun_merge(tmp_path / "lift", [open_, owned, label("maurolopes")])
     assert run.returncode == 0 and MERGE in calls and ADD_LABEL not in calls, run.stdout
-    assert "auto-merge also for the owner's files (mise.toml)" in run.stdout
+    assert "auto-merge also for these files (mise.toml)" in run.stdout
     assert issue_calls(calls)[-1] == "linear state ABC-9 Approved"
     # the pull request merged already: no label, no move, nothing turned off
     run, calls = rerun_merge(tmp_path / "merged", [("--json state --jq .state", "MERGED\n", 0), owned, label("someone")])
@@ -815,8 +815,9 @@ def run_step(tmp_path: Path, job: str, does: str | dict, rules: list[tuple[str, 
     fake, bin_, work = tmp_path / "fake", tmp_path / "bin", tmp_path / "work"
     for folder in (fake, bin_, work / ".github"):
         folder.mkdir(parents=True)
-    for script in ("verdict.py", "linear.py", "review_jobs.py", "review_report.py", "CODEOWNERS", "verdict_rerun.py"):
-        (work / ".github" / script).write_text((REPO / ".github" / script).read_text())
+    for script in ("verdict.py", "linear.py", "review_jobs.py", "review_report.py", "CODEOWNERS", "guarded", "verdict_rerun.py"):
+        if (REPO / ".github" / script).is_file():  # the list of guarded files: only once this repository has one
+            (work / ".github" / script).write_text((REPO / ".github" / script).read_text())
     for path, text in (files or {}).items():
         (work / path).parent.mkdir(parents=True, exist_ok=True)
         (work / path).write_text(text)
@@ -1854,3 +1855,38 @@ def test_the_review_workflow_and_verdict_py_name_one_round_limit():
     limits = set(re.findall(r"steps\.facts\.outputs\.round (?:<=|>) (\d+)", text))
     assert limits == {str(verdict.ROUNDS)} == {"3"}
 
+
+
+GUARDED_LIST = "/tools/ guarded\n"  # a list of guarded files, for the tests of the guard check
+
+
+def test_a_rerun_merges_a_guarded_file_only_on_its_guard_check(tmp_path: Path):
+    """OWL-124: the rerun takes the same decision as `report` (main's verdict.py `merges`) from the reviewer's last verdict:
+    `weakens: no` turns on auto-merge, `unsure` waits in Escalated with the file and the reviewer's reason."""
+    files = ("pulls/7/files", json.dumps({"filename": "tools/start.py", "status": "modified", "patch": "+a"}) + "\n", 0)
+    open_ = ("--json state --jq .state", "OPEN\n", 0)
+
+    def reviews(weakens: str) -> tuple:
+        data = {"pull_request": 7, "commit": "a" * 40, "round": 1, "verdict": "approve",
+                "guards": [{"file": "tools/start.py", "weakens": weakens, "reason": "the input is not checked"}]}
+        row = {"user": {"login": "maurolopes-reviewer[bot]"}, "state": "APPROVED", "submitted_at": "2026-12-06T10:00:00Z",
+               "body": f"```json\n{json.dumps(data)}\n```"}
+        return ("pulls/7/reviews", json.dumps(row) + "\n", 0)
+    listed = {".github/guarded": GUARDED_LIST}
+    run, calls = rerun_merge(tmp_path / "no", [open_, files, reviews("no")], files=listed)
+    assert run.returncode == 0 and MERGE in calls and ADD_LABEL not in calls, run.stdout + run.stderr
+    run, calls = rerun_merge(tmp_path / "unsure", [open_, files, reviews("unsure"), ("issues/7/events", "", 0)], files=listed)
+    assert run.returncode == 0 and MERGE not in calls and ADD_LABEL in calls, run.stdout + run.stderr
+    assert issue_calls(calls)[-1] == "linear state ABC-9 Escalated"
+    run, calls = rerun_merge(tmp_path / "unread", [open_, files, ("pulls/7/reviews", "", 1)], files=listed)
+    assert run.returncode != 0 and MERGE not in calls, "a failed read of the reviews merges nothing"
+    # an owner's file and a guarded file that waits: one comment with the owner's files, then the guard check's words
+    both = ("pulls/7/files", "".join(json.dumps({"filename": name, "status": "modified", "patch": "+a"}) + "\n"
+                                     for name in (".github/verdict.py", "tools/start.py")), 0)
+    keeps = FAKE_LINEAR + 'if sys.argv[1] == "comment":\n    open(os.path.join(os.environ["FAKE"], "said.md"), "w").write(open(sys.argv[-1]).read())\n'
+    run, calls = rerun_merge(tmp_path / "both", [open_, both, reviews("unsure"), ("issues/7/events", "", 0)],
+                             files={**listed, ".github/linear.py": keeps})
+    assert run.returncode == 0 and MERGE not in calls and ADD_LABEL in calls, run.stdout + run.stderr
+    said = (tmp_path / "both" / "fake" / "said.md").read_text()
+    assert "changes a file of CODEOWNERS" in said and "- .github/verdict.py" in said and "- tools/start.py" not in said
+    assert said.rstrip().endswith("Its guard check did not pass for these files: tools/start.py (unsure: the input is not checked).")
