@@ -235,6 +235,12 @@ harness's own Linear connection: the steps below name the action, not the tool. 
      implementer.md "A draft stack", and is not listed);
    - an issue in Backlog whose blockers are all closed (`triage-checks`); when a blocker was canceled, the reason says so:
      that is a question for the owner (keep, rewrite or cancel the issue), never a move to Todo;
+   - an issue in Backlog whose `Take it when:` line names a date that is past, or an issue (a key or a Linear link) that
+     is closed (`triage-checks`: `backlog_due`; a canceled one asks the owner to keep, rewrite or cancel the issue). The
+     owner's answer is the move: the check moves nothing;
+   - for each other trigger of an issue in Backlog (an event, a number): check whether it holds now with what the session
+     can read (the repository, GitHub, Linear), and list the ones that hold. A trigger that needs the owner's data is
+     listed as the owner's check (yours);
    - an issue in Backlog that waits for a condition and has no `Take it when:` line (`triage-checks`: one with no blocker
      and no such line), or with a trigger that a person cannot check (yours);
    - three issues or more, open or closed in the last 30 days, with one cause: the same kind of failure or the same

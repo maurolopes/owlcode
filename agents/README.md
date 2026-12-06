@@ -138,7 +138,8 @@ owner's call, 2026-11-17). The skills read it there. A new team is a new row of 
   checkout.
 - **Each team has the key of its workspace.** A Linear key reaches one workspace. Every team of this workspace uses `LINEAR_API_KEY` (the owner's call, 2026-11-24); a team of another workspace would have its own variable
   in the table's last column. `.github/linear.py` sends the key of the team that a
-  command names, by its TEAM or by its issue key's prefix, and `LINEAR_API_KEY` for a command that names no team. A
+  command names, by its TEAM or by its issue key's prefix, and `LINEAR_API_KEY` for a command that names no team (`triage-checks` also reads the issues that a Backlog trigger
+  names, with their own team's variable when the environment holds it, and gives no case for a key it cannot read). A
   session of the agents' user gets the key from the agents' keychain (`.workflow/agent_user.py`), and `mise run
   linear:read` gets the read-only key from the owner's login keychain. A skill that reads every team reads each one
   with its key: a team whose key is missing (`linear.py: no VARIABLE in the environment`) is one line in the report,
