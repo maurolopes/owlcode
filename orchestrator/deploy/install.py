@@ -353,12 +353,14 @@ def must(run: Run, cmd: Sequence[str], **kw: Any) -> str:
 # -I also ignores PYTHONUNBUFFERED, so -u keeps the log lines prompt.
 
 
-def as_agent(svc: Service, folder: Path, *args: str, config: Path | None = None) -> list[str]:
+def as_agent(svc: Service, folder: Path, *args: str, config: Path | None = None, no_unlock: bool = False) -> list[str]:
     """A command as the agents' user, in `folder`, through that folder's `agent_user.py run` (its Linear key, its own gh shim),
-    on `config` (the installed one by default)."""
+    on `config` (the installed one by default). `no_unlock` adds the flag that makes `run` refuse on a locked keychain in
+    place of the unlock's password prompt (OWL-118)."""
     inner = [str(svc.python), "-I", "-u", str(folder / "orchestrator.py"), "--config", str(config or svc.config), *args]
     if args != ("--preflight",):  # the offline preflight needs no Linear key or installed local review settings
-        inner = ["/usr/bin/python3", "-I", str(folder / "agent_user.py"), "run", "--", *with_keys(svc, folder, inner)]
+        inner = ["/usr/bin/python3", "-I", str(folder / "agent_user.py"), "run",
+                 *(["--no-unlock"] if no_unlock else []), "--", *with_keys(svc, folder, inner)]
     return ["sudo", "-u", svc.user, "-H", "/bin/sh", "-c", f"cd {shlex.quote(str(folder))} && exec {shlex.join(inner)}"]
 
 
@@ -1418,7 +1420,13 @@ def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
     in that user's keychain (`key_lines`), the reach of the orchestrator's own app (`app_lines`) and, for the orchestrator's own user, its boot job
     (`boot_lines`) and what a session would leave there (`service_user_lines`). The exit code is 1 when either part fails."""
     require_owner(svc, run)
-    done = run(as_agent(svc, svc.install_dir, "--check"), cwd=AGENT_CWD)
+    # `agent_user.py run` unlocks a locked keychain, which asks for a password on a terminal that the check has captured:
+    # the owner types blind and the password shows (OWL-118). The probe never asks, and `--no-unlock` is the second guard.
+    _, code = locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)])
+    if code == LOCKED:
+        out(f"wait the keychain of {svc.user} is locked in this session: run owlcode unlock, then owlcode check")
+        return 1
+    done = run(as_agent(svc, svc.install_dir, "--check", no_unlock=True), cwd=AGENT_CWD)
     for text in (done.stdout, done.stderr):
         if text.strip():
             out(text.rstrip())

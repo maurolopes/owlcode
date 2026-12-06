@@ -1190,6 +1190,9 @@ def keychain_unlocked(sh: Sh) -> bool:
     return sh.out(["/usr/bin/python3", "-I", "-c", LOCK_PROBE, keychain_file()]).returncode == 0
 
 
+NO_UNLOCK = "--no-unlock"  # a flag of `run`: refuse on a locked keychain, never ask for its password (OWL-118)
+
+
 def unlock(sh: Sh) -> None:
     """A `sudo -iu` session after a restart finds the keychain locked: ask for its password once, with no dialog before."""
     if not keychain_unlocked(sh):
@@ -2287,10 +2290,17 @@ def main(argv: list[str]) -> int:
             program, argv_ = session_command(Path(me.pw_dir), profile, rest)
             os.execve(program, argv_, env)  # `claude --resume` too
         if args.command == "run":
-            cmd = args.args[1:] if args.args[:1] == ["--"] else args.args
+            words = args.args
+            no_unlock = words[:1] == [NO_UNLOCK]  # `owlcode check` never asks for a password (OWL-118)
+            cmd = words[1:] if no_unlock else words
+            cmd = cmd[1:] if cmd[:1] == ["--"] else cmd
             if not cmd:
-                raise Refused(f"name the command: /usr/bin/python3 -I {SCRIPT} run -- CMD [ARGS...]")
-            unlock(sh)
+                raise Refused(f"name the command: /usr/bin/python3 -I {SCRIPT} run [{NO_UNLOCK}] -- CMD [ARGS...]")
+            if no_unlock:
+                if not keychain_unlocked(sh):
+                    raise Refused(f"the keychain {keychain_file()} is locked in this session: {NO_UNLOCK} asks for no password")
+            else:
+                unlock(sh)
             env = run_env(sh, Path(me.pw_dir), dict(os.environ))
             os.execvpe(cmd[0], cmd, env)  # found on the new PATH, so `gh` is the shim; the folder stays the caller's
         if args.command == "paseo-daemon":
