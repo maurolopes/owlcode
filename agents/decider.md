@@ -17,8 +17,8 @@ You change no file and need no worktree. You never ask in the session: nobody an
    own account, as agents/README.md "The record" says). When the issue is not in Decide, stop and write nothing: the
    owner or another session answered it. When the issue carries `hands-off`, stop and write nothing: no agent touches
    it (AGENTS.md "Autonomous runs").
-2. Find the start of the issue's stay in Decide: the `entered` time of the last stay that
-   `python3 .github/linear.py escalated KEY` prints.
+2. Find the start of the issue's stay in Decide: the `since` time that
+   `python3 .github/linear.py list TEAM --key KEY --since` prints (when the issue entered its current state).
 3. The claim. When a comment that starts with `Decider:` is newer than that time, another session holds the question:
    stop and write nothing. One exception: an orchestrator's start gives you its token (`/decide KEY start TOKEN`), and a
    `Decider:` line that ends in `(start TOKEN)` with your own token is your start. Else write one comment, right away,
@@ -98,9 +98,10 @@ When the three tests pass and the choice is on no item of the list:
    - what stays open: the parts of the question that you did not answer, or "nothing".
 
    When the answer is a decision that DECISIONS.md would hold, the comment tells the run to add the entry in its pull
-   request, marked `(the decider's call, DATE)` with the issue's key: so the entry names the issue that holds the
-   answer, as agents/reviewer.md "What you check" asks. You never change an entry of DECISIONS.md: that is the
-   owner's (the list above).
+   request, marked `(the decider's call, DATE)` with the issue's key. DECISIONS.md "The decider answers an open choice
+   that passes three tests" makes such an entry a choice under the owner's call, and the key names the issue that holds
+   the answer (agents/reviewer.md "What you check"). You never change an entry of DECISIONS.md: that is the owner's
+   (the list above).
 2. Add the label `decided` (`python3 .github/linear.py label KEY decided`).
 3. Move the issue to Todo (`python3 .github/linear.py state KEY Todo`). That move is the answer, as the owner's move
    is (agents/README.md "Who moves an issue"). When the issue has a pull request, the next run removes the label

@@ -92,7 +92,8 @@ ENDPOINT = "https://api.linear.app/graphql"
 TIMEOUT = 30
 ESCALATED = "Escalated"
 # Decide holds an issue with an open choice, Escalated an action of the owner on a pull request (DECISIONS.md "Two states
-# wait on the owner"). Both wait on the owner: only the owner moves an issue out of them.
+# wait on the owner"). Both wait on the owner: only the owner moves an issue out of them, but for the decider's answer,
+# a move from Decide to Todo (agents/decider.md).
 DECIDE = "Decide"
 OWNER_STATES = (DECIDE, ESCALATED)
 FOLLOW_UP = "follow-up"

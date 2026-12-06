@@ -100,7 +100,8 @@ say so and ask the owner first.
     owner only merges. A real commit after an approve gets a new review, whose verdict moves the issue out of Escalated
     (the owner's call, 2026-10-28): the approve no longer covers the code the owner would merge. That move answers
     nothing, so it starts no count: only the owner's answer does (a move from Decide or Escalated to Todo, Backlog,
-    Approved or Canceled),
+    Approved or Canceled; the decider's move from Decide to Todo counts as one: the entry "The decider answers an open
+    choice that passes three tests"),
     and the fix after such a review is round 2.
   - **The verdict is a required check, not an approval** (2026-10-25, the owner's call: GitHub counts an approval only
     from an account with push access, which the reviewer's app has not). The review workflow reports the check
@@ -167,6 +168,8 @@ say so and ask the owner first.
     120 hours. The owner gave those questions to a stronger model and pasted its answer, and added nothing in that step.
     The run's own recommendation is not enough: once a run asked for a new permission rule after a refused push, and
     the right answer refused the rule and named the cause, which was in the run's own text.
+  - A new entry that an answer needs is added by the run in its pull request, marked `(the decider's call, DATE)` with
+    the issue's key: it records a choice under this call of the owner, and the owner reads it in the issue's history.
   - Rejected: a confidence score ("sure enough" as a number): the three tests and the list stand in its place.
 - **Our own orchestrator starts the runs, and opens each one in a session host** (2026-11-09, the owner's call). The
   tools work on two layers: a trigger that turns an issue into a run (Cyrus, Linear's own coding agent, Codex, Cursor,
