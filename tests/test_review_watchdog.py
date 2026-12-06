@@ -150,6 +150,7 @@ def test_only_the_head_branchs_own_commit_counts():
 
 def test_an_escalated_pull_request_waits_on_the_owner():
     assert choose(pull(7, labels=("escalated",))) == []
+    assert choose(pull(7, labels=("decide",))) == [], "a round past the third: the label decide, no review, no verdict"
 
 
 def test_each_pull_request_is_chosen_on_its_own():

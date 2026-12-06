@@ -29,8 +29,8 @@ rules and agents/README.md the workflow; this brief adds what is particular to t
      fix round.
    - It is a draft stack ("A draft stack" below): the newest of its comments that start with "Draft stack" says "Draft
      stack on KEY" (a later "Draft stack ended on KEY" clears the mark), its branch is on origin, and it has no pull
-     request. It resumes when its blocker is Done, when the blocker is in Escalated or Canceled (go to step 5 of that
-     section), or when the blocker's branch has commits that its branch does not have: go on at that section's step
+     request. It resumes when its blocker is Done, when the blocker is in Decide, Escalated or Canceled (go to step 5 of
+     that section), or when the blocker's branch has commits that its branch does not have: go on at that section's step
      that fits. An issue in In Progress without that mark is an ordinary claim, whatever its blocker's state.
    Otherwise another run holds it: stop. An issue that carries `hands-off` is never yours: stop. An issue with the
    Area `workflow` is yours like any other (the owner's call, 2026-11-16; step 6 for a workflow file).
@@ -110,7 +110,7 @@ In Review, or in Approved with its pull request open) works ahead of that blocke
    resolved by hand, and then the gates for the files of those conflicts. Then go on as
    usual: open the pull request as a draft, complete its text, and mark it ready ("When you are done"). Only that mark
    starts its review.
-5. When the blocker goes to Escalated, write one comment on your issue that starts with `Draft stack ended on KEY` (it clears
+5. When the blocker goes to Decide or Escalated, write one comment on your issue that starts with `Draft stack ended on KEY` (it clears
    the mark of step 1; then the blocker's key, its state, and your branch with what it holds), move your issue back to Todo, and stop: the owner's answer can change the blocker's approach.
    The next run starts when the blocker is in review again, and keeps your branch (step 5 of "Before you change a
    file"). When the blocker is Canceled, do the same, and the comment also says that your branch holds the blocker's
@@ -197,9 +197,13 @@ The blocked-by link stays as it is: the start reads it, and the issue tracker sh
 
 Never ask in the session: nobody answers there. Write one comment on the issue with the question, the options, what each
 option costs, and your recommendation (`python3 .github/linear.py comment KEY --body-file FILE`). Move the issue to
-Escalated (`state KEY "Escalated"`). When the issue has a pull request, add the label `escalated` to it too (`gh pr edit N
---add-label escalated`): the owner finds the pull requests that wait on them by that label (agents/README.md "The issue
-states"). Then stop. The next run starts from the answer.
+Decide (`state KEY Decide`), the state of an open choice (DECISIONS.md "Two states wait on the owner"). When the issue has
+a pull request, add the label `decide` to it too (`gh pr edit N --add-label decide`): the owner finds the pull requests
+that wait on them by that label (agents/README.md "The issue states"). Then stop. The next run starts from the answer.
+
+An action of the owner on a pull request that is no choice (a review that no ready mark started, failed gates on an
+approved head that are not the branch's fault, a label that the run cannot add, a workflow patch to apply) goes to
+Escalated with the label `escalated` instead: the same comment holds what the owner must do, and no options.
 
 **A refused tool call is a question for the owner.** A refusal is the harness's own message that it blocked the call,
 often with a reason: a permission rule, a classifier, a guard. A failure is the error of a command that ran (a sandboxed
@@ -208,7 +212,7 @@ REST call when `gh pr create` fails) are for a failure only. When the harness re
 same step another way inside the rules, the refusal is a case of this section. Never end the turn with a question in
 the session, and never work around the refusal (another tool, a changed command, a copy of the file). Write one comment
 on the issue with the refused command, the harness's reason as it gave it, the options (for example: the owner allows
-the command, the owner does the step) and your recommendation. Move the issue to Escalated, add the label `escalated`
+the command, the owner does the step) and your recommendation. Move the issue to Decide, add the label `decide`
 to the pull request when there is one, and stop. (A session that ended its turn on a refusal left the issue In
 Progress, and the queue did not show it as a wait on the owner.) The reviewer and the planner have no such section: the
 reviewer's verdict `needs-decision` and the planner's question in the session with the owner already cover their cases.
@@ -352,7 +356,7 @@ reviewer's verdict `needs-decision` and the planner's question in the session wi
    orchestrator exists").
    After an approve no message comes unless a required check fails or the branch update finds a conflict (the
    check `web` ends about 8 minutes after the ready mark, later than the first verdict). The merge needs nothing from
-   the session. A pull request with the label `escalated` waits for the owner's step, which can take a night.
+   the session. A pull request with the label `escalated` or `decide` waits for the owner's step, which can take a night.
    **A handoff that starts a review.** When the run hands the owner a step that starts a review (a workflow patch to apply
    and a ready mark, "Before you change a file" step 6, where the label's workflow makes the mark; a review that no ready mark started, step 6 above), it ends its
    turn at its comment too. The review that the owner's step starts writes a verdict, and a verdict that asks for
@@ -442,7 +446,7 @@ whatever main changed.
 
 ## After the owner's decision
 
-When the owner answers an issue in Escalated and moves it to Todo, read the answer on the issue first, and implement
-what it says on the same branch and pull request ("Before you change a file" step 5). Remove the label `escalated` from the
-pull request when it is there (`gh pr edit N --remove-label escalated`): the pull request waits on you now. The next review
-is round 1 again, and the review workflow also removes the label at the start of a round.
+When the owner answers an issue in Decide or Escalated and moves it to Todo, read the answer on the issue first, and
+implement what it says on the same branch and pull request ("Before you change a file" step 5). Remove the label `decide`
+or `escalated` from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
+you now. The next review is round 1 again, and the review workflow also removes both labels at the start of a round.

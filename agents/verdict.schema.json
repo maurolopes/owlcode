@@ -8,7 +8,7 @@
   "properties": {
     "pull_request": {"type": "integer", "minimum": 1, "description": "The pull request's number."},
     "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$", "description": "The pull request's head commit on GitHub, which the review read; never the local merge with main."},
-    "round": {"type": "integer", "enum": [1, 2, 3], "description": "Counted since the issue last left Escalated (agents/README.md). Round 2 checks round 1's blocking and fix_now findings and the lines changed since; round 3 checks only the blocking findings that round 2 left open and the lines changed since round 2."},
+    "round": {"type": "integer", "enum": [1, 2, 3], "description": "Counted since the issue last left Decide or Escalated (agents/README.md). Round 2 checks round 1's blocking and fix_now findings and the lines changed since; round 3 checks only the blocking findings that round 2 left open and the lines changed since round 2."},
     "verdict": {"type": "string", "enum": ["approve", "request-changes", "needs-decision"]},
     "summary": {"type": "string", "minLength": 1, "description": "Two or three sentences: what the pull request does and why the verdict is what it is."},
     "decision": {"type": "string", "minLength": 1, "description": "With needs-decision: the question for the owner, with the options, or the gate the reviewer could not run and why, when nothing else blocks. In round 1 or 2 with a blocking finding open, the verdict is request-changes, and summary names the gate that did not run and why."},

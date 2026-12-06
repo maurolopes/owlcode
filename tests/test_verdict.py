@@ -505,8 +505,8 @@ def test_a_dismissal_fails_the_check_unless_the_last_verdict_is_still_an_approve
 
 
 def test_only_a_needs_decision_escalates():
-    """A needs-decision sends the issue to Escalated (agents/reviewer.md "The verdict"), so the review workflow adds
-    the label `escalated` to the pull request. A request for changes, an approve or a dismissed verdict does not."""
+    """A needs-decision sends the issue to Decide (agents/reviewer.md "The verdict"), so the review workflow adds
+    the label `decide` to the pull request. A request for changes, an approve or a dismissed verdict does not."""
     when = "2026-10-25T10:00:00Z"
     assert verdict.escalates(verdict.last_verdict([review("CHANGES_REQUESTED", "needs-decision", "a" * 40, when, round=2)], BOT))
     for state, word in (("CHANGES_REQUESTED", "request-changes"), ("APPROVED", "approve"), ("DISMISSED", "needs-decision")):
@@ -854,7 +854,7 @@ def test_answered_skips_the_reviewers_move_after_a_request_for_changes():
 
 
 def test_answered_reads_the_last_verdict_during_the_stay():
-    """A review that `carry` started can end with a needs-decision: the issue stays in Escalated, and the owner's answer
+    """A review that `carry` started can end with a needs-decision: the issue goes to Decide, and the owner's answer
     after it is an answer. A request-changes before a later needs-decision did not cause the exit."""
     changes = review("CHANGES_REQUESTED", "request-changes", "a" * 40, "2026-10-24T09:00:00Z")
     decide = review("CHANGES_REQUESTED", "needs-decision", "b" * 40, "2026-10-24T10:00:00Z", round=2)
@@ -864,8 +864,10 @@ def test_answered_reads_the_last_verdict_during_the_stay():
 
 
 def test_answered_takes_the_answer_states_whatever_the_verdicts():
-    """An exit to Todo, Approved or Canceled is always an answer (the workflows' moves to Approved carry the owner's label or
-    rerun); an exit to any other state is none."""
+    """An exit to Todo, Backlog, Approved or Canceled is always an answer (the workflows' moves to Approved carry the owner's
+    label or rerun; Backlog is the owner's answer from Decide, DECISIONS.md "Two states wait on the owner"); an exit to
+    any other state is none."""
+    assert set(verdict.ANSWERS) == {"Todo", "Backlog", "Approved", "Canceled"}
     changes = review("CHANGES_REQUESTED", "request-changes", "a" * 40, "2026-10-24T09:00:00Z")
     for to in verdict.ANSWERS:
         assert verdict.answered([stay("2026-10-23T10:00:00Z", "2026-10-25T10:00:00Z", to)], [changes], BOT) == "2026-10-25T10:00:00Z"

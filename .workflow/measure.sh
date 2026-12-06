@@ -22,7 +22,7 @@ for pair in $teams; do
   # a team of another workspace has none). It is one line, and the other teams still show.
   read=0
   "$here/linear-read.sh" list "$key" --state Triage --state Backlog --state Todo --state "In Progress" --state "In Review" \
-    --state Approved --state Escalated --state Done --state Canceled > "$tmp/issues.$key.json" 2> "$tmp/err.$key" || read=$?
+    --state Approved --state Escalated --state Decide --state Done --state Canceled > "$tmp/issues.$key.json" 2> "$tmp/err.$key" || read=$?
   cat "$tmp/err.$key" >&2
   if [ "$read" != 0 ] && grep -q '^linear\.py: no [A-Z_]* in the environment' "$tmp/err.$key"; then
     rm -f "$tmp/issues.$key.json"

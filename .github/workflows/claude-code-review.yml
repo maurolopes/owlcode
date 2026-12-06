@@ -17,14 +17,15 @@
 # approve, `report` also turns on GitHub's auto-merge with the implementer app's token (its merge then starts the
 # workflows), except when the pull request changes a file of .github/CODEOWNERS, an owner's key of limits.toml
 # or AGENTS.md's section "Autonomous runs": then it turns off an earlier auto-merge, and moves
-# the issue to Escalated (the owner merges it). The label `escalated` marks an open pull request whose issue waits on the
-# owner: `report` adds it with each move to Escalated (the owner's files, a needs-decision), a fourth ready signal
-# adds it, and a review that starts a round removes it first. A failure to add or remove it only warns. A job that
+# the issue to Escalated (the owner merges it). The labels `escalated` and `decide` mark an open pull request whose
+# issue waits on the owner, in Escalated or in Decide: `report` adds `escalated` with each move to Escalated (the owner's
+# files) and `decide` on a needs-decision, a fourth ready signal adds `decide`, and a review that starts a round removes
+# both first. A failure to add or remove one only warns. A job that
 # writes a check runs no code from the branch: it checks out main. The review job runs the branch's files only as text:
 # main's copies of the scripts, Python in isolated mode, no project settings for the model.
 # A pull request with no issue key in its branch or its title gets a failed check from `start` and no review.
 # The round is 1, 2 or 3 (agents/README.md "Review rounds"), counted from the reviewer app's earlier verdicts on the
-# pull request since the owner last answered the issue in Escalated; a fourth ready signal gets a comment and no review.
+# pull request since the owner last answered the issue in Decide or Escalated; a fourth ready signal gets a comment and no review.
 # `workflow_dispatch` runs a review by hand and may set the round (after the owner's answer: 1). The job `carry` also starts
 # one this way, the push that starts a review: a real commit after the approved one (round 1); the reviewer's move out of Escalated after that review starts no count: verdict.py `answered` knows it by the request-changes during the stay.
 # The owner's Approved on GitHub is the label `owner-approved` (the owner's call, 2026-10-30): GitHub never lets the
@@ -202,9 +203,9 @@ jobs:
         run: python3 -I /tmp/trusted/review_steps.py facts
 
       # A round starts after the owner's answer or after a fix round: the pull request no longer waits on the owner, so the
-      # label `escalated` goes first. So does the owner's Approved: `report` adds the label again for a
+      # labels `escalated` and `decide` go first. So does the owner's Approved: `report` adds `escalated` again for a
       # code owner's file. A failure only warns, and the review goes on.
-      - name: A round removes the label escalated
+      - name: A round removes the labels escalated and decide
         if: github.event.action == 'labeled' || steps.facts.outputs.round <= 3
         continue-on-error: true
         env:
@@ -448,9 +449,9 @@ jobs:
         run: python3 -I .github/review_report.py pushed
 
       # A needs-decision (blocking findings after round 3, or a finding that is the owner's call): the reviewer moved the issue
-      # to Escalated, so the pull request gets the label escalated. Main's verdict.py reads the verdict this run
+      # to Decide, so the pull request gets the label decide. Main's verdict.py reads the verdict this run
       # wrote the check from. A failure only warns: the check `verdict` is already written.
-      - name: The label escalated on a needs-decision
+      - name: The label decide on a needs-decision
         if: steps.check.outputs.conclusion == 'failure'
         continue-on-error: true
         run: python3 -I .github/review_report.py escalated

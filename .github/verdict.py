@@ -17,14 +17,14 @@
         approve, or nothing (a dismissal of another review changes nothing)
     python3 .github/verdict.py escalates REVIEWS --reviewer LOGIN [--since TIME]
         `true` when the reviewer's last verdict posted at TIME or later is a needs-decision (the reviewer moved the issue to
-        Escalated, so the pull request gets the label `escalated`), else `false`
+        Decide, so the pull request gets the label `decide`), else `false`
     python3 .github/verdict.py answered STAYS REVIEWS --reviewer LOGIN
-        when the owner last answered the issue in Escalated (ISO 8601), or nothing. STAYS is `linear.py escalated`'s JSON.
-        An exit to Todo, Approved or Canceled is an answer. An exit to In Progress is an answer too (Linear merges the
-        owner's move to Todo with the claim after it), unless the reviewer's last verdict while the issue was in
-        Escalated asks for changes: then the reviewer moved it, after a review that `carry` started
+        when the owner last answered the issue in Decide or Escalated (ISO 8601), or nothing. STAYS is `linear.py
+        escalated`'s JSON. An exit to Todo, Backlog, Approved or Canceled is an answer. An exit to In Progress is an answer
+        too (Linear merges the owner's move to Todo with the claim after it), unless the reviewer's last verdict while the
+        issue was in Decide or Escalated asks for changes: then the reviewer moved it, after a review that `carry` started
     python3 .github/verdict.py since REVIEWS COMMENTS --reviewer LOGIN --updater LOGIN [--since TIME] [--runs RUNS --owner LOGIN --pr N]
-        the time the review rounds count from: TIME (the issue last left Escalated), or the latest comment in COMMENTS
+        the time the review rounds count from: TIME (the issue last left Decide or Escalated), or the latest comment in COMMENTS
         (the issue comments API's objects, one a line) that starts the count again, when it is later and the reviewer's
         last verdict before it is an approve: the branch update's comment on a conflict or on failed gates, or
         the reviewer app's comment on an update the approve does not cover. The review after it is round 1
@@ -92,12 +92,12 @@ from typing import Any
 NAME = "verdict"
 VERDICT_STATES = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
 # The review rounds at most (AGENTS.md "Autonomous runs", the owner's call, 2026-11-16: three, two before): the
-# review workflow reviews a round up to this one, and a pull request still blocked after it goes to Escalated.
+# review workflow reviews a round up to this one, and a pull request still blocked after it goes to Decide.
 # tests/test_ci.py keeps the workflow's `steps.facts.outputs.round <= N` equal to it.
 ROUNDS = 3
-# The exits from Escalated that are always the owner's answer (agents/README.md "Who moves an issue"); an exit to
-# IN_PROGRESS is one unless a request-changes caused it (`answered`)
-ANSWERS = ("Todo", "Approved", "Canceled")
+# The exits from Decide and Escalated that are always the owner's answer (agents/README.md "Who moves an issue"); an exit
+# to IN_PROGRESS is one unless a request-changes caused it (`answered`)
+ANSWERS = ("Todo", "Backlog", "Approved", "Canceled")
 IN_PROGRESS = "In Progress"
 FENCED = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 TITLES = {"approve": "Approved", "request-changes": "Changes requested", "needs-decision": "Needs the owner's decision"}
@@ -183,7 +183,7 @@ def approves(verdict: Mapping[str, Any] | None) -> bool:
 
 
 def escalates(verdict: Mapping[str, Any] | None) -> bool:
-    """Whether the verdict sent the issue to Escalated: a needs-decision, posted as a request for changes (agents/reviewer.md
+    """Whether the verdict sent the issue to Decide: a needs-decision, posted as a request for changes (agents/reviewer.md
     "The verdict"). A dismissed one does not: the owner took it back."""
     return verdict is not None and verdict["state"] == "CHANGES_REQUESTED" and verdict["verdict"] == "needs-decision"
 
@@ -575,8 +575,8 @@ def manual_starts(comments: Iterable[Mapping[str, Any]], reviewer: str, runs: It
 
 
 def answered(stays: Iterable[Mapping[str, Any]], reviews: Iterable[Mapping[str, Any]], reviewer: str) -> str:
-    """When the owner last answered the issue in Escalated, or "": the latest exit of `stays` (`linear.py escalated`) that
-    is an answer. No agent moves an issue from Escalated to In Progress except the reviewer, right after a request-changes
+    """When the owner last answered the issue in Decide or Escalated, or "": the latest exit of `stays` (`linear.py
+    escalated`) that is an answer. No agent moves an issue from there to In Progress except the reviewer, right after a request-changes
     of a review that `carry` started (agents/README.md "Who moves an issue"), so an exit to In Progress with no
     such verdict during the stay is the owner's answer, merged by Linear with the claim after it."""
     mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer and r.get("state") in VERDICT_STATES]

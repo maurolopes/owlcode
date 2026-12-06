@@ -27,16 +27,16 @@ come from `gh`.
 
 Do this for each team of AGENTS.md "The teams", and show one table per team, under the team's key. A team whose key is missing (`linear.py: no VARIABLE in the environment`, which `linear:read` prints too) is one line in the report, and the other teams still show (agents/README.md "The teams"). Build the list
 that agents/README.md "What can start now" defines. Read the team's issues in the
-states Todo, In Progress, In Review, Approved and Escalated, each with its blockers, related links, labels, priority and
-size (`python3 .github/linear.py list TEAM --state Todo --state "In Progress" --state "In Review" --state Approved
---state Escalated`). Keep an issue in Approved or Escalated only while its pull request is open (`gh pr list -R REPO --state
+states Todo, In Progress, In Review, Approved, Escalated and Decide, each with its blockers, related links, labels,
+priority and size (`python3 .github/linear.py list TEAM --state Todo --state "In Progress" --state "In Review" --state
+Approved --state Escalated --state Decide`). Keep an issue in Approved, Escalated or Decide only while its pull request is open (`gh pr list -R REPO --state
 open --limit 500`, the key in the branch's name: without `--limit`, gh reads 30 at most): it holds its area like one in In Review ("waits for KEY"). For an issue in In
 Progress, read its pull request (`gh pr view N -R REPO --json isDraft,reviews,statusCheckRollup`). A row that can start as a
 draft stack says "stacks on KEY" in "Runs with", with the blocker's key. A blocker in another team counts like any
 other: an issue waits for it until it is Done. Under the last table, one line: `N pull requests and M
 issues wait on you: /queue`, with N the open pull requests that the skill `queue` reads in its steps 1 and 2 (the label
-`escalated`, or the comment "Ready to merge. It changes a workflow file" with no auto-merge) and M the issues in
-Escalated with no such pull request, all teams counted. Then stop: the orchestrator starts the issues in Todo, and the
+`escalated` or `decide`, or the comment "Ready to merge. It changes a workflow file" with no auto-merge) and M the
+issues in Escalated or Decide with no such pull request, all teams counted. Then stop: the orchestrator starts the issues in Todo, and the
 owner can start one by hand with `/implement KEY`.
 
 ## With a key
@@ -52,8 +52,8 @@ owner can start one by hand with `/implement KEY`.
    Its `.github/linear.py` commands name the actions: read the issue, move it to a state, remove a label, add one
    comment, create an issue, link two issues. Work in REPO's checkout: its worktree, its gates and its pull request.
 3. The owner watches this session, but the brief's rule holds: a question goes on the issue as one comment, and the
-   issue goes to Escalated. Say so in the session too, in one line.
+   issue goes to Decide (implementer.md "Asking the owner"). Say so in the session too, in one line.
 4. End as "When you are done" step 7 of `agents/implementer.md` says: end the turn after the ready mark and the check
    that a review started, and do not wait in the session. The orchestrator's message starts each later step (a fix
    round, a late gate failure, a branch-update conflict). Also end the turn at a needs-decision (the issue in
-   Escalated). End with the pull request's link and the issue's state.
+   Decide) and at an action of the owner (the issue in Escalated). End with the pull request's link and the issue's state.

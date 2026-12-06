@@ -19,17 +19,18 @@ come from `gh`.
 Read steps 1 to 4 for each team of AGENTS.md "The teams": TEAM is the team, and REPO its repository (each `gh`
 command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in the environment`, which `linear:read` prints too) is one line in the report, and the other teams still show (agents/README.md "The teams").
 
-1. The open pull requests with the label `escalated`: `gh pr list -R REPO --state open --label escalated --limit 500 --json
-   number,title,headRefName,url` (`gh pr list` reads 30 at most without `--limit`). For each one, read its reviews and comments (`gh pr view N -R REPO --json
+1. The open pull requests with the label `decide` or `escalated`: `gh pr list -R REPO --state open --label decide --limit
+   500 --json number,title,headRefName,url`, and the same with `--label escalated` (`gh pr list` reads 30 at most without
+   `--limit`). For each one, read its reviews and comments (`gh pr view N -R REPO --json
    reviews,comments,labels,statusCheckRollup`) and the time the label went on (`gh api
-   "repos/REPO/issues/N/events?per_page=100" --paginate`: the newest `labeled` event for `escalated`). The
+   "repos/REPO/issues/N/events?per_page=100" --paginate`: the newest `labeled` event for that label). The
    issue's key is in the branch's name.
 2. The open pull requests with no auto-merge whose newest comment starts "Ready to merge. It changes a workflow file"
    (`gh pr list -R REPO --state open --limit 500 --json number,title,headRefName,url,autoMergeRequest`, then each one's comments). They carry
    no label `escalated` and their issue is in Approved, but they wait for the owner's merge. Their wait counts from that
    comment.
-3. The issues in Escalated (`python3 .github/linear.py list TEAM --state Escalated --since`: `--since` gives the time each
-   one entered the state), each with its comments. An issue whose pull request is in step 1 or 2 is one row with it, not
+3. The issues in Decide and in Escalated (`python3 .github/linear.py list TEAM --state Decide --state Escalated
+   --since`: `--since` gives the time each one entered its state), each with its comments. An issue whose pull request is in step 1 or 2 is one row with it, not
    two.
 4. For the lines under the table: `python3 .github/linear.py list TEAM --state Triage --since` and `python3
    .github/linear.py list TEAM --state Todo --since`, the second one read for the labels `fast-lane` and `hands-off`. A fast-lane issue has "no run" while it has
@@ -37,15 +38,22 @@ command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in
 
 ## The rows
 
-One table per team, under the team's key, with a team that has no row left out. One row per pull request or issue, the longest wait first:
+Two tables per team, under the team's key, with a team that has no row left out (DECISIONS.md "Two states wait on the
+owner"):
+
+- **Decide**: the issues in Decide and the pull requests with the label `decide`. Each row is a choice: the owner
+  answers on the issue and moves it to Todo, Backlog or Canceled (or adds `owner-approved` to its pull request).
+- **Escalated**: the rest, each an action of the owner on a pull request or an issue.
+
+A table with no row is left out. In each table, one row per pull request or issue, the longest wait first:
 
 | Key | Pull request | Wait | Reason | Action |
 |---|---|---|---|---|
 
 - **Key** and **Pull request** as links (AGENTS.md "Links in a reply to the owner"); "none" when the issue has no pull
   request.
-- **Wait**: since the label `escalated` went on, else since the "Ready to merge" comment, else since the issue entered
-  Escalated, in hours and minutes.
+- **Wait**: since the label `decide` or `escalated` went on, else since the "Ready to merge" comment, else since the
+  issue entered Decide or Escalated, in hours and minutes.
 - **Reason** and **Action**: the newest of the artifacts below decides the row. Quote the question in a few words when
   the reason is a question.
 
@@ -56,15 +64,15 @@ One table per team, under the team's key, with a team that has no row left out. 
 | The issue's comment "The gates passed on a rerun at ... changes a file of CODEOWNERS, so it gets no auto-merge" (the workflow `verdict-rerun`) | An approve on a code owner's file, its gates green after a rerun | Merge it on GitHub, or add the label `owner-approved` |
 | The issue's comment "GitHub refused to turn on auto-merge" | Auto-merge refused 5 times, or once with an answer that a new try cannot fix (its last answer, quoted) | Rerun the failed job of the workflow and run that the comment names (the review workflow or `verdict-rerun`), or merge on GitHub |
 | The comment that starts "The gates failed on this approved head" (verdict.py `FAILED_GATES`) on the pull request, and the implementer's comment on the issue that the cause is outside the branch | Failed gates on an approved head, not the branch's fault | Rerun the failed job of the `gates` run on GitHub |
-| A review whose verdict is `needs-decision` | The reviewer's question | Answer on the issue, then move it to Todo (or Canceled, and close the pull request). When the question is a step of yours before the merge (a reading or a look at the result; a choice only in an issue filed before 2026-11-23) and nothing asks for changes, do the step and add the label `owner-approved` instead: Todo would start a run with nothing to change |
+| A review whose verdict is `needs-decision` | The reviewer's question | Answer on the issue, then move it to Todo or Backlog (or Canceled, and close the pull request). When the question is a step of yours before the merge (a reading or a look at the result; a choice only in an issue filed before 2026-11-23) and nothing asks for changes, do the step and add the label `owner-approved` instead: Todo would start a run with nothing to change |
 | The comment "Round N is not reviewed: three rounds is the maximum" (before 2026-11-16 "two rounds is the maximum"; before that, "Review: round N is not reviewed. Two rounds at most") | Still blocked after the last round (the open findings) | Move the issue to Todo and start the run with `/implement KEY`; after a fix of your own, run the review by hand with round 1 (the comment's command); or add `owner-approved` to accept the pull request as it is; or move it to Canceled and close the pull request |
 | The implementer's comment on the pull request with the patch of a file under `.github/workflows/` that the app cannot push (agents/implementer.md step 6) | A workflow file to change (the file, quoted) | Read the patch and add the label `apply-workflow-patch`: its workflow pushes the patch to the branch and marks the pull request ready (AGENTS.md "The guards") |
 | The implementer's comment on the issue that a second ready mark also started no review (agents/implementer.md "When you are done" step 6) | No review runs on the pull request | Look at the Actions tab first: the review watchdog may have started it. When no review runs, start it by hand with the round left empty, `gh workflow run claude-code-review.yml -R REPO -f pr=N`, then move the issue back to In Review. Never a third ready mark and never `round=1` |
-| The implementer's question on the issue (agents/implementer.md "Asking the owner") | The implementer's question | Answer on the issue, then move it to Todo (or Canceled) |
+| The implementer's question on the issue (agents/implementer.md "Asking the owner") | The implementer's question | Answer on the issue, then move it to Todo or Backlog (or Canceled) |
 | A `Question:` issue with no pull request | The question in its title | Answer on the issue. A question that blocks a work issue: move it to Done, and the work issue starts after it. Else: work moves it to Todo with a size and a work title, no work to Canceled |
 | Nothing that fits | "not clear": name the newest comment | Read the pull request and the issue |
 
-An issue in Escalated whose pull request merged or closed is not a row: say under the table that its state is stale.
+An issue in Decide or Escalated whose pull request merged or closed is not a row: say under the table that its state is stale.
 
 ## Under the rows
 

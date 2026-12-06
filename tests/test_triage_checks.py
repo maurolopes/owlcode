@@ -154,6 +154,10 @@ def test_related_missing_wants_a_link_between_issues_that_name_one_file():
         "ABC-3": "names `a/x.py` as ABC-4 does, with no link: propose `related` to ABC-4",
         "ABC-4": "names `a/x.py` as ABC-5 does, with no link: propose `related` to ABC-5",
     }, "a link either way counts; Backlog, hands-off and a shared document give no case"
+    # an issue in Decide keeps its pull request open while the owner decides: its links count (DECISIONS.md "Two states
+    # wait on the owner")
+    decide = [named("ABC-10", "Decide", "b/y.py"), named("ABC-11", "Todo", "b/y.py")]
+    assert keys(triage.related_missing(decide)) == ["ABC-10"], "one case for the pair"
 
 
 def test_wrong_team_lists_an_issue_in_triage_or_todo_that_names_a_file_of_the_loop():

@@ -39,7 +39,8 @@ or the push of its head, is 15 minutes old or more (WAIT). Then, in this order:
 1. The repository owner approved the head on GitHub, and the label `owner-approved` is not there: GitHub's Approve is not
    the owner's Approved here (the owner's answer, 2026-11-04: the label stays the one signal). One
    comment, once per head (`approve-note`). The watchdog never adds the label.
-2. The label `escalated` and no such approve: nothing. The pull request waits on the owner, as it should.
+2. The label `escalated` or `decide` and no such approve: nothing. The pull request waits on the owner, as it should
+   (a round past the third gets `decide` and no review: DECISIONS.md "Two states wait on the owner").
 3. Else the review is started again by `workflow_dispatch` with `pr`, as the review workflow's `carry` does, at most once
    per head (`dispatch`). When that run left no check either, WAIT after its comment, one comment for the owner
    (`second-miss`), once per head, and no more dispatches.
@@ -118,6 +119,7 @@ FAILED = {"failure", "startup_failure"}
 PASSED = {"success", "skipped"}  # the other jobs of a review run whose failed `report` alone may run again
 OWNER_LABEL = "owner-approved"
 ESCALATED = "escalated"
+OWNER_WAITS = (ESCALATED, "decide")  # the labels of the states Escalated and Decide: the pull request waits on the owner
 VERDICTS = {"APPROVED", "CHANGES_REQUESTED"}  # the reviewer app's reviews that carry a verdict (it also comments)
 DONE = "completed"
 # a run by hand names its pull request in its title (the review workflow's run-name)
@@ -261,7 +263,7 @@ def action_for(pull: Mapping[str, Any], busy: set[int], unknown: bool, now: date
                    and (r.get("commit") or {}).get("oid") == head for r in nodes(pull.get("reviews")))
     if approved and OWNER_LABEL not in labels:
         return "approve-note" if marked(pull, bot, "approve-note", head) is None else None
-    if ESCALATED in labels:
+    if labels & set(OWNER_WAITS):
         return None
     dispatched = marked(pull, bot, "dispatch", head)
     if dispatched is None:

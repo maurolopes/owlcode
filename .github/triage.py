@@ -36,7 +36,7 @@ NAME_ONLY = ("py", "ts", "tsx", "js", "mjs", "cjs", "json", "toml", "yaml", "yml
 DOCUMENT = (".md",)
 # The states whose issues can run, or start, beside another one: a related link counts there (the orchestrator starts no
 # issue from Backlog, and an issue there gets its links when it comes out)
-ACTIVE = ("Triage", "Todo", "In Progress", "In Review", "Approved", "Escalated")
+ACTIVE = ("Triage", "Todo", "In Progress", "In Review", "Approved", "Escalated", "Decide")
 NEEDS_OWNER = re.compile(r"^#+\s*Needs the owner\s*$", re.IGNORECASE)
 # The field written as a line (agents/planner.md "The issue": `**Needs the owner:** ...`), with an optional bullet and bold,
 # the colon inside or outside the bold: the text after it is the field

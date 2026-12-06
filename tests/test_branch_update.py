@@ -111,8 +111,8 @@ def test_a_pull_request_that_waits_for_the_owners_merge_is_updated_after_the_aut
 
 
 def test_a_needs_decision_and_an_unfinished_escalated_pull_request_are_left_out():
-    """A needs-decision or a third round carries `escalated` too, with a failed `verdict` or none; a draft or failed gates
-    are an implementer's round first."""
+    """A needs-decision or a third round of before OWL-1 carries `escalated` too (now `decide`), with a failed `verdict` or
+    none; a draft or failed gates are an implementer's round first."""
     for left in (owners(3, verdict="FAILURE"), owners(3, verdict=None), owners(3, draft=True), owners(3, checks="FAILURE")):
         assert update.choose(reply(left)) == ""
 
