@@ -146,6 +146,7 @@ class Fake:
         self.preflight_ok, self.known = preflight_ok, known
 
     def __call__(self, cmd: Sequence[str], stdin: Any = None, cwd: Any = None, no_tty: bool = False) -> subprocess.CompletedProcess[str]:
+        cmd = plain(cmd)
         cmd = list(cmd)
         self.calls.append(cmd)
         self.cwds.append((cmd, cwd))
@@ -204,6 +205,16 @@ def svc(tmp_path: Path) -> Any:
     config = tmp_path / "orchestrator.toml"
     config.write_text(EXAMPLE.read_text())
     return installer.load_service(config)
+
+
+def plain(cmd: Sequence[str]) -> list[str]:
+    """What the fakes match on: `sudo -n -u U -H [python3 -I -c NO_TERMINAL] COMMAND` as `sudo -u U -H COMMAND` (OWL-117)."""
+    words = list(cmd)
+    if words[:3] == ["sudo", "-n", "-u"]:
+        words = ["sudo", *words[2:]]
+        if words[4:8] == ["/usr/bin/python3", "-I", "-c", installer.NO_TERMINAL]:
+            words = words[:4] + words[8:]
+    return words
 
 
 def ran(fake: Fake, *words: str) -> list[list[str]]:
@@ -415,6 +426,7 @@ def test_a_staged_permission_error_reports_the_folder_and_mode(tmp_path: Path, s
 
     class Denied(Fake):
         def __call__(self, cmd: Sequence[str], stdin: Any = None, cwd: Any = None, no_tty: bool = False) -> subprocess.CompletedProcess[str]:
+            cmd = plain(cmd)
             result = super().__call__(cmd, stdin=stdin, cwd=cwd)
             if cmd == ["sudo", "stat", "-f", "%OLp", stage]:
                 if mode == "unavailable":
@@ -568,6 +580,7 @@ class CheckFake:
         self.kws: list[tuple[list[str], dict[str, Any]]] = []
 
     def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        cmd = plain(cmd)
         cmd = list(cmd)
         self.calls.append(cmd)
         self.cwds.append((cmd, kw.get("cwd")))
@@ -721,6 +734,7 @@ def test_check_fails_a_service_that_is_not_in_the_agents_user_domain(tmp_path: P
 
 def test_check_reports_a_command_that_fails_as_a_line_not_an_exception(tmp_path: Path) -> None:
     def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        cmd = plain(cmd)
         if cmd[0] == "id":
             return subprocess.CompletedProcess(cmd, 0, "owner" if cmd[1] == "-un" else "staff admin", "")
         return subprocess.CompletedProcess(cmd, 1, "", "no such file")
@@ -874,6 +888,7 @@ class RestartFake(CheckFake):
     each command is (`review_before`: its text, or a code that says it is not there)."""
 
     def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        cmd = plain(cmd)
         line = " ".join(cmd)
         if list(cmd)[:2] == ["cat", "/usr/local/lib/orchestrator/inference-profile.json"]:  # not there before
             self.calls.append(list(cmd))
@@ -926,6 +941,7 @@ def test_a_failed_lock_probe_is_no_locked_keychain_for_the_restart(tmp_path: Pat
 def test_install_stops_on_a_locked_keychain_before_the_staging_and_the_dry_rounds(tmp_path: Path) -> None:
     class Locked(Fake):
         def __call__(self, cmd: Sequence[str], stdin: Any = None, cwd: Any = None, no_tty: bool = False) -> subprocess.CompletedProcess[str]:
+            cmd = plain(cmd)
             if installer.LOCK_PROBE in cmd:
                 self.calls.append(list(cmd))
                 return subprocess.CompletedProcess(cmd, installer.LOCKED, "", "")
@@ -1301,6 +1317,7 @@ class ProfileFake(RestartFake):
     credential is not there)."""
 
     def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        cmd = plain(cmd)
         if list(cmd)[:2] == ["cat", "/usr/local/lib/orchestrator/model-catalog.json"]:
             self.calls.append(list(cmd))
             return subprocess.CompletedProcess(cmd, 0, (REAL_REPO / "orchestrator" / "model-catalog.json").read_text(), "")
@@ -1893,6 +1910,7 @@ class UsersProfileFake(ProfileFake):
     words as in CheckFake) and the home comes from `dscl`."""
 
     def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        cmd = plain(cmd)
         words = list(cmd)
         if words[:3] == ["dscl", ".", "-read"] and words[3].rsplit("/", 1)[1] in self.over.get("nohome", ()):
             return subprocess.CompletedProcess(cmd, 1, "", "no such user")
@@ -2035,7 +2053,7 @@ def test_every_key_check_and_lock_probe_runs_with_no_terminal_and_an_empty_stdin
     assert said[-1].splitlines()[-1].startswith("wait DEF: acme-def's keychain is locked")
     keyed = [(cmd, kw) for cmd, kw in fake.kws if installer.LOCK_PROBE in cmd or "find-generic-password" in cmd]
     assert len(keyed) == 3, "two probes and the one find of the unlocked user"
-    assert all(kw.get("no_tty") is True and kw.get("stdin") == "" and kw.get("cwd") == Path("/") for _, kw in keyed)
+    assert all("no_tty" not in kw and kw.get("stdin") == "" and kw.get("cwd") == Path("/") for _, kw in keyed)
 
 
 def test_profile_counts_a_locked_keychain_as_failed_and_never_reads_it(tmp_path: Path) -> None:
@@ -2089,6 +2107,7 @@ class OrchFake(CheckFake):
     sshd's file of the user is there."""
 
     def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        cmd = plain(cmd)
         cmd = list(cmd)
         if cmd[:3] == ["dscl", ".", "-read"] and cmd[-1] == "RealName":
             self.calls.append(cmd)
@@ -2223,6 +2242,7 @@ class OrchInstallFake(Fake):
     """Fake, with the service's user acme-orch named `acme-orch orchestrator`, as `admin --orchestrator` names it."""
 
     def __call__(self, cmd: Sequence[str], stdin: Any = None, cwd: Any = None, no_tty: bool = False) -> subprocess.CompletedProcess[str]:
+        cmd = plain(cmd)
         if list(cmd)[:3] == ["dscl", ".", "-read"] and list(cmd)[-1] == "RealName":
             self.calls.append(list(cmd))
             return subprocess.CompletedProcess(cmd, 0, "RealName:\n acme-orch orchestrator\n", "")
@@ -2251,6 +2271,7 @@ def test_an_agent_that_does_not_load_in_the_orchestrator_s_user_still_gets_its_b
     fake = OrchInstallFake()  # the system domain loads the boot job; only the agent's load fails
 
     def run(cmd: Sequence[str], stdin: Any = None, cwd: Any = None, no_tty: bool = False) -> subprocess.CompletedProcess[str]:
+        cmd = plain(cmd)
         if list(cmd) == ["sudo", "launchctl", "bootstrap", "user/503", AGENT_PLIST]:
             fake.calls.append(list(cmd))
             return subprocess.CompletedProcess(cmd, 5, "", "Input/output error")
@@ -2278,6 +2299,7 @@ class OrchRestartFake(RestartFake, OrchFake):
     """RestartFake for the user acme-orch: the dry round and kickstart of RestartFake, the user and its boot job of OrchFake."""
 
     def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        cmd = plain(cmd)
         if list(cmd)[:3] == ["sudo", "launchctl", "bootstrap"]:
             self.calls.append(list(cmd))
             if kw.get("stdin") is not None:
@@ -2381,3 +2403,70 @@ def test_check_for_the_agents_user_has_no_boot_line_and_reads_no_boot_job(tmp_pa
     code, said = _check(tmp_path, fake)
     assert code == 0 and "boot job" not in said[-1]
     assert not any(BOOT_PLIST in c or f"system/{BOOT_LABEL}" in c for c in fake.calls)
+
+
+# -- install.py: sudo keeps the owner's terminal (OWL-117) ----------------------------------------------------------------
+
+
+def _raw_calls(fake: Any) -> list[list[str]]:
+    seen: list[list[str]] = []
+
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(list(cmd))
+        return fake(cmd, **kw)
+
+    run.seen = seen  # type: ignore[attr-defined]
+    return run  # type: ignore[return-value]
+
+
+def test_a_key_check_runs_under_sudo_n_with_the_wrapper_and_the_folder_test_and_the_probe_run_without_it(tmp_path: Path) -> None:
+    run = _raw_calls(CheckFake(users={"acme-abc": "/Users/acme-abc", "acme-def": "/Users/acme-def"}))
+    installer.main(["check", "--config", str(two_users(tmp_path).config)], run=run, out=lambda _: None)
+    seen: list[list[str]] = run.seen  # type: ignore[attr-defined]
+    sudo_as = [c for c in seen if c[:2] == ["sudo", "-n"]]
+    assert sudo_as and all(c[2] == "-u" for c in sudo_as)
+    wrapper = ["/usr/bin/python3", "-I", "-c", installer.NO_TERMINAL]
+    finds = [c for c in sudo_as if any("find-generic-password" in w for w in c)]
+    assert finds and all(c[5:9] == wrapper for c in finds), "a key check loses its terminal under sudo"
+    tests = [c for c in sudo_as if "/bin/test" in c]
+    assert tests and all(c[5:9] != wrapper for c in tests), "test -d never asks"
+    probes = [c for c in sudo_as if installer.LOCK_PROBE in c]
+    assert probes and all(c[5:9] != wrapper and c[5:9] == ["/usr/bin/python3", "-I", "-c", installer.LOCK_PROBE] for c in probes)
+
+
+class NeedsPassword(CheckFake):
+    def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if list(cmd)[:2] == ["sudo", "-n"] and list(cmd)[3] == "acme-abc":
+            return subprocess.CompletedProcess(cmd, 1, "", "sudo: a password is required\n")
+        return super().__call__(cmd, **kw)
+
+
+def test_a_sudo_that_needs_a_password_is_one_fail_line_never_a_missing_folder_or_a_failed_probe(tmp_path: Path) -> None:
+    service_ = two_users(tmp_path)
+    fake = NeedsPassword(users={"acme-abc": "/Users/acme-abc", "acme-def": "/Users/acme-def"})
+    rows = installer.key_lines(service_, fake)
+    assert rows[0] == (False, "FAIL ABC: sudo -u acme-abc failed (sudo: a password is required): run owlcode check again")
+    lines = installer.project_lines(service_, fake)
+    text = "\n".join(line for _, line in lines)
+    assert "FAIL ABC: sudo -u acme-abc failed (sudo: a password is required): run owlcode check again" in text
+    assert "is not a folder" not in text.split("DEF")[0] and "lock probe" not in text
+
+
+def test_the_command_exit_code_is_no_sudo_failure() -> None:
+    done = subprocess.CompletedProcess([], 1, "", "find: no such file\n")
+    assert installer.sudo_error(done) == ""
+    assert installer.sudo_error(subprocess.CompletedProcess([], 1, "", "sudo: a password is required\n")) == "sudo: a password is required"
+    assert installer.sudo_error(subprocess.CompletedProcess([], 0, "", "sudo: unable to resolve host\n")) == ""
+
+
+def test_the_wrapper_runs_the_command_in_a_new_session_with_an_empty_stdin_and_keeps_its_exit_code() -> None:
+    probe = "import os,sys;print(os.getsid(0)==os.getpid(), repr(sys.stdin.read()));sys.exit(7)"
+    done = subprocess.run(["/usr/bin/python3", "-I", "-c", installer.NO_TERMINAL, sys.executable, "-I", "-c", probe],
+                          input="typed", capture_output=True, text=True, check=False)
+    assert (done.returncode, done.stdout.strip()) == (7, "True ''")
+
+
+def test_no_sudo_call_of_install_py_starts_a_new_session() -> None:
+    source = (REAL_REPO / "orchestrator" / "deploy" / "install.py").read_text()
+    assert "start_new_session" not in source, "sudo keeps the owner's credential for each terminal only"
+    assert "no_tty" not in source
