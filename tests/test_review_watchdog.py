@@ -6,7 +6,7 @@ import importlib.util
 import json
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 from types import ModuleType
@@ -535,3 +535,129 @@ def test_the_gates_step_reads_nothing_without_pulls_and_fails_on_a_failed_read(t
     done, calls = run_step(tmp_path / "jobs", [pull(7, **past)], name=GATES_STEP, fail="runs/11/jobs",
                            more=[("gates.yml/runs", json.dumps({"workflow_runs": [gates_run(11, f"{7:040d}", ended="2026-01-01T01:00:00Z")]}), 0)])
     assert done.returncode == 1 and not any(c.startswith("run rerun") for c in calls), "jobs unread: no rerun"
+
+
+def waits(*pulls: dict, runs: tuple[dict, ...] = (), jobs: dict | None = None) -> int | None:
+    found = watchdog.review_wait(pulls, runs, NOW, OWNER, BOT, jobs)
+    return None if found is None else int(found.total_seconds() // 60)
+
+
+def test_a_head_that_is_young_waits_the_minutes_that_its_age_lacks():
+    """OWL-148: a pass on the end of a run came at 10 minutes, and the wait is 15."""
+    assert waits(pull(7, pushed=FRESH)) == 5
+    assert waits(pull(7, pushed="2026-11-05T11:59:30Z")) == 15, "the longest wait"
+    assert waits(pull(7)) is None, "an old head has its action now"
+
+
+def test_a_head_that_the_watchdog_does_not_act_on_has_no_wait():
+    young = {"pushed": FRESH}
+    assert waits(pull(7, verdict=True, **young)) is None, "its check `verdict` or `Under review` is there"
+    assert waits(pull(7, draft=True, **young)) is None
+    assert waits(pull(7, labels=("escalated",), **young)) is None
+    assert waits(pull(7, **young), runs=(run(7),)) is None, "a review runs"
+    assert waits(pull(7, **young), runs=(run(None),)) is None, "a review that names no pull request may be this one's"
+
+
+def test_the_wait_of_a_second_miss_a_young_report_and_the_soonest_head_count():
+    assert waits(pull(7, comments=(said(7, "dispatch", FRESH),))) == 5, "the second miss comes 15 minutes after the dispatch"
+    young_report = pull(7, verdict="IN_PROGRESS", reviews=(verdict_review(7, when="2026-11-05T11:55:00Z"),))
+    assert waits(young_report, runs=(run(7, status="completed", conclusion="failure"),), jobs={"1": jobs("report")}) == 5
+    assert waits(pull(7, pushed="2026-11-05T11:47:00Z"), pull(8, pushed=FRESH)) == 2, "the soonest"
+
+
+def test_a_head_whose_action_is_due_now_is_not_waited_for():
+    """The first pass acted for it, so the second pass would repeat nothing."""
+    assert waits(pull(7), pull(8, pushed=FRESH)) == 5, "head 7 has its action now: only head 8 waits"
+
+
+class FakeGh:
+    """gh as `watch` and `rerun-gates` call it: the replies by a part of the arguments, each call logged."""
+
+    def __init__(self, replies: dict[str, str]):
+        self.replies, self.calls = replies, []
+
+    def __call__(self, *args: str, token: str | None = None) -> subprocess.CompletedProcess[str]:
+        line = " ".join(args)
+        self.calls.append(line)
+        out = next((v for k, v in self.replies.items() if k in line), "")
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+
+def graphql(*pulls: dict) -> str:
+    return json.dumps({"data": {"repository": {"pullRequests": {"nodes": list(pulls)}}}})
+
+
+def test_a_pass_on_a_run_end_sleeps_until_the_wait_of_a_head_then_makes_one_more_pass(monkeypatch, tmp_path: Path):
+    gh = FakeGh({"api graphql": graphql(pull(7, pushed=FRESH)), "claude-code-review.yml/runs": json.dumps({"workflow_runs": []})})
+    monkeypatch.setattr(watchdog, "gh", gh)
+    slept: list[float] = []
+    env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "MAIN": "main", "GITHUB_EVENT_NAME": "workflow_run"}
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        gh.replies["api graphql"] = graphql(pull(7, pushed=FRESH))  # the head is 15 minutes old at the next read
+
+    later = NOW + timedelta(minutes=5)
+    assert watchdog.watch(env, NOW, tmp_path, sleep=sleep, clock=lambda: later) == 0
+    assert slept == [300.0], "5 minutes: the head's wait"
+    assert sum(c.startswith("api graphql") for c in gh.calls) == 2, "the second pass reads everything again"
+
+
+def test_the_second_pass_acts_when_the_head_is_old_enough(monkeypatch, tmp_path: Path):
+    gh = FakeGh({"api graphql": graphql(pull(7, pushed=FRESH)), "claude-code-review.yml/runs": json.dumps({"workflow_runs": []})})
+    monkeypatch.setattr(watchdog, "gh", gh)
+    env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "MAIN": "main", "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.watch(env, NOW, tmp_path, sleep=lambda _: None, clock=lambda: NOW + timedelta(minutes=5)) == 0
+    assert [c for c in gh.calls if c.startswith("workflow run")] == [
+        "workflow run claude-code-review.yml -R owner/repo --ref main -f pr=7"], "dispatched once, by the second pass"
+    assert sum("pr comment" in c for c in gh.calls) == 1
+
+
+def test_a_cron_pass_and_a_pass_with_nothing_to_wait_for_never_sleep(monkeypatch, tmp_path: Path):
+    runs = {"claude-code-review.yml/runs": json.dumps({"workflow_runs": []})}
+    env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "MAIN": "main"}
+
+    def no_sleep(seconds: float) -> None:
+        raise AssertionError(f"slept {seconds}")
+
+    monkeypatch.setattr(watchdog, "gh", FakeGh({"api graphql": graphql(pull(7, pushed=FRESH)), **runs}))
+    assert watchdog.watch(env | {"GITHUB_EVENT_NAME": "schedule"}, NOW, tmp_path, sleep=no_sleep) == 0
+    monkeypatch.setattr(watchdog, "gh", FakeGh({"api graphql": graphql(pull(7, verdict=True, pushed=FRESH)), **runs}))
+    assert watchdog.watch(env | {"GITHUB_EVENT_NAME": "workflow_run"}, NOW, tmp_path, sleep=no_sleep) == 0
+
+
+def test_a_failed_read_makes_no_second_pass(monkeypatch, tmp_path: Path):
+    def broken(*args: str, token: str | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 4, "", "boom")
+
+    monkeypatch.setattr(watchdog, "gh", broken)
+    env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.watch(env, NOW, tmp_path, sleep=lambda _: 1 / 0) == 4
+
+
+def test_the_gates_step_waits_once_for_a_run_that_failed_with_no_job_then_reruns_it(monkeypatch, tmp_path: Path):
+    recent = gates_run(11, f"{7:040d}", ended="2026-11-05T11:58:00Z")  # 2 minutes before NOW: gates-retry has its turn
+    gh = FakeGh({"gates.yml/runs": json.dumps({"workflow_runs": [recent]}), "runs/11/jobs": "0"})
+    monkeypatch.setattr(watchdog, "gh", gh)
+    (tmp_path / "pulls.json").write_text(graphql(pull(7)))
+    slept: list[float] = []
+    clock = iter([NOW, NOW + timedelta(minutes=3)])
+    env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.rerun_gates(env, tmp_path, sleep=slept.append, clock=lambda: next(clock)) == 0
+    assert slept == [180.0] and "run rerun 11 -R owner/repo" in gh.calls
+    gh.calls.clear()
+    slept.clear()
+    clock = iter([NOW, NOW])
+    assert watchdog.rerun_gates(env | {"GITHUB_EVENT_NAME": "schedule"}, tmp_path, sleep=slept.append,
+                                clock=lambda: next(clock)) == 0
+    assert slept == [] and "run rerun 11 -R owner/repo" not in gh.calls, "a cron pass waits for nothing"
+
+
+def test_the_gates_step_does_not_wait_for_a_red_gate(monkeypatch, tmp_path: Path):
+    recent = gates_run(11, f"{7:040d}", ended="2026-11-05T11:58:00Z")
+    gh = FakeGh({"gates.yml/runs": json.dumps({"workflow_runs": [recent]}), "runs/11/jobs": "3"})
+    monkeypatch.setattr(watchdog, "gh", gh)
+    (tmp_path / "pulls.json").write_text(graphql(pull(7)))
+    env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.rerun_gates(env, tmp_path, sleep=lambda _: 1 / 0, clock=lambda: NOW) == 0
+    assert not any(c.startswith("run rerun") for c in gh.calls)
