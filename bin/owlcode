@@ -297,6 +297,8 @@ COMMANDS: Mapping[str, tuple[str, str, Callable[[Sequence[str]], list[str]]]] = 
     "resume": ("resume", "end the pause: the service starts again in its next round (sudo)", install_command("resume")),
     "unlock": ("unlock", "unlock the agents' keychain in the service's own session, once after each restart of the Mac (sudo, then "
                "the keychain's password)", install_command("unlock")),
+    "up": ("up", "after a restart of the Mac, bring the loop back in order: the service's unlock, each project's daemon, the unlock in your "
+           "session, then the check; each password is asked on its own line (sudo)", install_command("up")),
     "watch": ("watch [--once]", "draw the orchestrator's plan of every team in place, as [service] user, until Ctrl-C; --once prints "
               "it one time (sudo)", watch_command),
     "notify-test": ("notify-test", "send one test line to notify_command, as [service] user (sudo)", notify_test_command),

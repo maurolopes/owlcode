@@ -681,8 +681,7 @@ def test_check_on_a_locked_service_keychain_names_the_unlock_of_the_owner_s_sess
     fake = CheckFake(locked=("agents",))
     code, said = _check(tmp_path, fake)
     assert code == 1
-    assert said[0] == ("wait the keychain of agents is locked in this session: run sudo -u agents -H security "
-                       "unlock-keychain /Users/agents/Library/Keychains/agent.keychain-db, then owlcode check")
+    assert said[0] == "wait the keychain of agents is locked in this session: run `owlcode up`"
     assert "owlcode unlock" not in said[0]
 
 
@@ -1174,8 +1173,8 @@ def test_unlock_refuses_the_agents_user_and_a_non_admin_before_any_sudo(tmp_path
     assert code == 1 and "own admin account" in err and typed == []
 
 
-def test_the_waiting_line_names_the_unlock_task() -> None:
-    assert "owlcode unlock" in installer.WHY and "does not reach" in installer.WHY
+def test_the_waiting_line_names_the_up_task() -> None:
+    assert "owlcode up" in installer.WHY and "does not reach" in installer.WHY
 
 
 def test_the_install_disables_the_job_in_the_owners_and_roots_domains_after_the_load(tmp_path: Path) -> None:
@@ -2063,8 +2062,8 @@ def test_the_whole_check_prints_the_key_lines_after_the_users_and_fails_on_one(t
 
 # -- a locked keychain: the check asks for nothing (OWL-79) --------------------------------------------------------------
 
-WAIT_ABC = ("wait ABC: acme-abc's keychain is locked: start its daemon (sudo -iu acme-abc /usr/bin/python3 -I agent_user.py "
-            "paseo-daemon), which unlocks it")
+WAIT_ABC = ("wait ABC: acme-abc's keychain is locked: run `owlcode up`, which starts the daemon of acme-abc "
+            "and so unlocks it")
 
 
 def test_a_locked_keychain_gives_one_wait_line_and_runs_no_key_check_there(tmp_path: Path) -> None:
@@ -2638,3 +2637,145 @@ def test_the_profile_menu_shows_the_decide_cell_and_the_daemon_holds_its_profile
     assert re.search(r"decide +claude-opus-5-5 +high +subscription$", next(line for line in claude if line.strip().startswith("decide")))
     tables = {"claude": {}, "pi-ollama": {}}
     assert installer.cell_profiles("claude", {"decide": ["glm-5.3", "high", "pi-ollama"]}, tables) == ["claude", "pi-ollama"]
+
+
+# -- `owlcode up`: the steps after a restart of the Mac, in one command (OWL-139) -------------------------------------------
+
+class UpFake(CheckFake):
+    """CheckFake for `up`: `locked` holds the users whose keychain is locked in the owner's session, `service_locked` says that
+    the service's session is locked (the probe through `launchctl asuser`). `tty` is the typed commands: each one that
+    succeeds unlocks what it names, as the real command does."""
+
+    def __init__(self, **over: Any) -> None:
+        over.setdefault("users", {"acme-abc": "/Users/acme-abc", "acme-def": "/Users/acme-def"})
+        over["locked"] = list(over.get("locked", ()))
+        super().__init__(**over)
+        self.typed: list[list[str]] = []
+        self.said: list[str] = []
+
+    def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if list(cmd)[:4] == ["sudo", "-n", "launchctl", "asuser"]:  # the lock probe in the service's own session
+            self.calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, installer.LOCKED if self.over.get("service_locked") else 0, "", "")
+        return super().__call__(cmd, **kw)
+
+    def tty(self, cmd: Sequence[str]) -> int:
+        self.typed.append(list(cmd))
+        self.said.append("typed " + cmd[-1] if cmd[-1].endswith("paseo-daemon") else "typed " + " ".join(cmd[:3]))
+        code = self.over.get("tty_code", {}).get(cmd[-1], 0)
+        if code == 0 and cmd[-1].endswith("paseo-daemon"):
+            self.over["locked"].remove(cmd[2])
+        if code == 0 and cmd[-2:-1] == ["unlock-keychain"] and cmd[1] == "-u" and cmd[2] in self.over["locked"]:
+            self.over["locked"].remove(cmd[2])
+        return code
+
+    def up(self, tmp_path: Path) -> tuple[int, list[str], str]:
+        err = io.StringIO()
+        service_ = two_users(tmp_path)
+        with contextlib.redirect_stderr(err):
+            code = installer.main(["up", "--config", str(service_.config)], run=self, out=self.said.append, tty=self.tty)
+        return code, self.said, err.getvalue()
+
+
+def test_up_runs_the_four_steps_in_order_and_names_each_keychain_before_its_password(tmp_path: Path) -> None:
+    fake = UpFake(service_locked=True, locked=("acme-abc", "acme-def", "agents"))
+    code, said, err = fake.up(tmp_path)
+    assert code == 0, err
+    assert [c[:4] if c[1] == "launchctl" else c[:3] for c in fake.typed] == [
+        ["sudo", "launchctl", "asuser", "503"], ["sudo", "-iu", "acme-abc"], ["sudo", "-iu", "acme-def"], ["sudo", "-u", "agents"]]
+    assert fake.typed[1][3:] == ["/usr/bin/python3", "-I", "agent_user.py", "paseo-daemon"]
+    assert fake.typed[3][3:] == ["-H", "/usr/bin/security", "unlock-keychain", "/Users/agents/Library/Keychains/agent.keychain-db"]
+    assert said[:8] == ["The keychain of agents (the service's session):", "typed sudo launchctl asuser",
+                        "The keychain of acme-abc:", "typed paseo-daemon", "The keychain of acme-def:", "typed paseo-daemon",
+                        "The keychain of agents (your session):", "typed sudo -u agents"]
+    assert said[-1] == "ok   the loop is up: 2 products, 3 runs can start"
+
+
+def test_up_probes_the_users_own_keychain_when_no_key_check_names_a_keychain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R1-1: a sign-in profile's key_check is no `security` command: the daemon step still reads the user's agent keychain."""
+    monkeypatch.setattr(installer, "profile_checks", lambda svc: [("pi", "/usr/bin/python3 -I x.py pi-signin", "sign-in")])
+    fake = UpFake(locked=("acme-abc", "acme-def"))
+    code, said, err = fake.up(tmp_path)
+    assert code == 0, err
+    assert [c[2] for c in fake.typed] == ["acme-abc", "acme-def"]
+    assert not any(line.startswith("ok   the keychain of acme-") for line in said)
+    probes = [c for c in fake.calls if installer.LOCK_PROBE in c and c[2] == "acme-abc"]
+    assert probes and probes[0][-1] == "/Users/acme-abc/Library/Keychains/agent.keychain-db"
+
+
+def test_up_skips_each_step_that_is_done_with_one_ok_line_and_types_nothing(tmp_path: Path) -> None:
+    fake = UpFake()
+    code, said, err = fake.up(tmp_path)
+    assert code == 0, err
+    assert fake.typed == []
+    assert said == ["ok   the keychain of agents is unlocked in the service's session", "ok   the keychain of acme-abc is unlocked",
+                    "ok   the keychain of acme-def is unlocked", "ok   the keychain of agents is unlocked in your session",
+                    "ok   the loop is up: 2 products, 3 runs can start"]
+
+
+def test_up_does_only_the_steps_that_are_not_done(tmp_path: Path) -> None:
+    fake = UpFake(locked=("acme-def",))
+    code, said, _ = fake.up(tmp_path)
+    assert code == 0 and [c[2] for c in fake.typed] == ["acme-def"]
+    assert "ok   the keychain of acme-abc is unlocked" in said and "The keychain of acme-def:" in said
+
+
+def test_up_stops_at_a_failed_step_with_its_own_line_and_runs_no_later_step(tmp_path: Path) -> None:
+    daemon = "paseo-daemon"
+    fake = UpFake(locked=("acme-abc", "acme-def", "agents"), tty_code={daemon: 1})
+    code, said, err = fake.up(tmp_path)
+    assert code == 1
+    assert err.startswith("install.py: the Paseo daemon of acme-abc did not start (exit 1)") and "owlcode up again" in err
+    assert len(fake.typed) == 1, "the second daemon, the unlock and the check never ran"
+    assert not any(line.startswith("ok   the loop is up") for line in said)
+    assert not [c for c in fake.calls if "--check" in c[-1]]
+
+
+def test_up_stops_when_the_unlock_in_the_owner_s_session_fails_and_runs_no_check(tmp_path: Path) -> None:
+    fake = UpFake(locked=("agents",), tty_code={"/Users/agents/Library/Keychains/agent.keychain-db": 1})
+    code, said, err = fake.up(tmp_path)
+    assert code == 1 and "the unlock of the keychain of agents in your session failed (exit 1)" in err
+    assert not [c for c in fake.calls if "--check" in c[-1]] and not any(line.startswith("ok   the loop is up") for line in said)
+
+
+def test_up_does_not_call_a_keychain_unlocked_when_its_lock_probe_failed(tmp_path: Path) -> None:
+    fake = UpFake(probe_code={"agents": 1})  # an exit code that is neither 0, 2 nor 10: the lock state is not known
+    _, said, _ = fake.up(tmp_path)
+    assert "The keychain of agents (your session):" in said and len(fake.typed) == 1
+    assert "ok   the keychain of agents is unlocked in your session" not in said
+
+
+def test_up_stops_when_the_service_session_unlock_fails(tmp_path: Path) -> None:
+    fake = UpFake(service_locked=True, locked=("acme-abc",), tty_code={"/Users/agents/Library/Keychains/agent.keychain-db": 1})
+    code, _, err = fake.up(tmp_path)
+    assert code == 1 and "the unlock failed (exit 1)" in err and len(fake.typed) == 1
+
+
+def test_up_ends_with_the_checks_fail_and_wait_lines_only_and_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def check(svc: Any, run: Any, out: Any) -> int:
+        out("ok   keys: ABC: LINEAR_API_KEY is set")
+        out("wait ABC: acme-abc's keychain is locked: run `owlcode up`\nok   Linear: answers\nFAIL GitHub: down")
+        return 1
+
+    monkeypatch.setattr(installer, "check", check)
+    code, said, _ = UpFake().up(tmp_path)
+    assert code == 1
+    assert said[-2:] == ["wait ABC: acme-abc's keychain is locked: run `owlcode up`", "FAIL GitHub: down"]
+    assert not any(line.startswith("ok   the loop is up") for line in said)
+
+
+def test_up_fails_with_a_line_when_the_check_fails_and_prints_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(installer, "check", lambda svc, run, out: 1)
+    code, said, _ = UpFake().up(tmp_path)
+    assert code == 1 and said[-1].startswith("FAIL owlcode check exited 1")
+
+
+def test_up_refuses_the_agents_user_and_a_non_admin_before_any_sudo(tmp_path: Path) -> None:
+    fake = UpFake(me="agents")
+    code, _, err = fake.up(tmp_path)
+    assert code == 1 and "own admin account" in err and not [c for c in fake.calls if c[0] == "sudo"]
+
+
+def test_up_names_the_user_that_does_not_exist(tmp_path: Path) -> None:
+    code, _, err = UpFake(users={"acme-abc": "/Users/acme-abc"}).up(tmp_path)
+    assert code == 1 and "no user acme-def" in err

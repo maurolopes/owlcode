@@ -29,7 +29,7 @@ def test_each_command_maps_to_its_script_and_arguments(tmp_path: Path, monkeypat
     argv = owlcode.argv_for
     assert argv(["install"]) == [*PY, INSTALL, "--"]
     assert argv(["install", "--config", "x.toml"]) == [*PY, INSTALL, "--", "--config", "x.toml"]
-    for name in ("check", "restart", "pause", "resume", "unlock"):
+    for name in ("check", "restart", "pause", "resume", "unlock", "up"):
         assert argv([name]) == [*PY, INSTALL, "--", name]
     assert argv(["set", "max_runs=2", "dry_run=false"]) == [*PY, INSTALL, "--", "set", "max_runs=2", "dry_run=false"]
     assert argv(["profile"]) == [*PY, INSTALL, "--", "profile"]
