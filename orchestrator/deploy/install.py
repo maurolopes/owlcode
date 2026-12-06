@@ -1150,7 +1150,7 @@ def project_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
                 rows.append(_line(found_dir, f"{team}: run_cwd {folder} is a folder of {user}" if found_dir else
                                   f"{team}: run_cwd {folder} is not a folder of {user}: clone the repository there"))
             except SudoFailed as e:
-                rows.append(_line(False, f"{team}: {e}"))
+                rows.append(_line(False, f"{team}: {e}: run owlcode check again"))
         mode = run(["stat", "-f", "%Lp", home], cwd=AGENT_CWD)
         found = mode.stdout.strip() if mode.returncode == 0 else ""
         rows.append(_line(found == "700", f"{team}: the home {home} of {user} is mode 700" if found == "700" else
@@ -1279,7 +1279,7 @@ def asks_nothing(run: Run, cmd: Sequence[str], wrap: bool = True) -> subprocess.
     done = run(["sudo", "-n", *head[1:], *command], cwd=AGENT_CWD, stdin="")
     error = sudo_error(done)
     if error:
-        raise SudoFailed(f"sudo -u {head[2]} failed ({error}): run owlcode check again")
+        raise SudoFailed(f"sudo -u {head[2]} failed ({error})")
     return done
 
 
@@ -1331,7 +1331,7 @@ def key_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
         try:
             keychain, code = locked_keychain(run, user, [check_as(command, user, home) for _, command, _ in checks if command.strip()])
         except SudoFailed as e:
-            rows.append(_line(False, f"{team}: {e}"))
+            rows.append(_line(False, f"{team}: {e}: run owlcode check again"))
             continue
         if code == LOCKED:
             rows.append((False, f"wait {team}: {user}'s keychain is locked: start its daemon (sudo -iu {user} "
@@ -1345,7 +1345,7 @@ def key_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
             try:
                 found = bool(command.strip()) and asks_nothing(run, ["sudo", "-u", user, "-H", *check_as(command, user, home)]).returncode == 0
             except SudoFailed as e:
-                rows.append(_line(False, f"{team}: {e}"))
+                rows.append(_line(False, f"{team}: {e}: run owlcode check again"))
                 break
             if credential == "sign-in":
                 rows.append(_line(found, f"{team}: {profile}'s sign-in is there for {user}" if found else
@@ -1469,6 +1469,7 @@ def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
             out(text.rstrip())
     rows = (own_properties(svc, run) + project_lines(svc, run) + key_lines(svc, run) + app_lines(svc, run)
             + boot_lines(svc, run) + service_user_lines(svc, run))
+    rows = list(dict.fromkeys(rows))  # a sudo that needs a password fails in two functions: one line (OWL-117)
     out("\n".join(line for _, line in rows))
     return 1 if done.returncode != 0 or not all(ok for ok, _ in rows) else 0
 

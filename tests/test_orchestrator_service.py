@@ -2045,7 +2045,7 @@ def test_an_unlocked_keychain_with_the_key_passes(tmp_path: Path) -> None:
         "ok   ABC: claude's key is in acme-abc's keychain", "ok   DEF: claude's key is in acme-def's keychain"]
 
 
-def test_every_key_check_and_lock_probe_runs_with_no_terminal_and_an_empty_stdin(tmp_path: Path) -> None:
+def test_every_key_check_and_lock_probe_runs_in_slash_with_an_empty_stdin(tmp_path: Path) -> None:
     fake = CheckFake(users={"acme-abc": "/Users/acme-abc", "acme-def": "/Users/acme-def"}, locked=("acme-def",))
     said: list[str] = []
     service_ = two_users(tmp_path)
@@ -2053,7 +2053,7 @@ def test_every_key_check_and_lock_probe_runs_with_no_terminal_and_an_empty_stdin
     assert said[-1].splitlines()[-1].startswith("wait DEF: acme-def's keychain is locked")
     keyed = [(cmd, kw) for cmd, kw in fake.kws if installer.LOCK_PROBE in cmd or "find-generic-password" in cmd]
     assert len(keyed) == 3, "two probes and the one find of the unlocked user"
-    assert all("no_tty" not in kw and kw.get("stdin") == "" and kw.get("cwd") == Path("/") for _, kw in keyed)
+    assert all(kw.get("stdin") == "" and kw.get("cwd") == Path("/") for _, kw in keyed)
 
 
 def test_profile_counts_a_locked_keychain_as_failed_and_never_reads_it(tmp_path: Path) -> None:
@@ -2470,3 +2470,35 @@ def test_no_sudo_call_of_install_py_starts_a_new_session() -> None:
     source = (REAL_REPO / "orchestrator" / "deploy" / "install.py").read_text()
     assert "start_new_session" not in source, "sudo keeps the owner's credential for each terminal only"
     assert "no_tty" not in source
+
+
+def test_the_wrapper_forks_when_the_process_leads_its_group_and_a_missing_command_exits_127() -> None:
+    probe = "import os,sys;print(os.getsid(0)==os.getpid(), repr(sys.stdin.read()));sys.exit(7)"
+    run = lambda *cmd: subprocess.run(["/usr/bin/python3", "-I", "-c", installer.NO_TERMINAL, *cmd], input="typed",  # noqa: E731
+                                      capture_output=True, text=True, check=False, start_new_session=True)
+    done = run(sys.executable, "-I", "-c", probe)
+    assert (done.returncode, done.stdout.strip()) == (7, "True ''")
+    assert run("/nonexistent/owl-117-command").returncode == 127
+
+
+class KeyNeedsPassword(CheckFake):
+    def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if list(cmd)[:2] == ["sudo", "-n"] and any("find-generic-password" in w for w in cmd):
+            return subprocess.CompletedProcess(cmd, 1, "", "sudo: a password is required\n")
+        return super().__call__(cmd, **kw)
+
+
+def test_a_sudo_that_fails_after_the_probe_is_one_row_and_the_next_profiles_add_none(tmp_path: Path) -> None:
+    fake = KeyNeedsPassword(users={"acme-abc": "/Users/acme-abc", "acme-def": "/Users/acme-def"})
+    rows = installer.key_lines(two_users(tmp_path), fake)
+    texts = [text for _, text in rows if "sudo -u" in text]
+    assert texts == ["FAIL ABC: sudo -u acme-abc failed (sudo: a password is required): run owlcode check again",
+                     "FAIL DEF: sudo -u acme-def failed (sudo: a password is required): run owlcode check again"]
+    assert len(rows) == 2
+
+
+def test_check_prints_a_sudo_failure_once(tmp_path: Path) -> None:
+    said: list[str] = []
+    fake = NeedsPassword(users={"acme-abc": "/Users/acme-abc", "acme-def": "/Users/acme-def"})
+    installer.main(["check", "--config", str(two_users(tmp_path).config)], run=fake, out=said.append)
+    assert "\n".join(said).count("FAIL ABC: sudo -u acme-abc failed") == 1
