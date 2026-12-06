@@ -259,42 +259,57 @@ def test_the_owned_files_follow_codeowners_rules():
              "app/package.json", "app/src/package.json", "app/a.py", ".github/free.md", ".githubx/a"]
     assert verdict.owned(rules, paths) == [".github/workflows/a.yml", "AGENTS.md", "uv.lock", "app/x.lock", "a/docs/b.md",
                                            "app/package.json"], "anchored, folder-only, any depth, and a later rule with no owner"
-    assert verdict.owned(verdict.read_owners((REAL_REPO / ".github" / "CODEOWNERS").read_text()), ["src/a.py", ".githooks/x"]) == [".githooks/x"]
+    assert verdict.owned(verdict.read_owners((REAL_REPO / ".github" / "CODEOWNERS").read_text()), ["src/a.py", ".github/verdict.py"]) == \
+        [".github/verdict.py"]
 
 
-def test_the_guards_are_the_owners_and_the_workflows_prose_merges_on_the_verdict():
-    """The owner's call 2026-10-28: the files that check the agents' work, run beside a key or ship stay the owner's;
-    the workflow's prose and DECISIONS.md leave CODEOWNERS. A skill's `SKILL.md` stays the owner's: its frontmatter can
-    grant tools or declare hooks; the skill's other files merge on the verdict. A new file in
-    agents/, .claude/, .agents/ or .pi/ stays the owner's, except one under .agents/skills/ that is not a `SKILL.md`."""
-    rules = verdict.read_owners((REAL_REPO / ".github" / "CODEOWNERS").read_text())
+OWNERS = REAL_REPO / ".github" / "CODEOWNERS"
+
+
+def held(names: list[str]) -> list[str]:
+    """The names that do not merge on the reviewer's approve alone in this repository: the owner's (CODEOWNERS) and the
+    guarded ones (.github/guarded), in the order given."""
+    rules, guards = verdict.read_owners(OWNERS.read_text()), verdict.read_list(OWNERS)
+    changes = [{"filename": name} for name in names]
+    found = set(verdict.owned_changes(rules, changes, "", listed=True) + verdict.guarded_changes(rules, guards, changes, ""))
+    return [name for name in names if name in found]
+
+
+def test_the_guards_are_held_and_the_workflows_prose_merges_on_the_verdict():
+    """The owner's call 2026-10-28: the files that check the agents' work, run beside a key or ship are held (the owner's
+    or, since the owner's call of 2026-12-06, guarded); the workflow's prose and DECISIONS.md merge on the verdict. A
+    skill's `SKILL.md` is held: its frontmatter can grant tools or declare hooks; the skill's other files merge on the
+    verdict. A new file in agents/, .claude/, .agents/ or .pi/ is held, except one under .agents/skills/ that is not a
+    `SKILL.md`."""
+    rules = verdict.read_owners(OWNERS.read_text())
     prose = ["agents/README.md", "agents/implementer.md", "agents/planner.md", "DECISIONS.md"]
-    assert verdict.owned(rules, prose) == [], "the verdict merges these"
+    assert held(prose) == [], "the verdict merges these"
     guards = ["agents/reviewer.md", "agents/verdict.schema.json", "agents/new.md", ".claude/settings.json",
               ".claude/hooks/adapter.py", ".agents/guards/kill_by_pid.py", ".claude/new.json", ".agents/new.md", ".claude/skills/issue/SKILL.md",
               ".pi/settings.json", ".pi/new.json",
               ".claude/skills/triage", ".agents/skills/triage/SKILL.md", ".agents/skills/measure/SKILL.md", ".github/linear.py",
               ".github/code-changed.sh", ".github/verdict.py", ".github/attribution.sh", ".github/workflows/gates.yml",
               ".githooks/pre-push", "pyproject.toml", "uv.lock"]
-    assert verdict.owned(rules, guards) == guards
+    assert held(guards) == guards
+    assert verdict.owned(rules, guards) == ["agents/reviewer.md", "agents/verdict.schema.json", ".github/verdict.py",
+                                            ".github/workflows/gates.yml"], "the owner's files of 2026-12-06"
     # the pull requests of 2026-10-28 that waited for the owner's merge although they changed no guard
     for files, kept in ((["DECISIONS.md", "tests/test_ci.py"], []),
                         ([".github/linear.py", "agents/README.md", "tests/test_linear.py"], [".github/linear.py"]),
                         ([".github/linear.py", "agents/README.md", "agents/implementer.md", "tests/test_linear.py"], [".github/linear.py"])):
-        assert verdict.owned(rules, files) == kept, files
+        assert held(files) == kept, files
 
 
 CHECKS = "app/tests/checks.txt"
 
 
-def test_a_doc_and_a_skills_script_merge_on_the_verdict_and_each_skills_skill_md_stays_owned():
-    """The owner's call 2026-11-23: CODEOWNERS keeps only the guards. A skill's other files check nothing and merge on
-    the verdict; a skill's `SKILL.md` stays the owner's, and the other guards stay. The last matching line wins. `*` crosses a slash here, more files owned, never fewer, where
+def test_a_doc_and_a_skills_script_merge_on_the_verdict_and_each_skills_skill_md_is_guarded():
+    """The owner's call 2026-11-23: only the guards are held. A skill's other files check nothing and merge on
+    the verdict; a skill's `SKILL.md` is guarded, and the other guards stay. The last matching line wins. `*` crosses a slash here, more files held, never fewer, where
     GitHub's `*` stops at one folder level."""
-    rules = verdict.read_owners((REAL_REPO / ".github" / "CODEOWNERS").read_text())
-    assert verdict.owned(rules, [".agents/skills/measure/measure.py"]) == [], "the verdict merges these"
+    assert held([".agents/skills/measure/measure.py"]) == [], "the verdict merges these"
     kept = [".agents/skills/measure/SKILL.md", ".agents/guards/kill_by_pid.py"]
-    assert verdict.owned(rules, kept) == kept
+    assert held(kept) == kept
 
 
 def change(filename: str, patch: str | None = "@@ -1,2 +1,3 @@\n a\n+b\n c", status: str = "modified", **more: str) -> dict:
@@ -341,7 +356,7 @@ def limits_change(*lines: str, **more: str) -> dict:
 def test_limits_toml_is_the_owners_only_for_a_changed_value_or_a_key_of_the_owners_list():
     """The owner's call 2026-11-04: a new key that is not on the list merges on the verdict."""
     rules = verdict.read_owners((REAL_REPO / ".github" / "CODEOWNERS").read_text())
-    assert verdict.owned(rules, [LIMITS]) == [] and verdict.owned(rules, ["pyproject.toml"]) == ["pyproject.toml"], "CODEOWNERS does not name it"
+    assert verdict.owned(rules, [LIMITS]) == [] and verdict.owned(rules, [".github/verdict.py"]) == [".github/verdict.py"], "CODEOWNERS does not name it"
 
     def owner(*lines: str, **more: str) -> list[str]:
         return verdict.owned_changes(rules, [limits_change(*lines, **more)])
@@ -372,7 +387,7 @@ def test_limits_toml_is_the_owners_only_for_a_changed_value_or_a_key_of_the_owne
     moved = change("config/limits.toml", "", status="renamed", previous_filename=LIMITS)
     assert verdict.owned_changes(rules, [moved]) == [LIMITS], "the file moved away"
     assert verdict.owned_changes(rules, [limits_change("+a = 1"), change("app/a.py")]) == [], "other files do not matter"
-    assert verdict.owned_changes(rules, [limits_change("+a = 1"), change("pyproject.toml")]) == ["pyproject.toml"]
+    assert verdict.owned_changes(rules, [limits_change("+a = 1"), change(".github/verdict.py")]) == [".github/verdict.py"]
     assert verdict.owned_changes(rules, [{"filename": LIMITS}]) == [LIMITS], "a bare name has no patch"
 
 
@@ -435,30 +450,44 @@ def test_the_owned_changes_keep_codeowners_rules_for_both_names():
     assert verdict.owned_changes(rules, [change(".github/y.yml"), change(".github/y.yml")]) == [".github/y.yml"], "each name once"
 
 
+def cli(command: str, text: str, owners: Path = OWNERS, *more: str, **run: object) -> list[str]:
+    """`verdict.py COMMAND OWNERS MORE... < TEXT`, its lines."""
+    out = subprocess.run([sys.executable, "-I", str(REAL_REPO / ".github" / "verdict.py"), command, str(owners), *more],
+                         input=text, capture_output=True, text=True, check=True, **run)  # type: ignore[call-overload]
+    return list(out.stdout.splitlines())
+
+
+@pytest.fixture
+def no_list(tmp_path: Path) -> Path:
+    """A copy of this repository's CODEOWNERS with no list `guarded` beside it: a product before it splits its own."""
+    folder = tmp_path / "bare"
+    folder.mkdir()
+    (folder / "CODEOWNERS").write_text(OWNERS.read_text())
+    return folder / "CODEOWNERS"
+
+
 def test_owned_reads_the_files_api_one_object_a_line(tmp_path):
     """The command as the job `report` runs it: `gh api .../files --paginate --jq '.[]' | verdict.py owned CODEOWNERS`.
     A bare path, with no patch, still works. The browser checks' list is no guard."""
-    lines = [json.dumps(change(CHECKS)), json.dumps(change("src/a.py")), json.dumps(change(".githooks/x"))]
-
-    def run(text: str) -> list[str]:
-        out = subprocess.run([sys.executable, "-I", str(REAL_REPO / ".github" / "verdict.py"), "owned", str(REAL_REPO / ".github" / "CODEOWNERS")],
-                             input=text, capture_output=True, text=True, check=True)
-        return out.stdout.splitlines()
-
-    assert run("\n".join(lines) + "\n") == [".githooks/x"]
-    assert run(json.dumps(change(CHECKS, "@@ -1,2 +1 @@\n a\n-b")) + "\n") == []
-    assert run(f"src/a.py\n{CHECKS}\n.githooks/x\n\n") == [".githooks/x"]
+    lines = [json.dumps(change(CHECKS)), json.dumps(change("src/a.py")), json.dumps(change(".github/verdict.py")),
+             json.dumps(change(".githooks/x"))]
+    assert cli("owned", "\n".join(lines) + "\n") == [".github/verdict.py"]
+    assert cli("guarded", "\n".join(lines) + "\n") == [".githooks/x"]
+    assert cli("owned", json.dumps(change(CHECKS, "@@ -1,2 +1 @@\n a\n-b")) + "\n") == []
+    assert cli("owned", f"src/a.py\n{CHECKS}\n.github/verdict.py\n.githooks/x\n\n") == [".github/verdict.py"]
 
 
-def test_owned_reads_the_limits_file_and_the_owners_keys_from_the_environment():
+def test_owned_reads_the_limits_file_and_the_owners_keys_from_the_environment(no_list):
     """Another product names its own limits file and the owner's keys; the defaults are this product's."""
     added = "@@ -1,1 +1,2 @@\n a = 1\n+{key} = 2"
 
     def run(files: list[dict], **env: str) -> list[str]:
+        """`owned` with no list, and `guarded` with this repository's list: the limits are in the one or the other."""
         text = "".join(json.dumps(one) + "\n" for one in files)
-        out = subprocess.run([sys.executable, "-I", str(REAL_REPO / ".github" / "verdict.py"), "owned", str(REAL_REPO / ".github" / "CODEOWNERS")],
-                             input=text, capture_output=True, text=True, check=True, env={"PATH": "/usr/bin:/bin", **env})
-        return out.stdout.splitlines()
+        before = cli("owned", text, no_list, env={"PATH": "/usr/bin:/bin", **env})
+        assert cli("guarded", text, OWNERS, env={"PATH": "/usr/bin:/bin", **env}) == before
+        assert cli("owned", text, OWNERS, env={"PATH": "/usr/bin:/bin", **env}) == [], "the list takes them out of `owned`"
+        return before
 
     other = {"OWNER_LIMITS_FILE": "quota.toml", "OWNER_LIMITS": "seats", "OWNER_LIMIT_PREFIXES": "team_"}
     assert run([change("quota.toml", added.format(key="seats"))], **other) == ["quota.toml"]
@@ -470,16 +499,19 @@ def test_owned_reads_the_limits_file_and_the_owners_keys_from_the_environment():
     assert run([change(LIMITS, added.format(key="a_new_key"))]) == []
 
 
-def test_owned_reads_mains_agents_md_from_the_current_folder(tmp_path):
+def test_owned_reads_mains_agents_md_from_the_current_folder(tmp_path, no_list):
     """The workflows run `verdict.py owned` in a checkout of main, and the command reads
-    the section's place from the AGENTS.md there. With no AGENTS.md in the folder, every change of it is the owner's."""
+    the section's place from the AGENTS.md there. With no AGENTS.md in the folder, every change of it is the owner's.
+    With this repository's list, `guarded` gives the same, and `--agents` names main's copy in another folder (the review's
+    review/rules/AGENTS.md)."""
     outside = json.dumps(change(AGENTS, "@@ -3,2 +3,3 @@\n ## Rules\n - rule\n+- rule two")) + "\n"
     inside = json.dumps(change(AGENTS, "@@ -7,2 +7,3 @@\n - the merge bar\n - the rounds\n+- a new rule")) + "\n"
 
     def run(text: str, folder: Path) -> list[str]:
-        out = subprocess.run([sys.executable, "-I", str(REAL_REPO / ".github" / "verdict.py"), "owned", str(REAL_REPO / ".github" / "CODEOWNERS")],
-                             input=text, capture_output=True, text=True, check=True, cwd=folder)
-        return out.stdout.splitlines()
+        before = cli("owned", text, no_list, cwd=folder)
+        assert cli("guarded", text, OWNERS, cwd=folder) == before and cli("owned", text, OWNERS, cwd=folder) == []
+        assert cli("guarded", text, OWNERS, "--agents", str(folder / AGENTS), cwd=tmp_path) == before
+        return before
 
     main = tmp_path / "main"
     main.mkdir()
@@ -903,13 +935,6 @@ def test_a_merged_or_closed_pull_request_ends_the_moves_of_its_review(tmp_path):
 
 
 # OWL-124 (the owner's call, 2026-12-06): a guarded file merges on the reviewer's guard check
-
-
-def cli(command: str, text: str, owners: Path, *more: str, **run: object) -> list[str]:
-    """`verdict.py COMMAND OWNERS MORE... < TEXT`, its lines."""
-    out = subprocess.run([sys.executable, "-I", str(REAL_REPO / ".github" / "verdict.py"), command, str(owners), *more],
-                         input=text, capture_output=True, text=True, check=True, **run)  # type: ignore[call-overload]
-    return list(out.stdout.splitlines())
 
 
 def listed(folder: Path, guards: str | None = "/.workflow/ guarded\n") -> Path:

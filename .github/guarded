@@ -1,0 +1,34 @@
+# The guarded files (the owner's call, 2026-12-06; DECISIONS.md "Delivery"): the files that check the agents' work, that
+# run beside a key, or that shape the gates and the sessions, except the owner's files of .github/CODEOWNERS. The syntax is
+# CODEOWNERS': a pattern and a second word guard a path, a pattern alone takes the guard away again, and the last match
+# wins. `.github/verdict.py guarded` reads this list beside CODEOWNERS, and a file that CODEOWNERS names is the owner's,
+# never guarded. A pull request that changes a guarded file merges on the reviewer's approve only when the verdict's
+# `guards` says `weakens: no` for each such file (agents/reviewer.md "A guarded file"); else its issue waits in Escalated
+# for the owner's merge or the label `owner-approved`. AGENTS.md's section "Autonomous runs" and its `## ` headings, and an
+# owner's key of limits.toml, are guarded too: .github/verdict.py holds that (`section_owned`, `limits_owned`).
+# The workflow's prose (agents/README.md, implementer.md, planner.md) and DECISIONS.md check nothing and run nowhere, so
+# they merge on the verdict: the lines with no second word take them out of their folder. A skill's other files check
+# nothing either; its SKILL.md is guarded: its frontmatter can grant tools or declare hooks in the owner's session. A new
+# file in agents/ is guarded until a line here says otherwise. `orchestrator/deploy/` and `.workflow/agent_user.py` run
+# only when the owner runs them, so the owner checks them then: the launcher `.workflow/approved_run.py` shows what changed
+# since the owner's last yes.
+/.github/              guarded
+/.githooks/            guarded
+/.workflow/            guarded
+/.workflow/agent_user.py
+/.claude/              guarded
+/.agents/              guarded
+/.agents/skills/
+/.agents/skills/*/SKILL.md guarded
+/.pi/                  guarded
+/agents/               guarded
+/agents/README.md
+/agents/implementer.md
+/agents/planner.md
+/mise.toml             guarded
+/bin/                  guarded
+/pyproject.toml        guarded
+/uv.lock               guarded
+/.python-version       guarded
+/.gitleaks.toml        guarded
+/tests/conftest.py     guarded

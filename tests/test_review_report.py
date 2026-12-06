@@ -321,9 +321,9 @@ def test_an_unknown_refusal_of_auto_merge_escalates_at_once(tmp_path):
 
 # OWL-124: a guarded file merges on the reviewer's guard check; the owner's files wait whatever the verdict says
 
-START = "tools/start.py"  # no file of CODEOWNERS: only the list guards it
-LISTED = {".github/guarded": "/tools/ guarded\n"}  # a list of guarded files beside CODEOWNERS
-UNSURE_TEXT = ("The reviewer approved PR #7. Its guard check did not pass for these files: tools/start.py (unsure: the new "
+START = ".workflow/start.py"  # a guarded file of this repository's list
+LISTED: dict[str, str] = {}  # this repository's own list (.github/guarded), which run_step copies
+UNSURE_TEXT = ("The reviewer approved PR #7. Its guard check did not pass for these files: .workflow/start.py (unsure: the new "
                "command's input is not checked). The owner merges it, or adds the label owner-approved.\n")
 
 
@@ -345,7 +345,7 @@ def guarded_merge(tmp_path: Path, name: str, guards: list[dict] | None, more: di
 
 
 def test_a_guarded_file_gets_auto_merge_only_when_its_guard_check_says_no(tmp_path):
-    """The rows of the issue: a pull request that changes only a guarded file gets auto-merge with `weakens: no`;
+    """The rows of the issue: a pull request that changes only .workflow/start.py gets auto-merge with `weakens: no`;
     it waits with `unsure`, with `yes` and with no entry (a missing reviews file too), with the comment that names the file
     and the reviewer's reason; the owner's label lifts the wait."""
     no = [{"file": START, "weakens": "no", "reason": "a new flag only"}]

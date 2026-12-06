@@ -1857,18 +1857,18 @@ def test_the_review_workflow_and_verdict_py_name_one_round_limit():
 
 
 
-GUARDED_LIST = "/tools/ guarded\n"  # a list of guarded files, for the tests of the guard check
+GUARDED_LIST = "/.workflow/ guarded\n"  # as this repository's list guards .workflow/
 
 
 def test_a_rerun_merges_a_guarded_file_only_on_its_guard_check(tmp_path: Path):
     """OWL-124: the rerun takes the same decision as `report` (main's verdict.py `merges`) from the reviewer's last verdict:
     `weakens: no` turns on auto-merge, `unsure` waits in Escalated with the file and the reviewer's reason."""
-    files = ("pulls/7/files", json.dumps({"filename": "tools/start.py", "status": "modified", "patch": "+a"}) + "\n", 0)
+    files = ("pulls/7/files", json.dumps({"filename": ".workflow/start.py", "status": "modified", "patch": "+a"}) + "\n", 0)
     open_ = ("--json state --jq .state", "OPEN\n", 0)
 
     def reviews(weakens: str) -> tuple:
         data = {"pull_request": 7, "commit": "a" * 40, "round": 1, "verdict": "approve",
-                "guards": [{"file": "tools/start.py", "weakens": weakens, "reason": "the input is not checked"}]}
+                "guards": [{"file": ".workflow/start.py", "weakens": weakens, "reason": "the input is not checked"}]}
         row = {"user": {"login": "maurolopes-reviewer[bot]"}, "state": "APPROVED", "submitted_at": "2026-12-06T10:00:00Z",
                "body": f"```json\n{json.dumps(data)}\n```"}
         return ("pulls/7/reviews", json.dumps(row) + "\n", 0)

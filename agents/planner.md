@@ -37,7 +37,8 @@ lines).
   blocking finding holds every item of a pull request, so a batch is only for changes that cannot block each other
   (page text, small fixes). A change with its own risk stays alone. An item also stays in its own issue when:
   - it makes a change that is the owner's (agents/README.md "The fast lane", rule 4: a file that `.github/CODEOWNERS`
-    names, AGENTS.md's section "Autonomous runs" or a `## ` heading, an owner's limit in `limits.toml`);
+    names), or a guarded change (a file of `.github/guarded`, AGENTS.md's section "Autonomous runs" or a `## ` heading,
+    an owner's limit in `limits.toml`), whose guard check can hold the batch for the owner;
   - it needs a choice of the owner;
   - it must ship first, because other work waits for it;
   - it fixes a red `main` or a flaky test.
@@ -95,7 +96,7 @@ lines).
   the run made (a pull request's list of the moved paragraphs) or a look at a screenshot of the new page. The reviewer then
   gives `needs-decision` and not `approve`, so auto-merge waits for the owner. A choice is never such a step: "which of
   the two layouts" is asked before the issue is filed, and "the owner reads the screenshot of the layout that the
-  owner chose" is a step before the merge. A live check or a deploy says "after the merge" and stops nothing. The owner's review of a code owner's file needs no such line: the workflow holds that merge.
+  owner chose" is a step before the merge. A live check or a deploy says "after the merge" and stops nothing. The owner's review of a code owner's file, or of a guarded file whose guard check did not pass, needs no such line: the workflow holds that merge.
 - **Out of scope:** what a reader could expect and must not find in the pull request.
 - **Other issues:** named as agents/README.md "Naming another issue" says (the closing, link and reference-only words
   are listed there): a pull request that copies the text gets the same effect.

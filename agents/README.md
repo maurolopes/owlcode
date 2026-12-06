@@ -48,7 +48,8 @@ loop's numbers ("What to measure"). A product can add its own skills.
    not wait for them: the required checks hold a red gate), and posts
    one formal review: approve or request changes, inline comments for the findings, the verdict JSON and the follow-up
    list in the review's body. On approve it files the follow-up issue ("Follow-ups") and moves the issue to Approved; the workflow then turns on
-   auto-merge, or, when the pull request changes a code owner's file, moves the issue to Escalated instead (step 5). In
+   auto-merge, or, when the pull request changes a code owner's file or a guarded file whose guard check did not pass,
+   moves the issue to Escalated instead (step 5). In
    round 1 it requests changes for a blocking finding or for a `fix_now` one ("Follow-ups"), and in round 2 for a
    blocking one. On request changes it moves the issue to In Progress. When blocking findings remain after round 3, or
    a finding is the owner's call, or the issue's "Needs the owner" names a step of the owner before the merge (a check of the result that the run made, never a choice), the step is not done yet (no `owner-approved` label, no comment of the owner that
@@ -78,8 +79,11 @@ loop's numbers ("What to measure"). A product can add its own skills.
    auto-merge with the implementer app's token, so the merge starts the workflows, and the ruleset `main` lets the merge through when the required checks (the product's gates and `verdict`) are green
    (the branch need not be up to date). A pull request that changes a file of `.github/CODEOWNERS` gets no auto-merge: the
    workflow moves its issue to Escalated with the files, and the owner merges it on GitHub (the ruleset's code owner
-   review let three such pull requests through on the reviewer app's approve alone). The owner's label
-   `owner-approved` is that merge too: on the labeled head it turns on auto-merge also for a code owner's file. The same holds for the rerun of `verdict-rerun`.
+   review let three such pull requests through on the reviewer app's approve alone). A pull request that changes a
+   guarded file (`.github/guarded`, "The guards") gets auto-merge only when the verdict's guard check says `weakens: no`
+   for each such file (agents/reviewer.md "A guarded file"); else it waits in Escalated as for a code owner's file, and
+   the comment names each file with the reviewer's reason. The owner's label
+   `owner-approved` is that merge too: on the labeled head it turns on auto-merge also for a code owner's file or a guarded file. The same holds for the rerun of `verdict-rerun`.
   When the pull request changes a file under `.github/workflows/` and GitHub can merge at once (`mergeStateStatus` CLEAN, UNSTABLE or HAS_HOOKS), neither
    job calls `gh pr merge`: GitHub would merge it at once as the app, which has no permission `workflows`, and refuse. The job posts one
    comment ("Ready to merge...") and goes on as after an auto-merge, and the owner merges on GitHub. With a required check still pending,
@@ -91,7 +95,7 @@ loop's numbers ("What to measure"). A product can add its own skills.
    owner's merge is no new round. A merge of
    main into it is carried like any other; a real commit after its approve gets a new review as round 1, and
    that review's verdict moves the issue out of Escalated, as from In Review: an approve back
-   to Escalated (`report`: a code owner's file), a request-changes to In Progress, a needs-decision to Decide (the
+   to Escalated (`report`: a code owner's file, or a guarded file whose guard check did not pass), a request-changes to In Progress, a needs-decision to Decide (the
    owner's call, 2026-10-28; Decide since DECISIONS.md "Two states wait on the owner"). The owner is on the
    ruleset's bypass list, so a merge by hand is always possible and recorded as a bypass. The workflow skips the move to
    Escalated when the pull request merged already, so Linear's Done stays. Linear moves the
@@ -236,13 +240,13 @@ are `is:pr is:open label:decide` and `is:pr is:open label:escalated`; the skill 
 requests and the issues in Decide and Escalated, and prints each one's reason and its one action. A review request
 cannot do this for every pull request: one opened in a session in the owner's own account has the owner as its author,
 and GitHub refuses a review request to the author. (One that the agent's user opens has the implementer app as its
-author and the owner as the git author of its commits: measured 2026-11-03.) The review workflow adds it when an approved pull request changes a code owner's file, after a
+author and the owner as the git author of its commits: measured 2026-11-03.) The review workflow adds it when an approved pull request changes a code owner's file or a guarded file whose guard check did not pass, after a
 `needs-decision`, on a fourth ready signal, and when GitHub refuses auto-merge on an approve on every try, with "Base branch was
 modified", "is in clean (unstable, has_hooks) status" or a 502, 503 or 504 answer, or on the first try with any other answer (the job `report`); the implementer adds it when it asks the owner; the
 workflow `verdict-rerun` adds it when the owner's rerun (or the rerun of `gates-retry`) of the failed gates passes on an approved head that changes a code
-owner's file and the owner's label `owner-approved` does not stand, and when GitHub refuses auto-merge on every try, with "Base branch was modified", "is in clean (unstable, has_hooks) status" or a 502, 503 or 504 answer, or on the first try with any other answer (its own `rerun` job, as `report`). The review workflow removes it when a review starts a round, the implementer removes it when it
+owner's file or a guarded file whose guard check did not pass, and the owner's label `owner-approved` does not stand, and when GitHub refuses auto-merge on every try, with "Base branch was modified", "is in clean (unstable, has_hooks) status" or a 502, 503 or 504 answer, or on the first try with any other answer (its own `rerun` job, as `report`). The review workflow removes it when a review starts a round, the implementer removes it when it
 starts from the owner's answer, and the workflow `verdict-rerun` removes it when that rerun passes on an approved head
-that changes no code owner's file, or whose code owner's file the owner's label lifts, once auto-merge is on or the pull request merged: after 5 refused tries the label stays on. A
+that waits for no owner's merge (no code owner's file, and a guard check that passed), or whose wait the owner's label lifts, once auto-merge is on or the pull request merged: after 5 refused tries the label stays on. A
 failure to add or remove the label only warns in the workflow: the verdict and the check `verdict` stay as they are, and
 the owner then sets the label by hand.
 
@@ -276,19 +280,19 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 | In Progress | In Review | Linear, on the ready mark | The pull request is marked ready for review: always the implementer's last step before the review, after every fix is pushed (Linear's "PR opened" automation; the implementer moves it itself when that did not fire) |
 | In Review | In Progress | The reviewer | The verdict is `request-changes` |
 | Approved or Escalated | In Progress | The workflow `gates-failed` | The review approved the head (the check `verdict` passed), but a required gate of that head ended with no pass: it failed, was cancelled or timed out, or was skipped (GitHub counts a skipped required check as passed, so a gate job never skips as a whole: "The guards"). The check `verdict` holds only the review, so the approve stands and the ruleset holds the red gate. Nobody watches the pull request after its approve, so the workflow comments once for the head with verdict.py's `FAILED_GATES` words and the head's hash, takes the label `escalated` off a pull request that waited for the owner's merge, and moves the issue. It starts on the end of a gates run that did not pass and on the end of a review, and reads every open pull request: the approve and the failed gate come in any order. A merged or closed pull request keeps its issue |
-| In Progress or Escalated | Approved | The workflow `verdict-rerun`, on the owner's rerun or on the rerun of `gates-retry` | The implementer moved the issue to Escalated and waited (`implementer.md` "When a review asks for changes"), or the owner reran the gates before an implementer run escalated it (the issue is still in In Progress). The owner reran the failed gates and they passed on the same head that the reviewer approved, and the last comment that starts the rounds again is the failed gates' one (`gates-failed`'s: the check `verdict` itself holds only the review, so it passed already, and the workflow writes it again). The rerun is the owner's answer (or `gates-retry`'s rerun of a setup failure or of a `web` job with only flaky tests, which needs no answer), which the workflow carries to Linear, like `owner-approved`: the job takes the label `escalated` off the pull request, writes the check `verdict` from that approve, with no new review and no new round, moves the issue to Approved and turns on auto-merge (a code owner's file: the same, when the owner's label `owner-approved` stands; else no auto-merge, the label `escalated` goes on, and the issue goes to Escalated or stays there for the owner's merge, as `report` does). The label stands when GitHub's issue events show its last event is `labeled` by the repository owner and newer than the first gates run of the head: never a review's or a comment's text (verdict.py `labeled`). The workflow exists only once its file `.github/workflows/verdict-rerun.yml` is on main (the implementer's app cannot push a workflow); before that, this row does not happen (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
+| In Progress or Escalated | Approved | The workflow `verdict-rerun`, on the owner's rerun or on the rerun of `gates-retry` | The implementer moved the issue to Escalated and waited (`implementer.md` "When a review asks for changes"), or the owner reran the gates before an implementer run escalated it (the issue is still in In Progress). The owner reran the failed gates and they passed on the same head that the reviewer approved, and the last comment that starts the rounds again is the failed gates' one (`gates-failed`'s: the check `verdict` itself holds only the review, so it passed already, and the workflow writes it again). The rerun is the owner's answer (or `gates-retry`'s rerun of a setup failure or of a `web` job with only flaky tests, which needs no answer), which the workflow carries to Linear, like `owner-approved`: the job takes the label `escalated` off the pull request, writes the check `verdict` from that approve, with no new review and no new round, moves the issue to Approved and turns on auto-merge (a code owner's file, or a guarded file whose guard check in the approve did not pass: the same, when the owner's label `owner-approved` stands; else no auto-merge, the label `escalated` goes on, and the issue goes to Escalated or stays there for the owner's merge, as `report` does). The label stands when GitHub's issue events show its last event is `labeled` by the repository owner and newer than the first gates run of the head: never a review's or a comment's text (verdict.py `labeled`). The workflow exists only once its file `.github/workflows/verdict-rerun.yml` is on main (the implementer's app cannot push a workflow); before that, this row does not happen (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
 | In Review | Approved | The reviewer | The verdict is `approve` (with the `gates` workflow off, the gates it ran are green: below) |
 | In Review | Decide | The reviewer | The verdict is `needs-decision`, also for a clean review when the issue's "Needs the owner" names a step before the merge that is not done yet (a check of the result, never a choice; after `owner-approved` or the owner's comment, a new round 1 gives its normal verdict; the review workflow adds the label `decide`) |
-| Approved | Escalated | The review workflow | The approved pull request changes a code owner's file: it gets no auto-merge and waits for the owner's merge on GitHub (the workflow adds the label `escalated`) |
+| Approved | Escalated | The review workflow | The approved pull request changes a code owner's file, or a guarded file whose entry in the verdict's `guards` is `yes`, `unsure` or missing: it gets no auto-merge and waits for the owner's merge on GitHub (the workflow adds the label `escalated`; for a guarded file the comment names each file with the reviewer's reason) |
 | Approved | Escalated | The review workflow's job `report`, and the workflow `verdict-rerun`'s job `rerun` | GitHub refused to turn on auto-merge on every try, with "Base branch was modified" (another pull request merged at the same time), with "is in clean status", "is in unstable status" or "is in has_hooks status" (GitHub could merge the pull request at once; the next try merges it at once, OWL-104), or with a 502, 503 or 504 answer (GitHub's own failure); the job `report` tries 5 times, 10 s apart. Before each try it checks the workflow-file case (a workflow file and a state that merges at once: a comment, and no merge by the app), and before each new try it reads the pull request: auto-merge on or a merge already (a 5xx answer can come after GitHub did the work) ends the step with success, with no label and no move; after the last of the 5 failed tries, or at once after any other answer, the workflow adds the label `escalated` and comments on the issue; `rerun`, after it moved the issue to Approved, does the same as `report` (OWL-109): the same 5 tries, the same workflow-file check before each try, the same read before each new try, and for any other answer the label, the move to Escalated and a failed step at once. The owner runs the failed job again, turns on auto-merge or merges on GitHub |
 | In Progress | Decide | The implementer | It has a question only the owner can answer, or the harness refused a tool call (`implementer.md` "Asking the owner"; it adds the label `decide` to the pull request when there is one) |
 | In Review | Escalated | The implementer | A second ready mark also started no review (`implementer.md` "When you are done" step 6; it adds the label `escalated` to the pull request). The owner's action (the owner's call, the triage of 2026-11-09): look at the Actions tab first, since the review watchdog may have started the review already. When no review runs, start it by hand with the round left empty, `gh workflow run claude-code-review.yml -f pr=N`, so the workflow counts the round from the earlier reviews; then move the issue back to In Review. Never a third ready mark and never `round=1`: both can count the round wrong |
 | Decide or Escalated | Todo, Backlog or Canceled | The owner | The owner answered on the issue: Todo to have the answer implemented, Backlog to park it (with its trigger line), Canceled to drop it (the orchestrator closes the open pull request 10 minutes later, `cancel_grace_minutes`, unless the issue is `hands-off`; with no orchestrator running, the owner closes it on GitHub; Done means merged) |
-| Decide or Escalated | Approved | The review workflow, on the owner's label | The owner accepts the pull request as it is: the owner adds the label `owner-approved` to the pull request on GitHub ("The guards"). The workflow posts an approve for the owner on the labeled head, writes the check `verdict` from it, moves the issue to Approved and turns on auto-merge, also for a code owner's file (the label is the owner's merge too). A move to Approved in Linear alone gives the pull request no check `verdict` (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
+| Decide or Escalated | Approved | The review workflow, on the owner's label | The owner accepts the pull request as it is: the owner adds the label `owner-approved` to the pull request on GitHub ("The guards"). The workflow posts an approve for the owner on the labeled head, writes the check `verdict` from it, moves the issue to Approved and turns on auto-merge, also for a code owner's file or a guarded file (the label is the owner's merge too). A move to Approved in Linear alone gives the pull request no check `verdict` (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
 | Approved or Escalated | In Progress | The workflow `branch-update` | GitHub refused the branch update of a pull request that conflicts with main: the workflow comments on the pull request and turns its auto-merge off, and takes the label `escalated` off a pull request that waits for the owner's merge |
 | Approved or Escalated | In Progress, Approved, Escalated or Decide | The reviewer | A real commit came after the approve, so `carry` (or `report`, for a push while the review ran) started a new review as round 1: the issue stays in Approved, or in Escalated for a pull request that waits for the owner's merge, while it runs, and the verdict moves it as from In Review |
 | In Progress | Decide | The review workflow | A fourth ready mark without the owner's answer (three rounds at most): no review, the label `decide`, and a comment on the pull request and the issue with the owner's four actions and what to type for each: move the issue to Todo and, until an orchestrator exists, start the run with `/implement KEY`; run the review by hand with round 1 after a fix of the owner's own; add the label `owner-approved`; or move the issue to Canceled and close the pull request |
-| Approved or Escalated | Done | Linear, on the merge | GitHub's auto-merge merged the pull request (one that changes a code owner's file only after the owner's label), or the owner merged it |
+| Approved or Escalated | Done | Linear, on the merge | GitHub's auto-merge merged the pull request (one that waits for the owner's merge only after the owner's label), or the owner merged it |
 
 No move in this table comes from a review of a pull request that merged or closed: each step that moves an issue
 from a review (the reviewer's own move, the review workflow's job `report` and a fourth ready mark, the workflows `gates-failed` and
@@ -316,7 +320,7 @@ the branch merged with main, and green means that the verdict's `gates` lists ev
 - When it prints `true`, each file that the script calls code requires a gate, as the product's AGENTS.md, or the file that it points to, says.
 
 No agent merges a pull request: the review workflow turns on GitHub's auto-merge after an approve (not for a code owner's
-file: the owner merges those), and GitHub merges
+file, or a guarded file whose guard check did not pass: the owner merges those), and GitHub merges
 (AGENTS.md "Autonomous runs").
 
 ## The local review
@@ -495,8 +499,11 @@ An issue that an agent creates goes to Todo, with the label `fast-lane`, when al
    moved to Todo, and no chain grows while the owner is away.
 3. Its size is XS or S.
 4. It makes no change that is the owner's, and its "Needs the owner" is empty. The owner's changes are those that
-   `.github/verdict.py owned` gives the owner: a file that `.github/CODEOWNERS` names, AGENTS.md's section
-   "Autonomous runs" or a `## ` heading line of AGENTS.md added, removed or changed, and in `limits.toml` a
+   `.github/verdict.py owned` gives the owner: a file that `.github/CODEOWNERS` names. A guarded change (`.github/guarded`,
+   AGENTS.md's section "Autonomous runs" or a `## ` heading, an owner's key of `limits.toml`: `verdict.py guarded`) is
+   not the owner's: it can take the fast lane, and its merge waits for the owner only when the reviewer's guard check
+   does not pass (the owner's call, 2026-12-06). In a repository with no `.github/guarded`, `owned` also gives AGENTS.md's
+   section "Autonomous runs" or a `## ` heading line of AGENTS.md added, removed or changed, and in `limits.toml` a
    changed or removed value or a new key of `OWNER_LIMITS` or its prefixes `OWNER_LIMIT_PREFIXES`.
 5. It does not carry `hands-off`.
 
@@ -517,7 +524,8 @@ What keeps an agent from merging its own work, or from changing the rules that w
 - **The ruleset `main`** (GitHub Pro for a private repository; made by the owner's `owlcode github-setup`,
   `.workflow/github_setup.py` of the loop's repository): a pull request for every
   change, a review from the code owners where CODEOWNERS names them (it let three such pull requests through on the
-  reviewer app's approve alone; so the workflow turns on no auto-merge for those files), the status checks of the product's gates and `verdict`
+  reviewer app's approve alone; so the workflow turns on no auto-merge for those files, nor for a guarded file whose
+  guard check did not pass), the status checks of the product's gates and `verdict`
   green (the branch need not be up to date: the owner's call, 2026-11-02), merge commits only, no force-push, no deletion. The owner (the repository admin
   role) is on the bypass list: a merge by hand is always possible.
 - **The check `verdict`, not an approval.** GitHub counts an approval only from an account with push access, and the
@@ -534,7 +542,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   is the label `owner-approved`** (the owner's call, 2026-10-30). When the repository owner adds it, the job
   `start` posts an approve for the owner with the reviewer app's token, on the head the owner labeled; its verdict JSON
   carries `approved_by`. The review runs no model then, and `report` writes the check from that approve, moves the issue
-  to Approved and turns on auto-merge, as for the reviewer's approve. For a code owner's file too: the owner saw the
+  to Approved and turns on auto-merge, as for the reviewer's approve. For a code owner's file or a guarded file too: the owner saw the
   head, so the label is also the owner's merge, and the issue stays in Approved until GitHub merges. Only
   `start`'s output `owner` (main's `verdict.py owner` took the label) lifts the guard in `report`, and in `verdict-rerun` main's `verdict.py labeled` does, on GitHub's issue events; a later real commit gets no check
   from the label, and its review's approve waits in Escalated again. Main's
@@ -545,25 +553,38 @@ What keeps an agent from merging its own work, or from changing the rules that w
   branch either: main's copies of `linear.py` and `code-changed.sh`, Python isolated (`-I`), and the model without the
   project's settings. The implementer's app can push any file outside `.github/workflows/`, so a branch's script must
   never run beside a token that can post an approve or write a check (a review finding).
-- **`.github/CODEOWNERS`** names the owner for the guards: the files that check the agents' work, run beside a key, or
-  ship. These are `.github/` (the workflows, `verdict.py`, `code-changed.sh`, `attribution.sh`, and `linear.py`, which
-  the review job runs beside the reviewer app's token), `.githooks/`, `.workflow/`, `.claude/`, `.agents/` and `.pi/` (the
-  hooks and the settings), each skill's `SKILL.md` (a skill's frontmatter can grant tools or declare hooks in the owner's
-  session: the owner's call), `agents/reviewer.md` and `agents/verdict.schema.json`, and the product's own
-  files that CODEOWNERS names (its tool and package files, its deploy: the product's AGENTS.md "Autonomous runs"). `orchestrator/deploy/` (the orchestrator's service) and `.workflow/agent_user.py` merge on the verdict like the rest of `orchestrator/`: they run only when the owner runs them, and the owner checks them then, through the launcher `.workflow/approved_run.py` (the owner's), which shows what changed since the owner's last yes and asks one yes (the owner's call, 2026-11-23). A skill's other files check nothing, so
-  they merge on the verdict. A new file in `agents/`, `.claude/`, `.agents/` or `.pi/` is the owner's until CODEOWNERS says otherwise. A pull request that touches one needs the owner's review
-  (the workflow `branch-update` sends a conflict with main back to its session while it waits: "The loop" step 5),
-  not the reviewer app's: the owner merges it, or adds the label `owner-approved`. An issue that needs a file under
+- **Two lists: the owner's files and the guarded files** (the owner's call, 2026-12-06; DECISIONS.md "Delivery").
+  `.github/CODEOWNERS` names the owner's files: the workflows (`.github/workflows/`: the implementer's app cannot push
+  there), and the guard's own files, `.github/CODEOWNERS`, the list `.github/guarded`, `.github/verdict.py` (which reads
+  both lists and decides the merge), `agents/reviewer.md` and `agents/verdict.schema.json` (a change to them could pass
+  its own guard check), and the product's own production files (its deploy and infrastructure folders: the product's
+  AGENTS.md "Autonomous runs"). A pull request that touches one needs the owner's review (the workflow `branch-update`
+  sends a conflict with main back to its session while it waits: "The loop" step 5), not the reviewer app's: the owner
+  merges it, or adds the label `owner-approved`. `.github/guarded` names the guarded files, in CODEOWNERS' syntax (the
+  last match wins): the other files that check the agents' work, run beside a key, or shape the gates and the
+  sessions. These are the rest of `.github/` (`code-changed.sh`, `attribution.sh`, and `linear.py`, which the review job
+  runs beside the reviewer app's token), `.githooks/`, `.workflow/`, `.claude/`, `.agents/` and `.pi/` (the hooks and
+  the settings), each skill's `SKILL.md` (a skill's frontmatter can grant tools or declare hooks in the owner's
+  session), the rest of `agents/`, and the tool and package files (`mise.toml`, `bin/`, `pyproject.toml`, `uv.lock`,
+  `.python-version`, `.gitleaks.toml`, `tests/conftest.py`). The review job writes the pull request's guarded changes to
+  `review/guarded.txt` (main's `verdict.py guarded`), and the reviewer answers for each one whether the change weakens a
+  guard (agents/reviewer.md "A guarded file"). A pull request with guarded changes merges on the approve only when each
+  answer is `no`; `yes`, `unsure` or a missing answer waits for the owner's merge, as for a code owner's file, and the
+  issue's comment names each file with the reviewer's reason (`verdict.py merges`, the one decision of `report` and
+  `verdict-rerun`). The reviewer makes the check in the same review: no second model runs. A repository with no
+  `.github/guarded` has no guarded change, and its CODEOWNERS works as before. `orchestrator/deploy/` (the orchestrator's service) and `.workflow/agent_user.py` merge on the verdict like the rest of `orchestrator/`: they run only when the owner runs them, and the owner checks them then, through the launcher `.workflow/approved_run.py` (guarded), which shows what changed since the owner's last yes and asks one yes (the owner's call, 2026-11-23). A skill's other files check nothing, so
+  they merge on the verdict. A new file in `agents/`, `.claude/`, `.agents/` or `.pi/` is guarded until the list says otherwise. An issue that needs a file under
   `.github/workflows/` goes to Escalated with the run's patch of that file (implementer.md step 6). The workflow's prose
   (`agents/README.md`, `implementer.md`, `planner.md`) and
   DECISIONS.md check nothing and run nowhere: they merge on the verdict (the owner's call, 2026-10-28: 4 of the
-  10 pull requests the owner merged by hand that night changed no guard). `limits.toml` is the owner's only when a change alters or removes the value of a key, or
+  10 pull requests the owner merged by hand that night changed no guard). `limits.toml` is guarded only when a change alters or removes the value of a key, or
   adds a key of the owner's list in `.github/verdict.py` (`OWNER_LIMITS` and `OWNER_LIMIT_PREFIXES`: the money, plan and
   sandbox limits): a new key that is not on that list, a change to comments or blank lines, and a line moved with its value
-  merge on the verdict (the owner's call, 2026-11-04). AGENTS.md is the owner's only when a change touches its
+  merge on the verdict (the owner's call, 2026-11-04). AGENTS.md is guarded only when a change touches its
   section "Autonomous runs" (the merge bar, the rounds, the guards: up to the next `## ` heading) or adds, removes or
   changes a `## ` heading; every other change to it merges on the verdict (`section_owned` in `.github/verdict.py`, which
-  finds the section in main's copy; a hunk it cannot place is the owner's; the owner's call, 2026-11-09).
+  finds the section in main's copy; a hunk it cannot place is guarded; the owner's call, 2026-11-09). Both were the
+  owner's before the list (with no list, they still are).
 - **The review reads main's rules.** The review job copies main's AGENTS.md, DECISIONS.md and `agents/` to
   `review/rules/`, and the prompt names those copies as the rules. The same files in the checkout are the change under
   review. So a pull request that changes `agents/README.md` or a brief cannot change the rules of its own review.
@@ -764,7 +785,7 @@ server's SSH key, Bitwarden and a login that bypasses the ruleset; a plain orche
 orchestrator to build runs as the agent's user and opens each session as a pane on that user's herdr server, so the owner
 sees every session and answers its questions (DECISIONS.md "Delivery"). An issue with the Area `workflow` runs
 there too, like any other; the owner's label `apply-workflow-patch` pushes a workflow file from the run's patch, and the owner merges a code owner's file. The reviewer runs on GitHub Actions on the ready mark; GitHub merges on the approve. A pull request that changes a code
-owner's file waits for the owner, who merges it with the bypass (on a pull request opened in the owner's own account,
+owner's file, or a guarded file whose guard check did not pass, waits for the owner, who merges it with the bypass (on a pull request opened in the owner's own account,
 GitHub also refuses the owner's approve: the author cannot approve).
 The implementer session ends its turn after the ready mark and the check that a review started; it reads its pull
 request no more (the owner's call, 2026-11-16: the reads every minute missed changes, stopped at a 40-minute
@@ -898,8 +919,8 @@ bump** is a pull request on that branch whose diff against main changes only `.w
 list (`.workflow/loop-files.txt`) names at the head, or that only main's list names and the diff deletes (the bump removes it: the file left the loop; an edit of it is no bump), and it needs no issue key. The guards accept it and nothing else without a
 key: `.workflow/start.py`, the push hook and the review's start (`review_jobs.py`). A `loop-bump-...` branch whose diff changes
 another file gets the failed check `verdict` titled "A bump that changes a product file needs its issue". The review moves
-no issue for a pure bump (the report's Linear steps print a notice and skip), and the pin is a code owner's file, so the owner
-merges the pull request. A bump that also needs a product change (a test, a workflow of the product) has its issue and a keyed
+no issue for a pure bump (the report's Linear steps print a notice and skip), and the pin is a code owner's file (or a
+guarded file whose guard check did not pass, after the product split its list), so the owner merges the pull request. A bump that also needs a product change (a test, a workflow of the product) has its issue and a keyed
 branch, as before.
 The Mac's tools (`orchestrator/`, `.workflow/agent_user.py`, `.workflow/approved_run.py`, `.workflow/model-catalog.json`
 and their tests) are not in the copy: the machine's commands run from the loop's checkout only, and a product's
@@ -1160,15 +1181,15 @@ of the reviewer's verdict, the local review (`local-review.md`, which `.github/l
 into issues, and the triage with the owner), and `README.md`, the workflow end to end (the loop, the record in Linear, the
 follow-up rules, the guards, how a product is set up). `AGENTS-block.md` and `AUTONOMOUS-block.md` are the two blocks
 of every AGENTS.md that uses the loop: the delivery rules and the rules of an autonomous run ("Setting up a product",
-step 3). They are the owner's (CODEOWNERS: a new file here is the owner's). Plain text for any harness: no model, effort or tool of one harness is
+step 3). They are guarded (`.github/guarded`: a new file here is guarded). Plain text for any harness: no model, effort or tool of one harness is
 named there; those are the orchestrator's settings. `.github/linear.py` is how a run reads and moves an issue, and
 `.github/branch_update.py` runs the job of the workflow `branch-update` (the workflow only calls it): it chooses the pull
 request to check for a conflict after a merge and reports the conflict. `.github/gates_failed.py` runs the job of the workflow
 `gates-failed`: it reports the gates of an approved head that did not pass. The
 skills `issue`, `implement` and `triage` are the owner's way into the planner, the implementer and the triage from any
 harness: one copy in `.agents/skills/NAME`, linked from `.claude/skills/NAME` (this file: which harness reads which folder).
-`reviewer.md`, `verdict.schema.json` and each skill's `SKILL.md` are the owner's (CODEOWNERS; a skill's frontmatter
-can grant tools or declare hooks; a skill's other files merge on the verdict); the other briefs merge
+`reviewer.md` and `verdict.schema.json` are the owner's (CODEOWNERS), each skill's `SKILL.md` is guarded (`.github/guarded`;
+a skill's frontmatter can grant tools or declare hooks; a skill's other files merge on the verdict); the other briefs merge
 on the verdict, and the review reads main's copies of its rules.
 
 A trap of the workflow: `gh pr checks --watch` waits for every check of the head, the watching workflow's own check included:

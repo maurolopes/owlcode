@@ -18,7 +18,7 @@ refused: the orchestrator's own user never becomes one project's user (its token
 table's `linear_key_env` and `paseo_password_item` on to `agent_user.py admin --orchestrator`, which prints the commands
 that store those items, and refuses a name that a table names as its `agent_user`.
 
-`github-setup` runs `.workflow/github_setup.py` (OWL-97) as the owner, with no launcher: it is a code owner's file.
+`github-setup` runs `.workflow/github_setup.py` (OWL-97) as the owner, with no launcher: it is guarded (.github/guarded).
 
 `watch` runs the installed `orchestrator.py --watch` as `[service] user` through `sudo -u USER -H` (OWL-72): the state file is
 in that user's home, and in design b2 no other user can read it. It takes `[service] install_dir` for the path.
@@ -256,8 +256,8 @@ def version_lines(config: Path = CONFIG, git: Callable[..., subprocess.Completed
 
 
 def github_setup_command(args: Sequence[str]) -> list[str]:
-    """Not through the launcher: `.workflow/github_setup.py` is a code owner's file (CODEOWNERS), so the owner read it at
-    the merge. It runs as the owner, with the owner's `gh` login, and needs no root."""
+    """Not through the launcher: `.workflow/github_setup.py` is guarded (.github/guarded), so the reviewer's guard check
+    read it at the merge. It runs as the owner, with the owner's `gh` login, and needs no root."""
     return [PYTHON, "-I", GITHUB_SETUP, *args]
 
 
