@@ -149,6 +149,17 @@ fact. An expired or revoked key passes it, and shows at the first start (the pro
   FAIL ABC: the lock probe of acme-abc's keychain failed (exit 1): no key check runs there, so no password is asked
   ```
 
+  Each of these calls is `sudo -n -u USER -H ...` in the owner's own terminal, so the owner's sudo credential holds
+  (OWL-117; a call in a new session cannot use it). The credential comes from `sudo -v` before the lock probe of the service's keychain, the first `sudo -n` call of `install`,
+  `check`, `restart`, `set` and `profile` (`prime_sudo`; silent while the credential is cached): it may ask for your password in your terminal, and a wrong password stops
+  the command. Only a key check loses its terminal, under sudo, in a small
+  `/usr/bin/python3 -I -c` wrapper (`NO_TERMINAL`: `setsid`, empty stdin, `execvp`); `test -d` and `LOCK_PROBE` run with
+  no wrapper. A sudo that needs a password is one FAIL line with sudo's error, never the command's exit code:
+
+  ```
+  FAIL ABC: sudo -u acme-abc failed (sudo: a password is required): run owlcode check again
+  ```
+
   After a restart of the Mac, the order is in README.md's restart row (`owlcode unlock`, each project's daemon, then
   `owlcode check`).
 

@@ -332,11 +332,11 @@ def load_service(config: Path) -> Service:
 Run = Callable[..., "subprocess.CompletedProcess[str]"]
 
 
-def run_cmd(cmd: Sequence[str], stdin: str | bytes | None = None, cwd: Path | None = None,
-            no_tty: bool = False) -> subprocess.CompletedProcess[str]:
-    """`no_tty`: the command runs in a new session, with no controlling terminal, so it cannot ask there (OWL-79)."""
+def run_cmd(cmd: Sequence[str], stdin: str | bytes | None = None, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Run `cmd` here, in the owner's terminal. Never a new session: sudo keeps the owner's credential for each terminal,
+    so a call in a new session cannot use it (OWL-117). `asks_nothing` takes the terminal from the command under sudo."""
     data = stdin.encode() if isinstance(stdin, str) else stdin
-    done = subprocess.run(list(cmd), input=data, cwd=cwd, capture_output=True, check=False, start_new_session=no_tty)
+    done = subprocess.run(list(cmd), input=data, cwd=cwd, capture_output=True, check=False)
     return subprocess.CompletedProcess(done.args, done.returncode, done.stdout.decode(errors="replace"),
                                        done.stderr.decode(errors="replace"))
 
@@ -1148,9 +1148,12 @@ def project_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
         rows.append(_line(True, f"{team}: the user {user} exists"))
         if project.run_cwd and user != svc.user:  # OWL-77: the service's own `--check` cannot read this home
             folder = project.run_cwd
-            found_dir = asks_nothing(run, ["sudo", "-u", user, "-H", "/bin/test", "-d", folder]).returncode == 0
-            rows.append(_line(found_dir, f"{team}: run_cwd {folder} is a folder of {user}" if found_dir else
-                              f"{team}: run_cwd {folder} is not a folder of {user}: clone the repository there"))
+            try:
+                found_dir = asks_nothing(run, ["sudo", "-u", user, "-H", "/bin/test", "-d", folder], wrap=False).returncode == 0
+                rows.append(_line(found_dir, f"{team}: run_cwd {folder} is a folder of {user}" if found_dir else
+                                  f"{team}: run_cwd {folder} is not a folder of {user}: clone the repository there"))
+            except SudoFailed as e:
+                rows.append(_line(False, f"{team}: {e}: run owlcode check again"))
         mode = run(["stat", "-f", "%Lp", home], cwd=AGENT_CWD)
         found = mode.stdout.strip() if mode.returncode == 0 else ""
         rows.append(_line(found == "700", f"{team}: the home {home} of {user} is mode 700" if found == "700" else
@@ -1244,17 +1247,62 @@ def check_keychain(command: Sequence[str]) -> str:
     return next((word for word in reversed(command[1:]) if word.endswith((".keychain-db", ".keychain"))), "")
 
 
-def asks_nothing(run: Run, cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    """A key check's command, which may reach a keychain: no terminal, an empty stdin, in `/` (OWL-79)."""
-    return run(list(cmd), cwd=AGENT_CWD, stdin="", no_tty=True)
+# The command under sudo loses its terminal: a new session (`setsid`) and an empty stdin, then `execvp`. A process that
+# leads its group cannot call `setsid`: it forks and the child calls it. Only this command loses the terminal; sudo keeps it.
+NO_TERMINAL = ("import os,sys\n"
+               "def go():\n os.setsid();os.dup2(os.open('/dev/null',os.O_RDONLY),0);os.execvp(sys.argv[1],sys.argv[1:])\n"
+               "try:go()\n"
+               "except PermissionError:\n"
+               " p=os.fork()\n"
+               " if p==0:\n"
+               "  try:go()\n"
+               "  finally:os._exit(127)\n"
+               " sys.exit(os.waitstatus_to_exitcode(os.waitpid(p,0)[1]))\n")
+
+
+class SudoFailed(Refused):
+    """sudo itself failed (it needs a password), so the command under it never ran (OWL-117)."""
+
+
+def sudo_error(done: subprocess.CompletedProcess[str]) -> str:
+    """sudo's own error text of a failed call, or "" when the command's exit code is the answer."""
+    lines = [line.strip() for line in done.stderr.splitlines() if line.startswith("sudo: ")]
+    return lines[-1] if done.returncode != 0 and lines else ""
+
+
+def prime_sudo(run: Run) -> None:
+    """Get the owner's sudo credential, in the owner's own terminal, before a `sudo -n` call (OWL-117). `sudo -v`
+    may ask for the password there. `asks_nothing` never asks, so without this call a terminal with no cached
+    credential would refuse every call, and a second run would give the same refusal."""
+    done = run(["sudo", "-v"])
+    if done.returncode != 0:
+        raise Refused(f"sudo -v failed ({sudo_error(done) or done.stderr.strip() or 'exit ' + str(done.returncode)}): "
+                      "run this command again and type your password")
+
+
+def asks_nothing(run: Run, cmd: Sequence[str], wrap: bool = True) -> subprocess.CompletedProcess[str]:
+    """`sudo -u USER -H COMMAND...` that never asks for a password (OWL-79, OWL-117). `sudo -n` never asks: it fails
+    with its own error, which `SudoFailed` carries, so it never reads as the command's exit code. The command runs in `/`
+    with an empty stdin and, when `wrap`, with no terminal (`NO_TERMINAL`): a key check may reach a keychain. A command
+    that never asks (`test -d`, `LOCK_PROBE`) runs with no wrapper."""
+    head, rest = list(cmd[:4]), list(cmd[4:])  # sudo -u USER -H
+    if head[:2] != ["sudo", "-u"] or len(head) < 4:
+        raise ValueError(f"not a `sudo -u USER -H` command: {list(cmd)}")
+    command = ["/usr/bin/python3", "-I", "-c", NO_TERMINAL, *rest] if wrap else rest
+    done = run(["sudo", "-n", *head[1:], *command], cwd=AGENT_CWD, stdin="")
+    error = sudo_error(done)
+    if error:
+        raise SudoFailed(f"sudo -u {head[2]} failed ({error})")
+    return done
 
 
 def locked_keychain(run: Run, user: str, commands: Sequence[Sequence[str]]) -> tuple[str, int]:
     """The first keychain that `commands` name and that `user` cannot use in this session, with the probe's exit code:
     `LOCKED` for a locked one, another code for a probe that failed (the lock state is not known). ("", 0) when none."""
+    prime_sudo(run)  # the first `sudo -n` call of `check`, `restart`, `set`, `profile` and `install` is a probe (OWL-117)
     for keychain in dict.fromkeys(filter(None, map(check_keychain, commands))):
         probe = ["sudo", "-u", user, "-H", "/usr/bin/python3", "-I", "-c", LOCK_PROBE, keychain]
-        code = asks_nothing(run, probe).returncode
+        code = asks_nothing(run, probe, wrap=False).returncode
         if code not in PROBE_OK:
             return keychain, code
     return "", 0
@@ -1294,7 +1342,11 @@ def key_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
         home = read.stdout.split(":", 1)[1].strip() if read.returncode == 0 and ":" in read.stdout else ""
         if not home:
             continue
-        keychain, code = locked_keychain(run, user, [check_as(command, user, home) for _, command, _ in checks if command.strip()])
+        try:
+            keychain, code = locked_keychain(run, user, [check_as(command, user, home) for _, command, _ in checks if command.strip()])
+        except SudoFailed as e:
+            rows.append(_line(False, f"{team}: {e}: run owlcode check again"))
+            continue
         if code == LOCKED:
             rows.append((False, f"wait {team}: {user}'s keychain is locked: start its daemon (sudo -iu {user} "
                                 "/usr/bin/python3 -I agent_user.py paseo-daemon), which unlocks it"))
@@ -1304,7 +1356,11 @@ def key_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
                                      "there, so no password is asked"))
             continue
         for profile, command, credential in checks:
-            found = bool(command.strip()) and asks_nothing(run, ["sudo", "-u", user, "-H", *check_as(command, user, home)]).returncode == 0
+            try:
+                found = bool(command.strip()) and asks_nothing(run, ["sudo", "-u", user, "-H", *check_as(command, user, home)]).returncode == 0
+            except SudoFailed as e:
+                rows.append(_line(False, f"{team}: {e}: run owlcode check again"))
+                break
             if credential == "sign-in":
                 rows.append(_line(found, f"{team}: {profile}'s sign-in is there for {user}" if found else
                                   f"{team}: {profile}'s sign-in is not there for {user}: run, as {user}, `pi`, then `/login`"))
@@ -1443,6 +1499,7 @@ def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
                          "so no password is asked")] if unknown else [] if locked else app_lines(svc, run))
     rows = (own_properties(svc, run, locked) + project_lines(svc, run) + key_lines(svc, run)
             + app + boot_lines(svc, run) + service_user_lines(svc, run))
+    rows = list(dict.fromkeys(rows))  # a sudo that needs a password fails in two functions: one line (OWL-117)
     out("\n".join(line for _, line in rows))
     return 1 if done is None or done.returncode != 0 or not all(ok for ok, _ in rows) else 0
 
