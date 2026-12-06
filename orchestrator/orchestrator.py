@@ -5817,7 +5817,8 @@ def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: b
         emit(f"halted: {shown}")
         halt.shown = shown
     if notify is not None:
-        notify.halt_step(halt.text() or None, bool(halt.owner_hold or halt.daemon_hold), now)
+        # the owner's pause and the switch of the daemon that the owner asked for send no line; a failed start of the daemon does
+        notify.halt_step(halt.text() or None, halt.owner_hold or (halt.daemon_hold and (halt.cause or "").startswith("switching to ")), now)
         notify.daily_step([t.runner.last or {} for t in teams], now)
     ok = all(good for _, good in results)
     if not dry and halt.pending and first.runner.writes and (notice := first.runner.writes.notice):

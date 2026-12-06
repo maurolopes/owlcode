@@ -12,7 +12,6 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import time
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
@@ -7452,6 +7451,7 @@ def notifier_of(commands: list[tuple[list[str], str, dict[str, str]]], code: int
     log: list[str] = []
     notifier = orch.Notifier("/Users/me/bin/notify --quiet", log.append, dry, run=run, spawn=lambda work: work(), clock=lambda: at)
     notifier.log = log  # type: ignore[attr-defined]
+    notifier.daily_on = datetime.fromtimestamp(T0).astimezone().strftime("%Y-%m-%d")  # the daily step has its own test
     return notifier
 
 
@@ -7520,6 +7520,23 @@ def test_a_halt_sends_its_begin_and_its_end_and_the_owners_pause_sends_none() ->
     assert [text for _, text, _ in commands][2:] == ["halted: the host is down\n"], "no false `resumed` after the pause"
 
 
+def test_a_failed_start_of_the_daemon_sends_its_halt_line_and_the_switch_sends_none(tmp_path: Path) -> None:
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands)
+    runner, _, _, _ = runner_of(tmp_path)
+    teams = [orch.Team(runner.cfg, orch.Reads(list, list), runner)]
+    broken = FakeDaemon(("claude",), (), agents=0)
+    broken.start_error = "a key is not in the Keychain"
+    orch.round_all(teams, lambda _: None, dry=False, daemon=broken, notify=notifier)
+    assert [text for _, text, _ in commands] == ["halted: Paseo daemon not started on claude: a key is not in the Keychain\n"]
+    commands.clear()
+    other = notifier_of(commands)
+    runner2, _, _, _ = runner_of(tmp_path)
+    switching = FakeDaemon(("claude",), ("pi-lithosai",), agents=2)  # the owner's switch waits for its agents: no line
+    orch.round_all([orch.Team(runner2.cfg, orch.Reads(list, list), runner2)], lambda _: None, dry=False, daemon=switching, notify=other)
+    assert runner2.halt.cause and runner2.halt.cause.startswith("switching to ") and commands == []
+
+
 def test_main_wires_the_notice_the_check_line_and_the_test_command(tmp_path: Path, capsys: pytest.CaptureFixture[str],
                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     path = config_with(tmp_path)
@@ -7539,25 +7556,28 @@ def test_main_wires_the_notice_the_check_line_and_the_test_command(tmp_path: Pat
     assert sent == [("/Users/me/bin/notify", orch.NOTIFY_TEST_LINE)] and "notify: the command took the test line" in capsys.readouterr().out
 
 
-def test_the_daily_line_goes_out_once_a_day_from_nine_and_only_when_something_waits(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
+def test_the_daily_line_goes_out_once_a_day_from_nine_and_only_when_something_waits() -> None:
+    def local(day: int, hour: int) -> float:  # the process's own time zone: the test never changes it
+        return datetime(2026, 11, day, hour, 0).astimezone().timestamp()
+
     commands: list[tuple[list[str], str, dict[str, str]]] = []
-    notifier = notifier_of(commands, at=T0 - 2 * 3600)  # started at 08:00
+    notifier = notifier_of(commands, at=local(2, 8))  # started at 08:00
+    notifier.daily_on = None
     plans = [{"hands_off": 1, "building": 3}]
-    notifier.daily_step(plans, T0 - 3600)  # 09:00 of the day, nothing waits but one hands-off: sends
+    notifier.daily_step(plans, local(2, 8))  # before 09:00: nothing
+    assert commands == []
+    notifier.daily_step(plans, local(2, 9))  # nothing waits but one hands-off: sends
     assert [text for _, text, _ in commands] == ["daily: 0 wait on you, 1 hands-off, 3 runs building\n"]
-    notifier.daily_step(plans, T0)
+    notifier.daily_step(plans, local(2, 15))
     assert len(commands) == 1, "once a day"
     notifier.items["ABC"] = [{"key": "ABC-7", "age": 3 * 3600}, {"key": "ABC-9", "age": 40 * 60}]
-    notifier.daily_step(plans, T0 + 86400)
+    notifier.daily_step(plans, local(3, 9))
     assert commands[-1][1] == "daily: 2 wait on you (ABC-7 3 h, ABC-9 40 min), 1 hands-off, 3 runs building\n"
-    notifier.daily_step([{"hands_off": 0}], T0 + 2 * 86400 - 6 * 3600)  # before 09:00: nothing
     notifier.items.clear()
-    notifier.daily_step([{"hands_off": 0}], T0 + 2 * 86400)
+    notifier.daily_step([{"hands_off": 0}], local(4, 9))
     assert len(commands) == 2, "nothing waits: no line"
-    late = notifier_of([], at=T0)  # started at 10:00: no late line for that day
-    assert late.daily_on == "2026-11-02"
+    late = orch.Notifier("n", lambda _: None, clock=lambda: local(6, 10))  # started at 10:00: no late line for that day
+    assert late.daily_on == "2026-11-06"
 
 
 def test_a_dry_run_prints_the_line_and_runs_nothing(tmp_path: Path) -> None:

@@ -108,13 +108,13 @@ script, outside this repository, and it reads its own secret from its own keycha
 - an item enters the plan's row `yours` (once for each item and cause: an item that leaves and comes back with the same cause
   sends a second line; the first round after a start of the service sends each item that waits then);
 - a halt of the starts begins, and when it ends (the owner's own pause and a switch of the daemon that the owner asked for are no
-  event);
+  event; a failed start of the daemon is one);
 - once a day, at the first round from 09:00 of the service's local time, with the counts, only when something waits (a start after
   09:00 sends no line for that day).
 
 ```
-ABC-7 #70 waits on you, 3 min: code owner's file: merge it, or add owner-approved. https://github.com/OWNER/REPO/pull/70
-ABC-9 waits on you: a question in Decide. https://linear.app/WORKSPACE/issue/ABC-9
+ABC-7 #70 waits on you, 3 min: code owner's file: owner-approved or merge. https://github.com/OWNER/REPO/pull/70
+ABC-9 waits on you: a question on the issue. https://linear.app/WORKSPACE/issue/ABC-9
 halted: the keychain of acme-orch is locked: run owlcode check
 resumed: the halt cleared after 12 min
 daily: 2 wait on you (ABC-7 3 h, ABC-9 40 min), 1 hands-off, 3 runs building
