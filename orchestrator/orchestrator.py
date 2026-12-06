@@ -1893,8 +1893,9 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     return lines
 
 
-# A halt whose cause is a locked keychain or a daemon that did not start: after a restart of the Mac the step is `owlcode up`.
-HALT_AFTER_RESTART = re.compile(r"keychain|locked|Paseo daemon not started", re.IGNORECASE)
+# A halt whose cause an unlock or a daemon start clears: after a restart of the Mac the step is `owlcode up`. A key that is
+# missing from the keychain is no such cause.
+HALT_AFTER_RESTART = re.compile(r"keychain is locked|Tailscale is not connected", re.IGNORECASE)
 
 
 def halt_banner(plan: Mapping[str, Any]) -> list[str]:

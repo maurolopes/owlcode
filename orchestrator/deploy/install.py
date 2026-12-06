@@ -22,7 +22,7 @@ reach the service (measured 2026-11-19 with `launchctl procinfo`). `unlock` (`ow
 owner's account after each restart) runs `security unlock-keychain` through `launchctl asuser UID`, in the domain's own
 session. A job that root bootstrapped read its keychain item in every lock state, with no unlock (measured 2026-11-27); an
 `asuser` session follows its own locks and unlocks. Whether the job reads it after a restart with no unlock is not measured
-yet, so the service still waits on `keychain_check`, and `owlcode unlock` stays the step after a restart.
+yet, so the service still waits on `keychain_check`, and `owlcode up` is the step after a restart (`owlcode unlock` is its first step).
 
 The orchestrator's own user (`owlcode admin --orchestrator NAME`, `orchestrator_user`) has no SSH login on purpose, so no
 login loads the job there after a restart. For that user, `install` and `restart` also write the boot job: a root
@@ -1921,7 +1921,7 @@ def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callabl
         if code != 0:
             raise Refused(f"the Paseo daemon of {user} did not start (exit {code}): run `sudo -iu {user} /usr/bin/python3 -I "
                           "agent_user.py paseo-daemon` and read its error, then owlcode up again")
-    if locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)])[1] == LOCKED:
+    if locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)])[1] != 0:  # a failed probe is not "done"
         out(f"The keychain of {svc.user} (your session):")
         code = tty(["sudo", "-u", svc.user, "-H", "/usr/bin/security", "unlock-keychain", keychain])
         if code != 0:

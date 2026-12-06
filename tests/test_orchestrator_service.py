@@ -2665,7 +2665,7 @@ class UpFake(CheckFake):
         code = self.over.get("tty_code", {}).get(cmd[-1], 0)
         if code == 0 and cmd[-1].endswith("paseo-daemon"):
             self.over["locked"].remove(cmd[2])
-        if code == 0 and cmd[-2:-1] == ["unlock-keychain"] and cmd[1] == "-u":
+        if code == 0 and cmd[-2:-1] == ["unlock-keychain"] and cmd[1] == "-u" and cmd[2] in self.over["locked"]:
             self.over["locked"].remove(cmd[2])
         return code
 
@@ -2717,6 +2717,20 @@ def test_up_stops_at_a_failed_step_with_its_own_line_and_runs_no_later_step(tmp_
     assert len(fake.typed) == 1, "the second daemon, the unlock and the check never ran"
     assert not any(line.startswith("ok   the loop is up") for line in said)
     assert not [c for c in fake.calls if "--check" in c[-1]]
+
+
+def test_up_stops_when_the_unlock_in_the_owner_s_session_fails_and_runs_no_check(tmp_path: Path) -> None:
+    fake = UpFake(locked=("agents",), tty_code={"/Users/agents/Library/Keychains/agent.keychain-db": 1})
+    code, said, err = fake.up(tmp_path)
+    assert code == 1 and "the unlock of the keychain of agents in your session failed (exit 1)" in err
+    assert not [c for c in fake.calls if "--check" in c[-1]] and not any(line.startswith("ok   the loop is up") for line in said)
+
+
+def test_up_does_not_call_a_keychain_unlocked_when_its_lock_probe_failed(tmp_path: Path) -> None:
+    fake = UpFake(probe_code={"agents": 1})  # an exit code that is neither 0, 2 nor 10: the lock state is not known
+    _, said, _ = fake.up(tmp_path)
+    assert "The keychain of agents (your session):" in said and len(fake.typed) == 1
+    assert "ok   the keychain of agents is unlocked in your session" not in said
 
 
 def test_up_stops_when_the_service_session_unlock_fails(tmp_path: Path) -> None:

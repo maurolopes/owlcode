@@ -7441,8 +7441,9 @@ def test_a_failed_close_of_a_decider_s_session_says_so_once_and_waits_an_hour(tm
 
 def test_the_halt_banner_names_owlcode_up_for_a_cause_that_a_restart_of_the_mac_leaves() -> None:
     """OWL-139: a locked keychain or a daemon that did not start is cleared by `owlcode up`; another cause is not."""
-    for cause in ("Paseo daemon not started on claude: a key is not in the Keychain", "the agent's keychain is locked",
-                  "Paseo daemon not started on pi: Tailscale is not connected"):
+    for cause in ("the agent's keychain is locked", "Paseo daemon not started on pi: Tailscale is not connected"):
         assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}: run owlcode up"]
+    cause = "Paseo daemon not started on claude: a key is not in the Keychain"  # an unlock does not add a key
+    assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}"]
     assert orch.halt_banner({"halted": "model not found"}) == ["halted: model not found"]
     assert orch.halt_banner({}) == []
