@@ -403,3 +403,14 @@ def test_the_decider_numbers_of_a_window_with_no_question_are_zero_and_none():
 def test_the_report_prints_the_decider_numbers_under_the_issue_numbers(capsys):
     measure.report("ABC (o/r)", [], "o", [], [{"identifier": "ABC-1", "labels": [], "comments": []}], "2026-12-01", "2026-12-06")
     assert "decider line to its comment" in capsys.readouterr().out
+
+
+def test_the_wait_counts_from_a_claim_inside_the_window_even_when_the_comment_comes_after_it():
+    issues = [{"identifier": "ABC-1", "labels": [], "comments": [
+        comment("2026-11-30T10:00:00Z", "Decider: m, effort high"),  # before the window: no time
+        comment("2026-12-01T10:00:00Z", "Decider's answer, 2026-12-01: option 1."),
+        comment("2026-12-05T23:50:00Z", "Decider: m, effort high"),  # inside; answered after the window
+        comment("2026-12-06T00:10:00Z", "Decider's answer, 2026-12-06: option 2.")]}]
+    rows = dict(measure.decider_numbers(issues, "2026-12-01", "2026-12-06"))
+    assert rows["decider line to its comment"] == "20.0 min median, p90 20.0 (n 1)"
+    assert rows["answered by the decider"] == "100% (1 of 1)", "only the answer inside the window counts"

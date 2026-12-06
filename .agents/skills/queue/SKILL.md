@@ -16,7 +16,7 @@ come from `gh`.
 
 ## Read
 
-Read steps 1 to 4 for each team of AGENTS.md "The teams": TEAM is the team, and REPO its repository (each `gh`
+Read steps 1 to 5 for each team of AGENTS.md "The teams": TEAM is the team, and REPO its repository (each `gh`
 command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in the environment`, which `linear:read` prints too) is one line in the report, and the other teams still show (agents/README.md "The teams").
 
 1. The open pull requests with the label `decide` or `escalated`: `gh pr list -R REPO --state open --label decide --limit

@@ -421,7 +421,7 @@ def decider_numbers(issues: Sequence[Mapping[str, Any]], since: str, until: str)
         labels = issue.get("labels") or []
         overturned += bool(given) and "decided" in labels and "overturned" in labels
         claim: Mapping[str, Any] | None = None
-        for comment in comments:  # all comments: a claim before the window can be answered inside it
+        for comment in comments:  # all comments: a claim inside the window counts when its comment comes after the window; a claim before it never counts
             line = first_line(comment)
             if line.startswith("Decider:"):
                 claim = comment if since <= str(comment.get("created") or "")[:10] < until else None
