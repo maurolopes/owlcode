@@ -593,12 +593,8 @@ def test_a_pass_on_a_run_end_sleeps_until_the_wait_of_a_head_then_makes_one_more
     slept: list[float] = []
     env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "MAIN": "main", "GITHUB_EVENT_NAME": "workflow_run"}
 
-    def sleep(seconds: float) -> None:
-        slept.append(seconds)
-        gh.replies["api graphql"] = graphql(pull(7, pushed=FRESH))  # the head is 15 minutes old at the next read
-
-    later = NOW + timedelta(minutes=5)
-    assert watchdog.watch(env, NOW, tmp_path, sleep=sleep, clock=lambda: later) == 0
+    later = NOW + timedelta(minutes=5)  # the second pass's time: the head is then 15 minutes old
+    assert watchdog.watch(env, NOW, tmp_path, sleep=slept.append, clock=lambda: later) == 0
     assert slept == [300.0], "5 minutes: the head's wait"
     assert sum(c.startswith("api graphql") for c in gh.calls) == 2, "the second pass reads everything again"
 
@@ -660,4 +656,24 @@ def test_the_gates_step_does_not_wait_for_a_red_gate(monkeypatch, tmp_path: Path
     (tmp_path / "pulls.json").write_text(graphql(pull(7)))
     env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_EVENT_NAME": "workflow_run"}
     assert watchdog.rerun_gates(env, tmp_path, sleep=lambda _: 1 / 0, clock=lambda: NOW) == 0
+    assert not any(c.startswith("run rerun") for c in gh.calls)
+
+
+def test_a_failed_second_read_of_the_gates_runs_returns_gh_s_code_and_reruns_nothing(monkeypatch, tmp_path: Path):
+    recent = gates_run(11, f"{7:040d}", ended="2026-11-05T11:58:00Z")
+    gh = FakeGh({"gates.yml/runs": json.dumps({"workflow_runs": [recent]}), "runs/11/jobs": "0"})
+    reads = []
+
+    def second_fails(*args: str, token: str | None = None) -> subprocess.CompletedProcess[str]:
+        if "gates.yml/runs" in " ".join(args):
+            reads.append(args)
+            if len(reads) == 2:
+                gh.calls.append(" ".join(args))
+                return subprocess.CompletedProcess(args, 6, "", "boom")
+        return gh(*args, token=token)
+
+    monkeypatch.setattr(watchdog, "gh", second_fails)
+    (tmp_path / "pulls.json").write_text(graphql(pull(7)))
+    env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.rerun_gates(env, tmp_path, sleep=lambda _: None, clock=lambda: NOW) == 6
     assert not any(c.startswith("run rerun") for c in gh.calls)
