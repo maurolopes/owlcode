@@ -502,12 +502,12 @@ def test_setup_makes_the_states_labels_automations_and_inbox_the_loop_needs(caps
     out = out[1:]
     assert out[:6] == ["state Todo: exists", "state In Progress: exists", "state In Review: new (started)", "state Escalated: new (started)",
                        "state Approved: new (started)", "state Done: exists"]
-    assert out[6:12] == ["label follow-up: exists (the workspace's)", "label fast-lane: new", "label hands-off: new", "label restart: new",
-                         "label needs-judgment: new", "label intricate: new"], \
-        "another team's label is not this team's; the difficulty labels are team labels"
-    assert out[12:20] == ["label Area: new", *(f"label {a} (in Area): new"
+    assert out[6:14] == ["label follow-up: exists (the workspace's)", "label fast-lane: new", "label hands-off: new", "label restart: new",
+                         "label needs-judgment: new", "label intricate: new", "label decided: new", "label overturned: new"], \
+        "another team's label is not this team's; the difficulty labels and the decider's two labels are team labels"
+    assert out[14:22] == ["label Area: new", *(f"label {a} (in Area): new"
                                                for a in ("backend", "frontend", "workflow", "infra", "orchestrator", "docs", "business"))]
-    out = out[:10] + out[20:]
+    out = out[:10] + out[22:]
     assert out[10:15] == ["automation draft: none -> In Progress", "automation start: In Progress -> In Review", "automation review: In Progress -> none",
                          "automation mergeable: none (unchanged)", "automation merge: Done (unchanged)"]
     assert out[15] == "triage: off -> on" and out[16].startswith("team ABC now: states Todo, In Progress, Done, Canceled; triage off; no Triage state yet")
@@ -518,10 +518,10 @@ def test_setup_makes_the_states_labels_automations_and_inbox_the_loop_needs(caps
     assert all(v["input"]["type"] == "started" for _, v in made[1:])
     assert all(v["input"]["teamId"] == "team-uuid" and v["input"]["color"] for _, v in made)
     labels = [v["input"] for name, v in fake.calls if name == "LabelCreate"]
-    assert [lb["name"] for lb in labels] == ["fast-lane", "hands-off", "restart", "needs-judgment", "intricate", "Area", "backend", "frontend",
-                                               "workflow", "infra", "orchestrator", "docs", "business"]
-    assert all("parentId" not in lb and "isGroup" not in lb and lb["color"] for lb in labels[3:5]), "no group, a colour each"
-    assert labels[5]["isGroup"] is True and all(lb["parentId"] == "l-new-Area" and lb["description"] for lb in labels[6:]), \
+    assert [lb["name"] for lb in labels] == ["fast-lane", "hands-off", "restart", "needs-judgment", "intricate", "decided", "overturned",
+                                               "Area", "backend", "frontend", "workflow", "infra", "orchestrator", "docs", "business"]
+    assert all("parentId" not in lb and "isGroup" not in lb and lb["color"] for lb in labels[3:7]), "no group, a colour each"
+    assert labels[7]["isGroup"] is True and all(lb["parentId"] == "l-new-Area" and lb["description"] for lb in labels[8:]), \
         "the planner and /implement read one label of the group Area per issue (R1-3)"
     assert [v["id"] for name, v in fake.calls if name == "AutomationDelete"] == ["a-start", "a-review"], "the branch rule for main is not touched"
     rules = [v["input"] for name, v in fake.calls if name == "AutomationCreate"]
@@ -534,6 +534,7 @@ def test_setup_changes_nothing_on_a_ready_team_and_on_a_dry_run(capsys):
     done = [{"id": "l-1", "name": "follow-up", "team": {"key": "ABC"}}, {"id": "l-2", "name": "hands-off", "team": {"key": "ABC"}}, {"id": "l-3", "name": "restart", "team": None},
             {"id": "l-5", "name": "fast-lane", "team": {"key": "ABC"}},
             {"id": "l-6", "name": "needs-judgment", "team": {"key": "ABC"}}, {"id": "l-7", "name": "intricate", "team": {"key": "ABC"}},
+            {"id": "l-8", "name": "decided", "team": {"key": "ABC"}}, {"id": "l-9", "name": "overturned", "team": {"key": "ABC"}},
             {"id": "l-4", "name": "Area", "isGroup": True, "team": {"key": "ABC"}},
             *({"id": f"l-{a}", "name": a, "team": {"key": "ABC"}, "parent": {"name": "Area"}} for a in linear.AREAS)]
     fake = Fake(team=READY, labels=done)
@@ -545,6 +546,8 @@ def test_setup_changes_nothing_on_a_ready_team_and_on_a_dry_run(capsys):
     assert linear.run(["setup", "ABC", "--dry-run"], post=fake) == 0
     out = capsys.readouterr().out
     assert "state In Review: new (started)" in out and out.endswith("dry run: nothing changed\n")
+    assert "label decided: new" in out.splitlines() and "label overturned: new" in out.splitlines(), \
+        "a dry run on a fresh team lists the decider's labels (agents/decider.md)"
     assert [name for name, _ in fake.calls] == ["Setup", "Labels"], "a dry run sends no mutation"
     assert linear.run(["setup", "NOPE"], post=Fake(team=None)) == 1 and "no team NOPE" in capsys.readouterr().err
 
@@ -576,7 +579,7 @@ def test_setup_says_which_label_waits_and_where_it_belongs(capsys):
         assert "label follow-up: exists, but not as a label outside any group: move it in Linear, then run setup again" in out
         assert [line for line in out if "(in Area)" in line] == [f"label {a} (in Area): waits for the group" for a in linear.AREAS]
         made = [v["input"]["name"] for name, v in fake.calls if name == "LabelCreate"]
-        assert made == ([] if dry else ["fast-lane", "hands-off", "restart", "needs-judgment", "intricate"])
+        assert made == ([] if dry else ["fast-lane", "hands-off", "restart", "needs-judgment", "intricate", "decided", "overturned"])
 
 
 def test_the_trigger_goes_right_after_the_origin_line():

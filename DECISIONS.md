@@ -100,7 +100,8 @@ say so and ask the owner first.
     owner only merges. A real commit after an approve gets a new review, whose verdict moves the issue out of Escalated
     (the owner's call, 2026-10-28): the approve no longer covers the code the owner would merge. That move answers
     nothing, so it starts no count: only the owner's answer does (a move from Decide or Escalated to Todo, Backlog,
-    Approved or Canceled),
+    Approved or Canceled; the decider's move from Decide to Todo counts as one: the entry "The decider answers an open
+    choice that passes three tests"),
     and the fix after such a review is round 2.
   - **The verdict is a required check, not an approval** (2026-10-25, the owner's call: GitHub counts an approval only
     from an account with push access, which the reviewer's app has not). The review workflow reports the check
@@ -150,6 +151,26 @@ say so and ask the owner first.
     state's name is a verb: it says what the owner does in that column. Rejected: a label `needs-decision` (it left the
     issue in Triage or Todo, where a quick move still started a run, and gave the owner no column to work through), and
     the name "Undecided" (it describes the issue, not the owner's action).
+- **The decider answers an open choice that passes three tests** (2026-12-06, the owner's calls; OWL-121,
+  `agents/decider.md`). A session on the strongest model reads an issue in Decide and answers its choice when three
+  tests pass: the choice is in the issue's scope, a later pull request can reverse it, and the answer names its basis
+  (a rule of AGENTS.md, an entry here, the code's behaviour or a measurement that it made). Its answer is one comment
+  `Decider's answer, DATE: ...`, the label `decided` and the move to Todo: that move is the answer, as the owner's is.
+  Else it writes `For the owner, DATE: ...` with its recommendation, and the issue stays in Decide.
+  - It never answers a choice about a guard, a permission or a secret; money, a paid service or an owner's limit; a
+    cancel, or a cut or a growth of the scope; words that a user reads, or legal words; production or the owner's data;
+    a change to an entry of this file; or an issue with `hands-off`. It never adds the label `owner-approved`.
+  - The owner can overturn each answer: a comment on the issue and the label `overturned`. The rule is checked after 20
+    answers: more than 1 overturned in 10 narrows it.
+  - Why: measured on two teams from 2026-11-22 to 2026-12-06 (236 merged pull requests), 33 questions waited about 170
+    hours in all, with a median of about 2 hours. About 20 of them needed nothing that only the owner has: the answer
+    was one of the listed options, from the repository, a recorded rule or a public measurement, and they waited about
+    120 hours. The owner gave those questions to a stronger model and pasted its answer, and added nothing in that step.
+    The run's own recommendation is not enough: once a run asked for a new permission rule after a refused push, and
+    the right answer refused the rule and named the cause, which was in the run's own text.
+  - A new entry that an answer needs is added by the run in its pull request, marked `(the decider's call, DATE)` with
+    the issue's key: it records a choice under this call of the owner, and the owner reads it in the issue's history.
+  - Rejected: a confidence score ("sure enough" as a number): the three tests and the list stand in its place.
 - **Our own orchestrator starts the runs, and opens each one in a session host** (2026-11-09, the owner's call). The
   tools work on two layers: a trigger that turns an issue into a run (Cyrus, Linear's own coding agent, Codex, Cursor,
   Devin, the Copilot coding agent) and a session host where a person watches and steers the runs (herdr, Paseo, T3

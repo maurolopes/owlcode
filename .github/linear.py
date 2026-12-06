@@ -92,7 +92,8 @@ ENDPOINT = "https://api.linear.app/graphql"
 TIMEOUT = 30
 ESCALATED = "Escalated"
 # Decide holds an issue with an open choice, Escalated an action of the owner on a pull request (DECISIONS.md "Two states
-# wait on the owner"). Both wait on the owner: only the owner moves an issue out of them.
+# wait on the owner"). Both wait on the owner: only the owner moves an issue out of them, but for the decider's answer,
+# a move from Decide to Todo (agents/decider.md).
 DECIDE = "Decide"
 OWNER_STATES = (DECIDE, ESCALATED)
 FOLLOW_UP = "follow-up"
@@ -118,8 +119,9 @@ TEAM_KEYS: dict[str, str] = {}
 # state is only for a rule that overrides the default on one branch.
 STATES = ((DECIDE, "unstarted"), ("Todo", "unstarted"), ("In Progress", "started"), ("In Review", "started"), (ESCALATED, "started"),
           ("Approved", "started"), ("Done", "completed"))
-# `needs-judgment` and `intricate` are the difficulty labels: the orchestrator picks a run's model by them
-LABELS = ("follow-up", "fast-lane", "hands-off", "restart", "needs-judgment", "intricate")
+# `needs-judgment` and `intricate` are the difficulty labels: the orchestrator picks a run's model by them. `decided` marks
+# an issue that the decider answered, `overturned` an answer that the owner overturned (agents/decider.md)
+LABELS = ("follow-up", "fast-lane", "hands-off", "restart", "needs-judgment", "intricate", "decided", "overturned")
 # The label group Area: one per issue, the part of the product it changes most (agents/README.md "The issue states"). The
 # areas and their texts are the product's: LINEAR_AREAS_FILE, when set, names a JSON object of area name to text that
 # replaces DEFAULT_AREAS (`read_areas`).
@@ -165,7 +167,8 @@ SIZES = {"XS": 1, "S": 2, "M": 3, "L": 5}
 AUTOMATIONS: dict[str, str | None] = {"draft": "In Progress", "start": "In Review", "review": None, "mergeable": None, "merge": "Done"}
 COLORS = {DECIDE: "#f2994a", "Todo": "#e2e2e2", "In Progress": "#f2c94c", "In Review": "#bb87fc", ESCALATED: "#eb5757", "Approved": "#4cb782",
           "Done": "#5e6ad2", "follow-up": "#5e6ad2", "fast-lane": "#4cb782", "hands-off": "#eb5757", "restart": "#f2994a",
-          "needs-judgment": "#d97757", "intricate": "#26b5ce", AREA: "#4ea7fc",
+          "needs-judgment": "#d97757", "intricate": "#26b5ce",
+          "decided": "#4cb782", "overturned": "#eb5757", AREA: "#4ea7fc",
           "backend": "#26b5ce", "frontend": "#bb87fc", "workflow": "#f2c94c", "infra": "#4cb782", "docs": "#95a2b3",
           "business": "#f2994a", "orchestrator": "#d97757"}
 # The connections of an issue that `list` reads after their first page (Linear.rest), each with the fields of one row: the
@@ -858,7 +861,7 @@ class Linear:
 
     def setup_labels(self, key: str, team_id: str, dry: bool) -> list[str]:
         """The labels of "The issue states": `follow-up`, `fast-lane`, `hands-off`, `restart`, the difficulty labels
-        `needs-judgment` and `intricate`, and the group Area with one label per area
+        `needs-judgment` and `intricate`, the decider's `decided` and the owner's `overturned`, and the group Area with one label per area
         inside it. A label counts when it is the team's or the workspace's; an area's label only inside the group."""
         names = [*LABELS, AREA, *AREAS]
         existing = [n for n in self.post(LABELS_QUERY, {"names": names}).get("issueLabels", {}).get("nodes", [])

@@ -199,7 +199,9 @@ Never ask in the session: nobody answers there. Write one comment on the issue w
 option costs, and your recommendation (`python3 .github/linear.py comment KEY --body-file FILE`). Move the issue to
 Decide (`state KEY Decide`), the state of an open choice (DECISIONS.md "Two states wait on the owner"). When the issue has
 a pull request, add the label `decide` to it too (`gh pr edit N --add-label decide`): the owner finds the pull requests
-that wait on them by that label (agents/README.md "The issue states"). Then stop. The next run starts from the answer.
+that wait on them by that label (agents/README.md "The issue states"). Then stop. The next run starts from the owner's
+answer or the decider's (agents/decider.md: it answers a choice that passes its three tests, and the owner answers the
+rest). A run follows a comment that starts with `Decider's answer` as it follows the owner's answer.
 
 An action of the owner on a pull request that is no choice (a review that no ready mark started, failed gates on an
 approved head that are not the branch's fault, a label that the run cannot add, a workflow patch to apply) goes to
@@ -446,7 +448,8 @@ whatever main changed.
 
 ## After the owner's decision
 
-When the owner answers an issue in Decide or Escalated and moves it to Todo, read the answer on the issue first, and
+When the owner answers an issue in Decide or Escalated and moves it to Todo, or the decider answers an issue in Decide
+(its comment `Decider's answer, DATE: ...` and the label `decided`), read the answer on the issue first, and
 implement what it says on the same branch and pull request ("Before you change a file" step 5). Remove the label `decide`
 or `escalated` from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
 you now. The next review is round 1 again, and the review workflow also removes both labels at the start of a round.
