@@ -1037,7 +1037,9 @@ without `pythonpath` the product's pytest stops at collection and the bump's gat
    browser suite; a product that splits its suite names each shard job `GATES_SUITE_JOB …` and each shard's suite step
    `GATES_SUITE_STEP …`; the merge job keeps the name `GATES_SUITE_JOB`, runs when a shard failed
    (`if: ${{ !cancelled() }}`), writes the counts of the merged report and names its own failing step with
-   `GATES_SUITE_STEP` too), `GATES_CHECKS` (the gates' checks, separated by spaces: `gates_failed.py` reads it), `GATES_WORKFLOW` (the gates' workflow file),
+   `GATES_SUITE_STEP` too; each shard uploads its report artifact under the same name in every attempt, with
+   `overwrite: true`, so that `gh run rerun --failed` does not fail the upload with a 409 for an existing name, and the
+   merge job reads the newest report of each shard, never the failed one of attempt 1), `GATES_CHECKS` (the gates' checks, separated by spaces: `gates_failed.py` reads it), `GATES_WORKFLOW` (the gates' workflow file),
    `OWNER_LIMITS_FILE` (the owner's limits file), `OWNER_LIMITS`
    (the owner's keys, separated by spaces) and `OWNER_LIMIT_PREFIXES` (their prefixes).
 5. **A test pull request** that checks the reviewer's review posts, its check `verdict` satisfies the ruleset, and the Linear
