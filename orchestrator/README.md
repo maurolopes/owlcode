@@ -242,6 +242,23 @@ file, `--watch`, the queue comment) lists the issues in Decide with a decider at
 starts nothing: it prints `would start a decider for KEY (MODEL, EFFORT)`. A stay that ends and starts again between two
 rounds is not seen: that issue waits for the owner.
 
+**A start that no session claims** (OWL-135). An issue in Todo whose start has no claim is tried again, at most once. When the
+host's list shows the start's own workspace at rest (`idle` or `done`: on Paseo an agent in error or closed), found by its id,
+else by a label that it alone has, the next round starts again, with no `claim_grace_seconds` wait, and the ended start holds no slot. An agent that the list shows
+working, or does not show, keeps today's wait. The count of starts is the `(start TOKEN)` run lines on the issue since its last
+move to Todo (`Runner.start_count`; the history is read once a stay, only for an issue with two such lines), so a restart of the
+service keeps it. A start token with this host's name (as `token_host` writes it) is the service's own, also after a restart (`Runner.own_token`).
+After the second start the service starts no third. It writes one comment on the issue, with the last error line of the last
+agent's output (a line that names an error, no key and no prompt; none when the service never read one):
+
+```
+No session claimed this issue after 2 starts. The last agent's error: [System Error] Not logged in. Run owlcode check, then move the issue to Todo again.
+```
+
+and the plan's row `yours` lists the key with `no session claimed it after 2 starts`. A note newer than the last start is not written
+again. The owner moves the issue out of Todo and back, which starts the count again. A setup failure is no try: its start line
+stays on the issue, and the count skips it (a restart of the service forgets that skip).
+
 **Retired config keys.** A change that retires a config key (the code refuses it, or the example drops it) adds it to `RETIRED` in
 `deploy/install.py` (a key or a whole table; a retired value goes into `RENAMED`), and the refusal's message names
 `owlcode install` as the fix. The install then removes the key from root's config, shows the edit with the new keys as one diff and
