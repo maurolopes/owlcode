@@ -482,7 +482,7 @@ def merge() -> int:
     lift = lifted()
     if held and lift:
         say(f"::notice::the owner's label owner-approved: auto-merge also for these files ({','.join(held)})")
-    elif data["guarded"] and not waits:
+    elif data["guarded"] and not held:
         say(f"::notice::the guard check passed for each guarded file ({','.join(data['guarded'])}): auto-merge")
     if not held or lift:
         return auto_merge(int(env("TRIES") or 5), float(env("WAIT") or 10))

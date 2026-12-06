@@ -401,3 +401,8 @@ def test_an_owners_file_and_a_guarded_file_wait_in_one_comment(tmp_path):
     text = (tmp_path / "work" / "owner.md").read_text()
     assert "- .github/verdict.py\n" in text and f"- {START}" not in text
     assert f"Its guard check did not pass for these files: {START} (yes: it drops a hook)." in text
+    # the guard check passed, and the owner's file still waits: no notice that says auto-merge
+    ok = [{"file": START, "weakens": "no", "reason": "a flag"}]
+    run, calls = run_step(tmp_path / "passed", "report", REPORT_MERGE, [both, *view],
+                          {**files, "reviews.jsonl": guarded_approve(ok)}, {"LINEAR_API_KEY": "key", "HEAD": HEAD})
+    assert run.returncode == 0 and MERGE not in calls and "the guard check passed" not in run.stdout, run.stdout

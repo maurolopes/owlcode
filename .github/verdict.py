@@ -127,7 +127,6 @@ SECTION_FILE = "AGENTS.md"
 # The guarded files (the owner's call, 2026-12-06): the list beside CODEOWNERS. A guarded change merges on the reviewer's
 # approve when its guard check says it weakens no guard (`merge_waits`); the owner's files stay in CODEOWNERS
 GUARDED = "guarded"
-WEAKENS = ("no", "yes", "unsure")  # agents/verdict.schema.json `guards`
 SECTION = "## Autonomous runs"
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 # The first words of the comments that start the review rounds again on an approved pull request (`rounds_since`): the
