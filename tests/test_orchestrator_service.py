@@ -2691,6 +2691,18 @@ def test_up_runs_the_four_steps_in_order_and_names_each_keychain_before_its_pass
     assert said[-1] == "ok   the loop is up: 2 products, 3 runs can start"
 
 
+def test_up_probes_the_users_own_keychain_when_no_key_check_names_a_keychain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R1-1: a sign-in profile's key_check is no `security` command: the daemon step still reads the user's agent keychain."""
+    monkeypatch.setattr(installer, "profile_checks", lambda svc: [("pi", "/usr/bin/python3 -I x.py pi-signin", "sign-in")])
+    fake = UpFake(locked=("acme-abc", "acme-def"))
+    code, said, err = fake.up(tmp_path)
+    assert code == 0, err
+    assert [c[2] for c in fake.typed] == ["acme-abc", "acme-def"]
+    assert not any(line.startswith("ok   the keychain of acme-") for line in said)
+    probes = [c for c in fake.calls if installer.LOCK_PROBE in c and c[2] == "acme-abc"]
+    assert probes and probes[0][-1] == "/Users/acme-abc/Library/Keychains/agent.keychain-db"
+
+
 def test_up_skips_each_step_that_is_done_with_one_ok_line_and_types_nothing(tmp_path: Path) -> None:
     fake = UpFake()
     code, said, err = fake.up(tmp_path)

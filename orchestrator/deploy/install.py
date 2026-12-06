@@ -1913,6 +1913,8 @@ def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callabl
         if not home:
             raise Refused(f"no user {user}: run `owlcode admin --project TEAM` first")
         commands = [check_as(command, user, home) for _, command, _ in checks if command.strip()]
+        # the user's own agent keychain always: a key_check that is no `security` command (a sign-in) names no keychain
+        commands.append(["/usr/bin/security", f"{home}/Library/Keychains/agent.keychain-db"])
         if locked_keychain(run, user, commands)[1] == 0:
             out(f"ok   the keychain of {user} is unlocked")
             continue
