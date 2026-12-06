@@ -55,7 +55,9 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
                                                                each issue's relations read to the last page; the open pull
                                                                requests come from `gh` (each with its last commit); in a
                                                                product, with --repo of a team that is not the loop's, it also
-                                                               lists the issues that name a file of the loop; it only reads
+                                                               lists the issues that name a file of the loop; it also reads the issues that a Backlog
+                                                               trigger names, with that team's key when the environment has it
+                                                               (no case for a key it cannot read); it only reads
     python3 .github/linear.py triage-set KEY [--priority urgent|high|medium|low] [--size XS|S|M|L]
                                                                the priority and size of an issue in Triage; refused in any
                                                                other state (the triage: agents/planner.md)
@@ -64,7 +66,7 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
 
 The API key is in the environment, never a file (AGENTS.md "How to work here": no key in a file on the owner's machine;
 on a runner it is the Actions secret): the variable of the team that the command names, by its TEAM or by its issue
-key's prefix (AGENTS.md "The teams", `TEAM_KEYS`), and LINEAR_API_KEY for a command that names no team. The
+key's prefix (AGENTS.md "The teams", `TEAM_KEYS`), and LINEAR_API_KEY for a command that names no team (`triage-checks` also reads the issues that a Backlog trigger names, with their own team's variable when the environment holds it). The
 product's Area labels come from the file that LINEAR_AREAS_FILE names, when it is set (`read_areas`). One GraphQL endpoint, every reply checked; any failure exits 1 with the reason, so
 a workflow step fails loud. Every connection in a query names its page size (`first`): Linear caps a query's complexity
 at 10000, an unsized connection counts as 50 rows, and nested ones multiply (the first setup run, 2026-10-25). Standard library only (DECISIONS.md "Tooling"). The tests fake `post`, never the network.
@@ -819,7 +821,7 @@ class Linear:
                        other: Callable[[str], Linear | None] | None = None) -> dict[str, str]:
         """The state of each issue that a Backlog trigger names (`backlog_due`) and that is not among the open `issues`:
         read with `issue`. A key of another team is read by `other(TEAM)`, the client with that team's key, and gives
-        nothing when it returns None (the environment holds no such key); a key that no read finds gives nothing too."""
+        nothing when it returns None (the environment holds no such key); a key that no read finds (`no issue`, `not found`) gives nothing too; any other failure stops the command."""
         triage = load_triage()
         open_keys = {str(i["identifier"]).upper() for i in issues}
         named = dict.fromkeys(k for i in triage.in_state(issues, "Backlog") for k in triage.trigger_keys(i) if k not in open_keys)
@@ -831,8 +833,9 @@ class Linear:
                 continue
             try:
                 found[key] = str(client.issue(key)["state"])
-            except Failed:
-                continue
+            except Failed as e:
+                if "no issue" not in str(e) and "not found" not in str(e).casefold():
+                    raise  # a timeout or a refused key is no "no such issue": the report must not read as "no case"
         return found
 
     def triage_checks(self, team_key: str, pulls: Sequence[Mapping[str, Any]],

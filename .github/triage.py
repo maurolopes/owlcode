@@ -1,7 +1,8 @@
 """The mechanical checks of the triage (agents/planner.md "The triage", step 3): rules over data that need no judgment, one
 pure function each, over the issues as `linear.py list` gives them and the open pull requests as `gh pr list` gives them.
 `linear.py triage-checks TEAM` reads both and prints `report`; the triage session then does only the checks that need
-judgment. The orchestrator's schedule can call the same functions.
+judgment. `backlog_due` also takes the state of each issue that a trigger names, which `triage-checks` reads with `issue`.
+The orchestrator's schedule can call the same functions.
 
 Each check returns its cases, oldest key first: `{"key", "title", "reason"}`. Standard library only (DECISIONS.md
 "Tooling"); no network here, so the tests give fake issues.

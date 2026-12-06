@@ -342,3 +342,34 @@ def test_open_pulls_reads_each_pull_requests_last_commit_in_gh_pr_lists_shape(mo
     monkeypatch.setattr(linear.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1, "", "HTTP 401"))
     with pytest.raises(linear.Failed, match="HTTP 401"):
         linear.open_pulls()
+
+
+def test_the_command_sends_another_teams_key_for_its_trigger_key_and_stops_on_a_failed_read(capsys, monkeypatch):
+    """Without an injected `post`, a key of a team with its own variable is read with that variable's key; a read that fails
+    for another reason than "no issue" stops the command (exit 1), so a lost case never reads as none."""
+    sent: list[str] = []
+
+    def fake_http_post(key: str) -> Any:
+        sent.append(key)
+
+        def post(query: str, variables: Any) -> dict[str, Any]:
+            if query.startswith("query Issue("):
+                if variables["id"] == "XYZ-5":
+                    raise linear.Failed("Linear did not answer: timed out")
+                return {"issue": {**ISSUE, "identifier": variables["id"], "state": {"name": "Done", "type": "completed"}}}
+            if query.startswith("query Team("):
+                return {"teams": {"nodes": [{"id": "t", "key": "ABC", "states": {"nodes": [
+                    {"id": "s", "name": "Done", "type": "completed", "position": 0}]}}]}}
+            return {"issues": {"nodes": [listed("ABC-8", "Backlog", description=f"Take it when: {trigger}\n")],
+                               "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+        return post
+
+    monkeypatch.setattr(linear, "http_post", fake_http_post)
+    monkeypatch.setattr(linear, "TEAM_KEYS", {"XYZ": "XYZ_LINEAR_KEY"})
+    monkeypatch.setattr(linear.os, "environ", {"LINEAR_API_KEY": "k-abc", "XYZ_LINEAR_KEY": "k-xyz"})
+    trigger = "XYZ-4 is Done"
+    assert linear.run(["triage-checks", "abc"], pulls=lambda: []) == 0
+    assert [c["key"] for c in json.loads(capsys.readouterr().out)["checks"]["backlog_due"]["cases"]] == ["ABC-8"]
+    assert sent == ["k-abc", "k-xyz"], "the team's key, then the other team's key for XYZ-4"
+    trigger = "XYZ-5 is Done"
+    assert linear.run(["triage-checks", "abc"], pulls=lambda: []) == 1
