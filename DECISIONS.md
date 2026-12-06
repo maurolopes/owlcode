@@ -210,7 +210,10 @@ say so and ask the owner first.
     its event gets one new session from the orchestrator, once for each wait (the owner's call, 2026-11-16: three pull
     requests waited for the owner's one sentence, one of them for 6.5 hours). It goes to Escalated with one comment
     when that session takes it neither within 5 minutes, and the owner moves the issue to Todo: the orchestrator then
-    starts the run with its settings and can wake it later.
+    starts the run with its settings and can wake it later. The 5 minutes count from the last time the pull request left
+    draft when that is later, the wake goes out at any time while the fix waits, and no escalation comes while a session
+    of the key is busy or a free slot is the only thing missing (the owner's call, 2026-12-06: 3 escalations in two weeks
+    were needless, and the owner's move to Todo needs the same slot).
 - **The agent loop moves to its own public repository, which names no product** (2026-11-23, the owner's calls). The
   name owlcode reads as "I'll code", and the owl works at night while the owner sleeps. The owner shows the loop in
   public, and the products that it builds stay private. So the whole loop lives here: the orchestrator, the review
