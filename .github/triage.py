@@ -382,7 +382,7 @@ CHECKS: dict[str, str] = {
     "related_missing": "two issues that can run and name a file in common (no document), with no link between them",
     "wrong_team": "in a product, an issue in Triage or Todo that names a file of the loop (with the team's repository only)",
     "todo_large": "an issue in Todo of size L",
-    "hands_off_stale": "an open `hands-off` issue that names a `mise run` task or an `owlcode` command that does not exist",
+    "hands_off_stale": "an open `hands-off` issue that names a `mise run` task or an `owlcode` command that does not exist (reads only the `mise.toml` and `bin/owlcode` of the checkout that runs it: a team of another repository gets no case, and a checkout with no `bin/owlcode` gets no `owlcode` case)",
 }
 
 
