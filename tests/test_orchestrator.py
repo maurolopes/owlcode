@@ -9,12 +9,14 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import pytest
@@ -165,6 +167,12 @@ class FakeHost:
         return {**({None: self.pause} if self.pause else {}), **self.pauses}
 
 
+def working(host: FakeHost, *keys: str, status: str = "working") -> None:
+    """Add a session of each key to the host's list, with `status`: an issue in In Progress holds a slot only while a session of it
+    works (OWL-134)."""
+    host.spaces = [*host.spaces, *({"workspace_id": f"w-{k}", "label": f"{k} ·", "agent_status": status} for k in keys)]
+
+
 
 # -- can_start: Todo, no hands-off, no open blocker, not size L ----------------------------------------------------------
 
@@ -309,7 +317,7 @@ def test_can_resume_never_for_hands_off_or_workflow_issues() -> None:
         assert orch.can_resume(issue(state="In Progress", labels=(label, "restart")), None, CFG) is None
         assert orch.can_resume(issue(state="In Progress", labels=(label, "restart")), asked, CFG) is None
     runner, held = orch.Runner(CFG, FakeHost()), [issue(state="In Progress", labels=("workflow", "restart"))]
-    assert runner.fix_round(held, [], dry=True) == [] and runner.used(held, []) == {"ABC-1"}
+    assert runner.fix_round(held, [], dry=True) == [] and runner.used(held, [], {"ABC-1"}) == {"ABC-1"}
 
 
 def test_can_resume_on_the_restart_label_with_or_without_a_pull_request() -> None:
@@ -704,6 +712,8 @@ class FakeWrites:
     def __init__(self) -> None:
         self.done: list[tuple[str, ...]] = []
         self.fail = False
+        self.fail_retire = False  # the edit of a refused decider line fails
+        self.retired: list[tuple[str, str]] = []
 
     def writes(self) -> Any:
         def comment(key: str, body: str) -> None:
@@ -714,8 +724,12 @@ class FakeWrites:
             if self.fail:
                 raise RuntimeError("gh pr close failed")
             self.done.append(("close", str(number), body))
+        def retire(key: str, token: str) -> None:
+            if self.fail_retire:
+                raise RuntimeError("commentUpdate refused")
+            self.retired.append((key, token))
         return orch.Writes(label=lambda number, name: self.done.append(("label", str(number), name)), comment=comment,
-                           move=lambda key, state: self.done.append(("move", key, state)), close=close)
+                           move=lambda key, state: self.done.append(("move", key, state)), close=close, retire=retire)
 
 
 def runner_of(tmp_path: Path, **changes: Any) -> tuple[Any, FakeHost, FakeWrites, Clock]:
@@ -867,16 +881,22 @@ def test_an_escalation_ends_the_cycle_so_a_later_wait_gets_its_own_start(tmp_pat
     assert len(host.starts) == 1
 
 
-def test_no_start_beside_a_session_that_is_busy_and_it_escalates_after_two_waits(tmp_path: Path) -> None:
+def test_no_start_and_no_escalation_while_a_session_of_the_key_is_busy(tmp_path: Path) -> None:
+    """OWL-136: the session is at work, so it may still take the fix: the plan says so, at any age of the wait."""
     runner, host, writes, clock = runner_of(tmp_path)
     host.spaces = [{"id": "w1", "label": "ABC-7 ·", "agent_status": "working"}]
-    prs = [pr(7, "abc-7-x", reviews=ASKED)]
-    for later in (T0 + 300, T0 + 599):
+    issues, prs = [waiting_issue()], [pr(7, "abc-7-x", reviews=ASKED)]
+    for later in (T0 + 300, T0 + 600, T0 + 7200):
         clock.now = later
-        assert runner.fix_round([waiting_issue()], prs, dry=False) == []  # it only waits: the old session may still claim
-    clock.now = T0 + 600
-    assert runner.fix_round([waiting_issue()], prs, dry=False) == ["escalated ABC-7 (changes requested: no session took the fix in 10 min)"]
-    assert host.starts == [] and "started no session for it (a session of the key was still busy)" in writes.done[1][2]
+        assert runner.fix_round(issues, prs, dry=False) == []
+        assert runner.fix_waits == {"ABC-7": orch.BUSY_WAIT} == {"ABC-7": "fix waits: its session is busy"}
+    assert host.starts == [] and writes.done == []
+    plan, _ = runner.plan(issues, prs, dry=False)
+    assert plan["other_waits"] == [{"key": "ABC-7", "reason": "fix waits: its session is busy"}]
+    host.spaces = [{"id": "w1", "label": "ABC-7 ·", "agent_status": "idle"}]  # its turn ended with no claim: the new session, as before
+    clock.now = T0 + 7260
+    assert runner.fix_round(issues, prs, dry=False) == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]
+    assert runner.fix_waits == {} and len(host.starts) == 1
 
 
 def test_no_start_beside_a_session_of_this_process_that_the_host_does_not_list(tmp_path: Path) -> None:
@@ -904,9 +924,11 @@ def test_the_fix_session_takes_the_slot_of_the_keys_own_finished_session(tmp_pat
     runner, host, _, clock = runner_of(tmp_path, max_runs=2)
     runner.start_run("ABC-7", "start")
     host.spaces = [{"id": "w1", "label": "ABC-7 ·", "agent_status": "idle"}]
+    working(host, "ABC-5")
     issues = [waiting_issue(), issue("ABC-5", state="In Progress")]
     prs = [pr(7, "abc-7-x", reviews=ASKED), pr(5, "abc-5-z", draft=True)]
-    assert runner.used(issues, prs) == {"ABC-7", "ABC-5"}  # the old session counts as a slot
+    runner.sessions_read()
+    assert runner.used(issues, prs) == {"ABC-7", "ABC-5"}  # the old session counts as a slot: it is idle for less than 10 minutes
     clock.now = T0 + 400
     assert runner.fix_round(issues, prs, dry=False) == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]
     assert len(host.starts) == 2
@@ -929,22 +951,154 @@ def test_no_start_when_the_session_list_cannot_be_read(tmp_path: Path) -> None:
 def test_a_fix_start_keeps_to_max_runs(tmp_path: Path) -> None:
     runner, host, writes, clock = runner_of(tmp_path, max_runs=2)
     clock.now = T0 + 300
+    working(host, "ABC-5", "ABC-4")
     issues = [waiting_issue(key="ABC-7"), issue("ABC-5", state="In Progress")]
     prs = [pr(7, "abc-7-x", reviews=ASKED), pr(5, "abc-5-z", draft=True)]
     assert runner.fix_round(issues, prs, dry=False) == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]  # ABC-5 holds one slot
     assert [c for _, c, _ in host.starts] == ["run-it ABC-7 start"]
-    # Every In Progress issue holds a slot: with ABC-8's fix round beside it, no slot is free for ABC-6's new session
-    issues += [waiting_issue(key="ABC-6"), waiting_issue(key="ABC-8")]
+    # Two other issues in In Progress have a busy session each: no slot is free for a new session of ABC-6, ABC-7 or ABC-8, whose own
+    # sessions are gone (an issue in In Progress with no session holds none)
+    issues += [waiting_issue(key="ABC-6"), waiting_issue(key="ABC-8"), issue("ABC-4", state="In Progress")]
     prs += [pr(6, "abc-6-w", reviews=ASKED), pr(8, "abc-8-y", reviews=ASKED)]
     runner, host, writes, clock = runner_of(tmp_path, max_runs=2)
+    working(host, "ABC-5", "ABC-4")
+    for later in (T0 + 300, T0 + 600, T0 + 7200):  # OWL-136: a slot is all that is missing, so nothing escalates at any age
+        clock.now = later
+        assert runner.fix_round(issues, prs, dry=False) == [] and host.starts == [] and writes.done == []
+        assert runner.fix_waits == {"ABC-6": orch.SLOT_WAIT, "ABC-7": orch.SLOT_WAIT, "ABC-8": orch.SLOT_WAIT} == dict.fromkeys(("ABC-6", "ABC-7", "ABC-8"), "fix waits: a slot")
+    plan, _ = runner.plan(issues, prs, dry=False)
+    assert [w for w in plan["other_waits"] if w["key"] == "ABC-8"] == [{"key": "ABC-8", "reason": "fix waits: a slot"}]
+    clock.now = T0 + 7260  # the other runs end: the slot is free and the start comes
+    assert runner.fix_round([waiting_issue(key="ABC-7")], [pr(7, "abc-7-x", reviews=ASKED)], dry=False) == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]
+    assert runner.fix_waits == {}
+
+
+def marks(at: float | None, seen: list[int] | None = None) -> Any:
+    """`left_draft` of a fake: the time of the pull request's last ready mark, and the numbers it was asked for."""
+    def read(number: int) -> float | None:
+        if seen is not None:
+            seen.append(number)
+        return at
+    return read
+
+
+def test_a_wait_counts_from_the_last_time_the_pull_request_left_draft(tmp_path: Path) -> None:
+    """OWL-136: the session drafted the pull request 50 s before the wait ended and marked it ready again: it has its own wait."""
+    runner, host, writes, clock = runner_of(tmp_path)
+    issues, prs, seen = [waiting_issue()], [pr(7, "abc-7-x", reviews=ASKED)], []
+    clock.now = T0 + 299
+    assert runner.fix_round(issues, prs, dry=False, left_draft=marks(T0 + 250, seen)) == [] and seen == []  # no read before the review's wait is over
     clock.now = T0 + 300
-    assert runner.fix_round(issues, prs, dry=False) == [] and host.starts == []
-    clock.now = T0 + 599
-    assert runner.fix_round(issues, prs, dry=False) == []
+    assert runner.fix_round(issues, prs, dry=False, left_draft=marks(T0 + 250, seen)) == [] and seen == [7]
+    clock.now = T0 + 549
+    assert runner.fix_round(issues, prs, dry=False, left_draft=marks(T0 + 250)) == [] and host.starts == []
+    clock.now = T0 + 550
+    assert runner.fix_round(issues, prs, dry=False, left_draft=marks(T0 + 250)) == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]
+    assert writes.done[0][0] == "comment" and len(writes.done) == 1  # no escalation
+
+
+def test_a_ready_mark_before_the_review_or_none_changes_nothing(tmp_path: Path) -> None:
+    """The mark that started the review is older than the review: the wait counts from the review, as before. The same with no mark."""
+    for mark in (T0 - 100, None):
+        runner, _, _, clock = runner_of(tmp_path)
+        clock.now = T0 + 300
+        lines = runner.fix_round([waiting_issue()], [pr(7, "abc-7-x", reviews=ASKED)], dry=False, left_draft=marks(mark))
+        assert lines == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"], mark
+
+
+def test_the_escalation_counts_from_the_last_ready_mark_too(tmp_path: Path) -> None:
+    runner, host, writes, clock = runner_of(tmp_path)
+
+    def broken() -> list[dict[str, Any]]:
+        raise RuntimeError("herdr is not running")
+
+    host.workspaces = broken  # type: ignore[method-assign]  # no list: no start, the wait escalates after two waits
+    issues, prs = [waiting_issue()], [pr(7, "abc-7-x", reviews=ASKED)]
     clock.now = T0 + 600
-    lines = runner.fix_round(issues, prs, dry=False)
-    assert [line for line in lines if "ABC-8" in line] == ["escalated ABC-8 (changes requested: no session took the fix in 10 min)"]
-    assert "no slot was free" in next(d for d in writes.done if d[0] == "comment" and d[1] == "ABC-8")[2]
+    assert runner.fix_round(issues, prs, dry=False, left_draft=marks(T0 + 500)) == []  # 100 s after the mark
+    clock.now = T0 + 1099
+    assert runner.fix_round(issues, prs, dry=False, left_draft=marks(T0 + 500)) == []
+    clock.now = T0 + 1100
+    assert runner.fix_round(issues, prs, dry=False, left_draft=marks(T0 + 500)) == ["escalated ABC-7 (changes requested: no session took the fix in 10 min)"]
+    assert writes.done[0][0] == "label" and host.starts == []
+
+
+def test_a_failed_read_of_the_draft_marks_holds_the_wait_and_prints_once(tmp_path: Path) -> None:
+    runner, host, writes, clock = runner_of(tmp_path)
+
+    def failing(number: int) -> float | None:
+        raise RuntimeError("gh api graphql failed: bad credentials")
+
+    issues, prs = [waiting_issue()], [pr(7, "abc-7-x", reviews=ASKED)]
+    clock.now = T0 + 300
+    assert runner.fix_round(issues, prs, dry=False, left_draft=failing) == ["read of the draft marks of PR 7 failed: RuntimeError: gh api graphql failed: bad credentials"]
+    clock.now = T0 + 1200
+    assert runner.fix_round(issues, prs, dry=False, left_draft=failing) == []  # printed once for the wait, and nothing starts or escalates
+    assert host.starts == [] and writes.done == []
+    assert runner.fix_round(issues, prs, dry=False, left_draft=marks(None)) == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]
+
+
+def test_a_session_started_for_the_wait_escalates_even_while_the_host_shows_it_busy(tmp_path: Path) -> None:
+    """The hold of OWL-136 is for a wait with no session of ours: the one that was started has its `claim_wait_seconds`, then the owner."""
+    runner, host, _, clock = runner_of(tmp_path)
+    host.spaces = [{"id": "w1", "label": "ABC-7 ·", "agent_status": "working"}]
+    clock.now = T0 + 600
+    lines = runner.fix_round([waiting_issue(fix_comment(T0 + 300))], [pr(7, "abc-7-x", reviews=ASKED)], dry=False)
+    assert lines == ["escalated ABC-7 (changes requested: the session started for the fix did not take it in 5 min)"]
+    assert runner.fix_waits == {}
+
+
+def test_a_wait_again_after_an_earlier_start_holds_while_the_session_is_busy(tmp_path: Path) -> None:
+    """The run line of the earlier start is older than the new review: no session was started for this wait."""
+    runner, host, writes, clock = runner_of(tmp_path)
+    host.spaces = [{"id": "w1", "label": "ABC-7 ·", "agent_status": "working"}]
+    again = pr(7, "abc-7-x", reviews=(("CHANGES_REQUESTED", stamp(T0 + 1000)),), commit=stamp(T0 + 500))
+    clock.now = T0 + 1300
+    assert runner.fix_round([waiting_issue(fix_comment(T0 + 300))], [again], dry=False) == []
+    assert runner.fix_waits == {"ABC-7": orch.BUSY_WAIT} and writes.done == [] and host.starts == []
+    host.spaces = []  # the session ended with no claim: the escalation, as before
+    lines = runner.fix_round([waiting_issue(fix_comment(T0 + 300))], [again], dry=False)
+    assert lines[0].startswith("escalated ABC-7 (changes requested: waits again after the session started") and runner.fix_waits == {}
+
+
+def test_an_idle_session_that_is_not_woken_in_time_still_gets_a_new_session_and_then_the_escalation(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path)  # `wake` answers False: the host reaches no session
+    idle_host(host)
+    issues, prs = [waiting_issue()], [pr(7, "abc-7-x", reviews=ASKED)]
+    clock.now = T0 + 300
+    assert runner.fix_round(issues, prs, dry=False) == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]
+    clock.now = T0 + 600
+    assert runner.fix_round([waiting_issue(fix_comment(T0 + 300))], prs, dry=False)[0].startswith("escalated ABC-7")
+    assert len(host.starts) == 1 and runner.fix_waits == {}
+
+
+def test_read_left_draft_asks_gh_for_the_newest_ready_mark_of_the_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
+    answers = iter([("2026-11-02T10:04:10Z\n", 0, ""), ("", 0, ""), ("", 1, "bad credentials")])
+
+    def fake(command: list[str], **_: Any) -> Any:
+        seen.append(command)
+        out, code, err = next(answers)
+        return type("Done", (), {"returncode": code, "stdout": out, "stderr": err})()
+
+    monkeypatch.setattr(orch.subprocess, "run", fake)
+    assert orch.read_left_draft(CFG, 7) == T0 + 250
+    assert seen[0][:4] == ["gh", "api", "graphql", "-f"] and "READY_FOR_REVIEW_EVENT" in seen[0][4] and "last: 1" in seen[0][4]
+    assert seen[0][5:11] == ["-f", "owner=acme", "-f", "name=product", "-F", "number=7"]
+    assert orch.read_left_draft(CFG, 7) is None  # a pull request that never left draft
+    with pytest.raises(RuntimeError, match="bad credentials"):
+        orch.read_left_draft(CFG, 7)
+
+
+def test_main_gives_the_rounds_fix_wait_the_reads_draft_marks(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config = tmp_path / "c.toml"
+    config.write_text(TEST_TOML.replace("dry_run = true", "dry_run = false"))
+    asked: list[int] = []
+    reads = orch.Reads(issues=lambda: [issue("ABC-7", state="In Progress")], prs=lambda: [pr(7, "abc-7-x", reviews=ASKED)],
+                       left_draft=lambda number: asked.append(number) or time.time() - 10)  # the session left draft 10 s ago
+    writes, host = FakeWrites(), FakeHost()
+    assert orch.main(["--config", str(config), "--once"], reads, host=host, writes=writes.writes()) == 0
+    assert asked == [7] and writes.done == [] and host.starts == [], "the wait counts from the mark, not from the review of 2026-11-02"
 
 
 def test_a_hands_off_or_workflow_issue_is_never_started(tmp_path: Path) -> None:
@@ -990,7 +1144,8 @@ def test_no_start_for_a_draft_a_restart_or_an_issue_out_of_in_progress(tmp_path:
     prs = [pr(7, "abc-7-x", draft=True, reviews=ASKED),  # a session took the round: its draft mark
            pr(8, "abc-8-y", reviews=ASKED), pr(9, "abc-9-z", reviews=ASKED)]
     assert runner.fix_round(issues, prs, dry=False) == []
-    assert runner.used(issues, prs) == {"ABC-7", "ABC-8"}  # ABC-7's session holds a slot, and so does the restart's issue (it is In Progress)
+    assert runner.used(issues, prs, {"ABC-7", "ABC-8"}) == {"ABC-7", "ABC-8"}  # ABC-7's session holds a slot, and so does the restart's issue while a session works
+    assert runner.used(issues, prs) == set()  # with no session working, an issue in In Progress holds none
     assert writes.done == [] and host.starts == []
 
 
@@ -1083,9 +1238,10 @@ def test_a_failed_move_writes_one_comment_and_stops_no_other_issue(tmp_path: Pat
     assert moves.count("ABC-7") == 2  # the move is tried again
 
 
-def test_a_run_by_hand_holds_a_slot(tmp_path: Path) -> None:
+def test_a_run_by_hand_holds_a_slot_while_its_session_works(tmp_path: Path) -> None:
     runner, _, _, _ = runner_of(tmp_path, max_runs=1)
-    assert runner.used([issue("ABC-5", state="In Progress")], []) == {"ABC-5"}
+    assert runner.used([issue("ABC-5", state="In Progress")], [], {"ABC-5"}) == {"ABC-5"}
+    assert runner.used([issue("ABC-5", state="In Progress")], []) == set()
 
 
 def test_waiting_since_reads_the_time_of_the_event(tmp_path: Path) -> None:
@@ -1289,9 +1445,14 @@ def test_its_own_run_line_does_not_hold_the_retry_of_an_unclaimed_start(tmp_path
     clock.now += 121
     assert runner.start_round([own], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
     assert len(host.starts) == 2 and host.starts[0][1] != host.starts[1][1]  # each start has its own token
-    # After a restart the process knows no token of its own: its earlier start waits like another's, for the window at most.
+    # After a restart the process keeps no table of tokens, but a token that ends with its host's name is its own: no wait.
     restarted = orch.Runner(runner.cfg, FakeHost(), FakeWrites().writes(), clock)
-    assert restarted.start_round([own], [], dry=False) == ["ABC-635 waits: started elsewhere at 10:00 UTC, not claimed yet"]
+    assert restarted.start_round([own], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    # Another host's token is another orchestrator's: it waits for the window.
+    restarted = orch.Runner(runner.cfg, FakeHost(), FakeWrites().writes(), clock)
+    restarted.host_name = "other-mac"
+    foreign = todo_with(run_comment(writes.done[-1][2].replace(f"-{runner.host_name}", "-mini"), clock.now))
+    assert restarted.start_round([foreign], [], dry=False) == ["ABC-635 waits: started elsewhere at 10:02 UTC, not claimed yet"]
 
 
 def test_a_failed_run_line_write_starts_as_before_and_writes_the_token_later(tmp_path: Path) -> None:
@@ -1622,8 +1783,9 @@ def test_an_issue_this_process_started_holds_no_area_in_escalated_while_its_sess
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == ["ABC-635 waits: area docs: ABC-9 runs"]
 
 
-def test_the_slots_count_the_in_progress_issues(tmp_path: Path) -> None:
-    runner, _, _, _ = runner_of(tmp_path)
+def test_the_slots_count_the_in_progress_issues_whose_sessions_work(tmp_path: Path) -> None:
+    runner, host, _, _ = runner_of(tmp_path)
+    working(host, "ABC-5", "ABC-6")
     issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-6", state="In Progress", area="frontend"),
               issue("ABC-635", area="docs")]
     assert runner.start_round(issues, [], dry=True) == ["ABC-635 waits: no free slot"]
@@ -1853,6 +2015,7 @@ def test_the_setup_preflight_runs_only_before_a_real_start(tmp_path: Path) -> No
         return [(orch.OK, "preflight")]
 
     runner.prestart = prestart
+    working(host, "ABC-5", "ABC-6")
     issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-6", state="In Progress", area="frontend"),
               issue("ABC-635", area="docs")]
     assert runner.start_round(issues, [], dry=False) == ["ABC-635 waits: no free slot"]
@@ -1932,6 +2095,41 @@ def test_a_late_launch_holds_its_slot_when_the_teams_plan_read_fails(tmp_path: P
     assert not runner.halt.cause and runner.elsewhere() == 1 and not host.starts
 
 
+def test_a_herdr_session_at_rest_shows_done_and_holds_its_slot_but_a_paseo_one_does_not(tmp_path: Path) -> None:
+    """OWL-146: on herdr a pane at rest shows `done`: it holds its slot for `IDLE_SLOT_SECONDS`. On Paseo `done` is an agent in
+    error or closed: it holds none."""
+    for done_is_idle, held in ((True, {"ABC-7": "idle 0 min"}), (False, {})):
+        runner, host, _, _ = runner_of(tmp_path)
+        host.done_is_idle = done_is_idle  # type: ignore[attr-defined]
+        working(host, "ABC-7", status="done")
+        runner.sessions_read()
+        assert runner.held([issue("ABC-7", state="In Progress")], []) == held
+    assert orch.HerdrHost.done_is_idle and not getattr(orch.PaseoHost, "done_is_idle", False)
+
+
+def test_a_confirmed_late_launch_holds_the_other_team_s_slot_only_while_it_works_or_within_the_grace_time(tmp_path: Path) -> None:
+    """OWL-146: a team whose rounds fail keeps its `confirmed_slot`: it no longer holds a slot once its session ended."""
+    runner, host, _, clock = runner_of(tmp_path, max_runs=1)
+    cfg2 = dataclasses.replace(runner.cfg, team="XYZ")
+    runner2 = orch.Runner(cfg2, host, clock=clock)
+    runner2.confirmed_slot, runner2.confirmed_at = "XYZ-1", clock.now
+    teams = [orch.Team(runner.cfg, orch.Reads(list, list), runner), orch.Team(cfg2, orch.Reads(list, list), runner2)]
+    count = orch.slots_elsewhere(teams, teams[0])
+    runner.sessions_read()
+    assert count() == 1  # within the grace time
+    clock.now += cfg2.claim_grace_seconds
+    assert count() == 0  # no session listed, grace over
+    runner2.states = {"XYZ-1": "In Review"}  # its issue holds no slot by itself: only the confirmed key does
+    working(host, "XYZ-1")
+    runner.sessions_read()
+    assert count() == 1  # a working session of the key
+    host.spaces = []
+    runner.sessions_read()
+    assert count() == 0
+    runner.rest.ok = False  # no list to tell it from: the confirmed key counts
+    assert count() == 1
+
+
 def test_a_restart_does_not_start_an_issue_whose_session_still_works(tmp_path: Path) -> None:
     host = FakeHost()
     host.spaces = [{"workspace_id": "w1", "label": "ABC-7 ·", "agent_status": "working"}]
@@ -1964,7 +2162,7 @@ def test_a_restarted_runner_holds_the_in_progress_issues_that_a_run_has(tmp_path
     prs = [pr(8, "abc-8-x", draft=True, reviews=ASKED)]
     decided = restarted.start_decide(issues, prs, dry=False)
     assert host.starts == [] and decided.items == [orch.Wait("ABC-9", orch.NO_SLOT)]
-    assert restarted.held(issues, prs, decided.busy) == {"ABC-7": "In Progress", "ABC-8": "In Progress"}
+    assert restarted.held(issues, prs, decided.busy) == {"ABC-7": "busy", "ABC-8": "busy"}
 
 
 def test_a_restarted_runner_holds_a_fix_that_no_draft_mark_claims_yet_busy_or_at_rest(tmp_path: Path) -> None:
@@ -1976,11 +2174,11 @@ def test_a_restarted_runner_holds_a_fix_that_no_draft_mark_claims_yet_busy_or_at
     issues = [issue("ABC-7", state="In Progress", area="backend"), issue("ABC-9", area="docs")]
     prs = [pr(7, "abc-7-x", reviews=ASKED)]
     decided = restarted.start_decide(issues, prs, dry=False)
-    assert host.starts == [] and restarted.held(issues, prs, decided.busy) == {"ABC-7": "In Progress"}
-    idle = FakeHost()  # the same issue with an idle session: it holds the slot too
+    assert host.starts == [] and restarted.held(issues, prs, decided.busy) == {"ABC-7": "busy"}
+    idle = FakeHost()  # the same issue with an idle session: it holds the slot too, for 10 minutes
     idle.spaces = [{"workspace_id": "w1", "label": "ABC-7 ·", "agent_status": "idle"}]
     other = orch.Runner(fix_cfg(tmp_path, max_runs=1), idle, None, Clock())
-    assert other.held(issues, prs, other.start_decide(issues, prs, dry=False).busy) == {"ABC-7": "In Progress"}
+    assert other.held(issues, prs, other.start_decide(issues, prs, dry=False).busy) == {"ABC-7": "idle 0 min"}
     assert idle.starts == []
 
 
@@ -2010,20 +2208,22 @@ def test_a_session_that_does_not_wake_holds_its_slot_too(tmp_path: Path) -> None
     runner, host, _, clock = runner_of(tmp_path)
     idle_host(host)
     clock.now = T0 + 60
-    assert runner.plan(issues, prs, dry=True)[0]["slots"] == [{"key": "ABC-7", "reason": "In Progress"}]  # a dry run wakes nobody
+    assert runner.plan(issues, prs, dry=True)[0]["slots"] == [{"key": "ABC-7", "reason": "idle 0 min"}]  # a dry run wakes nobody
     runner, host, _, clock = runner_of(tmp_path)  # a fresh runner: the dry run above kept `woke` for the event
     idle_host(host)
     clock.now = T0 + 60
     assert runner.fix_round(issues, prs, dry=False) == [] and host.wakes == [("ABC-7", WAKE_TEXT)]  # sent; the host answered False
-    assert runner.held(issues, prs, set()) == {"ABC-7": "In Progress"}
+    assert runner.held(issues, prs, set()) == {"ABC-7": "idle 0 min"}
 
 
-def test_a_fix_round_that_no_session_shows_holds_a_slot_and_a_review_in_progress_holds_none(tmp_path: Path) -> None:
+def test_a_fix_round_whose_session_is_idle_holds_a_slot_and_a_review_in_progress_holds_none(tmp_path: Path) -> None:
     """The log of 2026-11-24 16:57 UTC: a fix round whose pull request says "changes requested" and whose session is
-    not busy and not in `live` freed its slot for a moment, and the round started a new issue (`build 5/3`)."""
+    not busy and not in `live` freed its slot for a moment, and the round started a new issue (`build 5/3`). Its idle session
+    holds the slot for 10 minutes now (OWL-134)."""
     def decide(fix_state: str) -> tuple[orch.Runner, FakeHost, orch.StartRound, list[dict[str, Any]], list[dict[str, Any]]]:
         host = FakeHost()
         host.spaces = [{"workspace_id": "w1", "label": "ABC-8 ·", "agent_status": "working"},
+                       {"workspace_id": "w2", "label": "ABC-6 ·", "agent_status": "working"},
                        {"workspace_id": "w3", "label": "ABC-7 ·", "agent_status": "idle"}]
         runner = orch.Runner(fix_cfg(tmp_path, max_runs=3), host, None, Clock())
         issues = [issue("ABC-6", state="In Progress", area="backend"), issue("ABC-8", state="In Progress", area="frontend"),
@@ -2033,7 +2233,7 @@ def test_a_fix_round_that_no_session_shows_holds_a_slot_and_a_review_in_progress
 
     runner, host, decided, issues, prs = decide("In Progress")
     assert host.starts == [] and decided.items == [orch.Wait("ABC-9", orch.NO_SLOT)]
-    assert runner.held(issues, prs, decided.busy) == {"ABC-6": "In Progress", "ABC-7": "In Progress", "ABC-8": "In Progress"}
+    assert runner.held(issues, prs, decided.busy) == {"ABC-6": "busy", "ABC-7": "idle 0 min", "ABC-8": "busy"}
     runner, host, decided, issues, prs = decide("In Review")  # the same pull request in review: its issue is not In Progress
     assert [s[1] for s in host.starts] == ["run-it ABC-9 start"]
     assert set(runner.held(issues, prs, decided.busy)) == {"ABC-6", "ABC-8", "ABC-9"}
@@ -2184,11 +2384,10 @@ def test_a_start_that_never_claims_is_tried_once_more_then_waits(tmp_path: Path)
     assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
     host.ended.add("s2")
     clock.now += 121
-    waits = ["ABC-635 waits: started twice and never claimed: read its last session; to start it again, run "
-             "`owlcode restart` or move it out of Todo and back"]
-    assert runner.start_round(todo, [], dry=False) == waits
+    noted = ["ABC-635: no session claimed it after 2 starts: noted on the issue"]
+    assert runner.start_round(todo, [], dry=False) == noted
     clock.now += 3600
-    assert runner.start_round(todo, [], dry=False) == waits
+    assert runner.start_round(todo, [], dry=False) == []  # the note is written once, and no third start comes
     assert len(host.starts) == 2
     # once claimed (In Progress), the count goes; back in Todo later, it starts again
     runner.start_round([issue("ABC-635", state="In Progress", area="docs")], [], dry=False)
@@ -2437,7 +2636,7 @@ def test_check_a_newer_waiting_line_fails_with_the_keychain() -> None:
     code, said = check(probes(log=log))
     assert code == 1 and f"FAIL {orch.KEYCHAIN_LOCKED}" in said
     # the line names the unlock that reaches the service (a pane's does not, after a restart), and the older LaunchDaemon
-    assert "locked in the service's session" in orch.KEYCHAIN_LOCKED and "owlcode unlock" in orch.KEYCHAIN_LOCKED
+    assert "locked in the service's session" in orch.KEYCHAIN_LOCKED and "owlcode up" in orch.KEYCHAIN_LOCKED
     assert "older LaunchDaemon" in orch.KEYCHAIN_LOCKED
     code, said = check(probes(log="2026-11-10T11:59:30Z waiting: locked\n", state=None))  # waiting since the start: no round yet
     assert code == 1 and any("keychain is locked" in line for line in said)
@@ -2597,26 +2796,107 @@ def test_a_session_in_review_holds_no_slot_and_a_fresh_start_does(tmp_path: Path
     runner.start_run("ABC-10", "start")
     clock.now += 30  # inside the grace time; both sessions alive
     issues = [issue("ABC-9", state="In Review", area="docs"), issue("ABC-10", area="infra"), issue("ABC-5", state="In Progress")]
-    assert runner.used(issues, [pr(9, "abc-9-x")]) == {"ABC-10", "ABC-5"}  # ABC-9 waits for its verdict; ABC-5 was started by hand
+    assert runner.used(issues, [pr(9, "abc-9-x")], {"ABC-5"}) == {"ABC-10", "ABC-5"}  # ABC-9 waits for its verdict; ABC-5 was started by hand
     clock.now += 200  # past the grace time: a start whose claim never showed holds no slot
-    assert runner.used(issues, [pr(9, "abc-9-x")]) == {"ABC-5"}
+    assert runner.used(issues, [pr(9, "abc-9-x")], {"ABC-5"}) == {"ABC-5"}
 
 
-def test_an_in_progress_fix_round_holds_its_slot_whether_its_session_lives_or_not(tmp_path: Path) -> None:
+def test_an_in_progress_fix_round_holds_its_slot_while_its_session_works(tmp_path: Path) -> None:
     runner, host, _, clock = runner_of(tmp_path)
     runner.start_run("ABC-7", "start")
     clock.now += 3600
     issues, prs = [issue("ABC-7", state="In Progress")], [pr(7, "abc-7-x", reviews=ASKED)]  # ready, not yet in draft
-    assert runner.used(issues, prs) == {"ABC-7"}  # R1-1: the session reads the verdict within a minute
+    working(host, "ABC-7")
+    runner.sessions_read()
+    assert runner.held(issues, prs) == {"ABC-7": "busy"}  # R1-1: the session reads the verdict within a minute
+    host.spaces = []
+    working(host, "ABC-7", status="idle")  # it waits for its own background test run: idle, and its tests use the CPUs
+    runner.sessions_read()
+    assert runner.held(issues, prs) == {"ABC-7": "idle 0 min"}
+    clock.now += 599
+    assert runner.held(issues, prs) == {"ABC-7": "idle 9 min"}  # the same idle spell, 599 s old
+    clock.now += 1
+    assert runner.held(issues, prs) == {} and runner.silent(issues, {}) == ["ABC-7"]  # 10 minutes idle: no slot, and the plan says so
+    working(host, "ABC-7")  # it works again
+    runner.sessions_read()
+    assert runner.held(issues, prs) == {"ABC-7": "busy"}
+    host.spaces = []
+    runner.sessions_read()
     host.ended.add("s1")
-    assert runner.used(issues, prs) == {"ABC-7"}  # no session shows, and the issue still holds its slot
+    assert runner.held(issues, prs) == {}  # no session shows: the issue holds no slot
     assert runner.used([issue("ABC-7", state="In Review")], prs) == set()  # a pull request in review holds none
+
+
+def test_an_idle_spell_starts_again_after_a_busy_turn_and_a_done_session_holds_no_slot(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path)
+    issues = [issue("ABC-7", state="In Progress")]
+    working(host, "ABC-7", status="idle")
+    runner.sessions_read()
+    clock.now += 500
+    working(host, "ABC-7")  # a second session of the key is busy: the key is busy, not idle
+    runner.sessions_read()
+    assert runner.held(issues, []) == {"ABC-7": "busy"}
+    host.spaces = []
+    working(host, "ABC-7", status="idle")  # idle again: the spell counts from now, not from 500 s ago
+    runner.sessions_read()
+    clock.now += 599
+    assert runner.held(issues, []) == {"ABC-7": "idle 9 min"}
+    host.spaces = []
+    working(host, "ABC-7", status="done")  # a session that ended holds nothing
+    runner.sessions_read()
+    assert runner.held(issues, []) == {}
+
+
+def test_a_start_or_a_wake_within_the_grace_time_holds_a_slot_that_the_list_does_not_show_yet(tmp_path: Path) -> None:
+    runner, _, _, clock = runner_of(tmp_path)
+    issues = [issue("ABC-7", state="In Progress")]
+    runner.sessions_read()  # a list that shows no session
+    runner.start_run("ABC-7", "start")
+    assert runner.held(issues, []) == {"ABC-7": "started 1 min ago"}
+    clock.now += runner.cfg.claim_grace_seconds
+    assert runner.held(issues, []) == {}
+    runner.woke_at["ABC-7"] = clock.now - 30
+    assert runner.held(issues, []) == {"ABC-7": "woken 1 min ago"}
+    clock.now += runner.cfg.claim_grace_seconds
+    assert runner.held(issues, []) == {}
+
+
+def test_a_host_that_lists_no_session_or_a_list_that_failed_keeps_each_issue_in_progress_as_a_slot(tmp_path: Path) -> None:
+    runner, host, _, _ = runner_of(tmp_path)
+    issues = [issue("ABC-7", state="In Progress")]
+    host.reports_status = False  # type: ignore[attr-defined]  # the plain process host
+    assert runner.held(issues, []) == {"ABC-7": "In Progress"}
+    del host.reports_status
+    assert runner.held(issues, []) == {}
+    host.workspaces = lambda: (_ for _ in ()).throw(RuntimeError("no list"))  # type: ignore[method-assign]
+    assert runner.sessions_read() is None
+    assert runner.held(issues, []) == {"ABC-7": "In Progress"}  # no list: the slots are not told from one
+
+
+def test_the_plan_lists_the_in_progress_issue_that_no_session_works_on(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path, max_runs=4)
+    working(host, "ABC-8", status="idle")
+    working(host, "ABC-12")
+    issues = [issue("ABC-12", state="In Progress", area="backend"), issue("ABC-8", state="In Progress", area="docs"),
+              issue("ABC-9", state="In Progress", area="infra")]
+    plan, _ = runner.plan(issues, [], dry=True)
+    assert plan["slots"] == [{"key": "ABC-12", "reason": "busy"}, {"key": "ABC-8", "reason": "idle 0 min"}]
+    assert plan["no_session"] == [{"key": "ABC-9", "reason": "In Progress, no session works"}] and plan["building"] == 2
+    assert "waits    ABC-9 (In Progress, no session works)" in orch.plan_text(plan, [])  # padded to the width of the Area names
+    assert orch.shown_state(plan)["no_session"] == plan["no_session"]
+    clock.now += 90  # the idle minutes change each round, the screen's text does
+    shown = orch.render(plan, clock.now, 80, 20, False)
+    assert "slots  2 of 4: ABC-12 (busy), ABC-8 (idle 0 min)" in shown and "waits  ABC-9 (In Progress, no session works)" in shown
+    assert not any("slots" in line or "waits" in line for line in orch.render(dict(plan, slots=[], no_session=[]), clock.now, 80, 20, False))
+    narrow = orch.render(plan, clock.now, 30, 20, False)
+    assert all(len(line) <= 30 for line in narrow) and any(line.startswith("slots  2 of 4") and line.endswith("…") for line in narrow)
 
 
 def test_the_round_names_each_held_slot_and_why_it_counts(tmp_path: Path) -> None:
     """under the round's line, each slot that `building` counts, with its reason; the state file has the same list."""
-    runner, _, _, clock = runner_of(tmp_path, max_runs=3)
+    runner, host, _, clock = runner_of(tmp_path, max_runs=3)
     runner.start_run("ABC-700", "start")
+    working(host, "ABC-663")
     clock.now += 30
     issues = [issue("ABC-663", state="In Progress", area="backend"), issue("ABC-700", area="docs"),
               issue("ABC-9", state="In Review", area="infra")]
@@ -2624,16 +2904,16 @@ def test_the_round_names_each_held_slot_and_why_it_counts(tmp_path: Path) -> Non
     state = tmp_path / "s.json"
     assert orch.round_once(runner.cfg, reads_of(issues, [pr(9, "abc-9-x")]), said.append, runner, dry=True, state_file=state)
     assert unstamped("\n".join(said))[:2] == ["T build 2/3 · review 1 · you 0",
-                                               "slots: ABC-663 (In Progress) · ABC-700 (started 1 min ago, not claimed yet)"]
+                                               "slots: ABC-663 (busy) · ABC-700 (started 1 min ago, not claimed yet)"]
     assert orch.json.loads(state.read_text())["slots"] == [
-        {"key": "ABC-663", "reason": "In Progress"}, {"key": "ABC-700", "reason": "started 1 min ago, not claimed yet"}]
+        {"key": "ABC-663", "reason": "busy"}, {"key": "ABC-700", "reason": "started 1 min ago, not claimed yet"}]
     clock.now += 61  # the age counts in whole minutes, up
     plan, _ = runner.plan(issues, [pr(9, "abc-9-x")], dry=True)
     assert plan["slots"][1] == {"key": "ABC-700", "reason": "started 2 min ago, not claimed yet"}
     assert "slots:" not in "\n".join(orch.queue_lines(plan))  # the pinned queue changes only when the queues change
     clock.now += CFG.claim_grace_seconds  # past the grace time: the start holds no slot
     plan, _ = runner.plan(issues, [pr(9, "abc-9-x")], dry=True)
-    assert plan["slots"] == [{"key": "ABC-663", "reason": "In Progress"}] and plan["building"] == 1
+    assert plan["slots"] == [{"key": "ABC-663", "reason": "busy"}] and plan["building"] == 1
 
 
 def test_the_round_prints_no_slots_line_with_no_slot_held(tmp_path: Path) -> None:
@@ -2642,8 +2922,11 @@ def test_the_round_prints_no_slots_line_with_no_slot_held(tmp_path: Path) -> Non
     assert not any(line.startswith("slots") for line in orch.plan_text(plan, events))
 
 
-def plan_of(tmp_path: Path, issues: list[dict[str, Any]], prs: list[dict[str, Any]], dry: bool = True, **changes: Any) -> Any:
-    runner, _, _, _ = runner_of(tmp_path, **changes)
+def plan_of(tmp_path: Path, issues: list[dict[str, Any]], prs: list[dict[str, Any]], dry: bool = True, busy: tuple[str, ...] = (),
+            **changes: Any) -> Any:
+    """One plan; `busy`: the keys that have a busy session in the host's list."""
+    runner, host, _, _ = runner_of(tmp_path, **changes)
+    working(host, *busy)
     return runner.plan(issues, prs, dry)
 
 
@@ -2652,7 +2935,7 @@ def test_the_plan_groups_the_waits_in_one_queue_per_area(tmp_path: Path) -> None
               issue("ABC-658", priority="low", area="orchestrator"), issue("ABC-602", size="XS", area="docs"),
               issue("ABC-636", area="docs"), issue("ABC-700", related=("ABC-602",), area="frontend"), issue("ABC-701"),
               issue("ABC-9", state="Escalated", area="infra"), issue("ABC-5", state="In Progress", area="backend")]
-    plan, events = plan_of(tmp_path, issues, [pr(386, "abc-386-x"), pr(9, "abc-9-y")], max_runs=3)
+    plan, events = plan_of(tmp_path, issues, [pr(386, "abc-386-x"), pr(9, "abc-9-y")], max_runs=3, busy=("ABC-5",))
     assert [(e.kind, e.key) for e in events] == [("would_start", "ABC-602")]
     assert (plan["building"], plan["max_runs"], plan["reviewing"], orch.your_count(plan)) == (1, 3, 1, 1)
     assert [(q["area"], [h["key"] for h in q["holders"]], [i["key"] for i in q["queue"]], q["next"]) for q in plan["areas"]] == [
@@ -2664,7 +2947,7 @@ def test_the_plan_groups_the_waits_in_one_queue_per_area(tmp_path: Path) -> None
                                                                                  "model": "claude-sonnet-5-5", "effort": "medium"}]
     text = orch.plan_text(plan, events)
     assert text[1:] == [
-        "slots: ABC-5 (In Progress)",
+        "slots: ABC-5 (busy)",
         "would start ABC-602 (claude-sonnet-5-5, medium)",
         "backend       ABC-5",
         "orchestrator  ABC-386 (in review) ▸ ABC-388, ABC-658",
@@ -2672,6 +2955,183 @@ def test_the_plan_groups_the_waits_in_one_queue_per_area(tmp_path: Path) -> None
         "other waits   ABC-700 related to ABC-602, which runs · ABC-701 no Area label: add one",
         "#386          ABC-386 stale: no review run 20 min after the last commit",  # its last commit is a day old
         "yours         ABC-9 #9 not clear: read the issue"]
+
+
+def ended_space(label: str, status: str = "done") -> dict[str, Any]:
+    return {"workspace_id": "w-" + label, "label": label, "agent_status": status}
+
+
+def test_an_agent_that_the_list_shows_at_rest_before_its_claim_is_tried_again_in_the_next_round(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path)
+    todo = [issue("ABC-635", area="docs")]
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    clock.now += 10
+    host.spaces = [ended_space("ABC-635 ·", "working")]
+    assert runner.start_round(todo, [], dry=False) == []  # a working agent keeps the wait of today
+    host.spaces = []
+    assert runner.start_round(todo, [], dry=False) == []  # an agent that the list does not show keeps it too
+    host.spaces = [ended_space("ABC-635 ·", "done")]  # in error or closed, before the claim
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert [label for label, _, _ in host.starts] == ["ABC-635 ·", "ABC-635 · #2"]
+    # The new start is a session that the list does not show as at rest: an older session at rest does not end it.
+    host.spaces = [ended_space("ABC-635 ·", "done"), ended_space("ABC-635 · #2", "working")]
+    assert runner.start_round(todo, [], dry=False) == [] and len(host.starts) == 2
+
+
+def test_an_ended_start_holds_no_slot_for_its_own_retry(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path, max_runs=1)
+    todo = [issue("ABC-635", area="docs")]
+    runner.start_round(todo, [], dry=False)
+    clock.now += 10
+    host.spaces = [ended_space("ABC-635 ·")]
+    assert runner.held(todo, [], frozenset()) == {"ABC-635": "started 1 min ago, not claimed yet"}
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+
+
+def test_the_second_miss_writes_one_note_with_the_last_error_line_and_no_third_start(tmp_path: Path) -> None:
+    runner, host, writes, clock = runner_of(tmp_path)
+    host.tail = lambda session: "booting\n[System Error] Not logged in.\nthe prompt text\n"  # type: ignore[method-assign]
+    todo = [issue("ABC-635", area="docs")]
+    for label in ("ABC-635 ·", "ABC-635 · #2"):
+        runner.start_round(todo, [], dry=False)
+        clock.now += 10
+        host.spaces = [ended_space(label)]
+    assert runner.start_round(todo, [], dry=False) == ["ABC-635: no session claimed it after 2 starts: noted on the issue"]
+    notes = [body for kind, _, body in writes.done if kind == "comment" and body.startswith("No session")]
+    assert notes == ["No session claimed this issue after 2 starts. The last agent's error: [System Error] Not logged in. "
+                     "Run owlcode check, then move the issue to Todo again."]
+    for _ in range(2):
+        clock.now += 600
+        assert runner.start_round(todo, [], dry=False) == []
+    assert len(host.starts) == 2 and len([w for w in writes.done if w[2].startswith("No session")]) == 1
+    # a failed write is tried again in the next round, and a dry run writes nothing
+    other, _, other_writes, _ = runner_of(tmp_path)
+    other.tries["ABC-635"] = 2
+    other_writes.fail = True
+    assert other.start_round(todo, [], dry=False) == ["the note on ABC-635 failed: RuntimeError"]
+    assert other.start_round(todo, [], dry=False) == []
+    other_writes.fail = False
+    assert other.start_round(todo, [], dry=True) == []
+    assert not other_writes.done
+    assert other.start_round(todo, [], dry=False) == ["ABC-635: no session claimed it after 2 starts: noted on the issue"]
+
+
+def test_an_error_line_holds_no_key_and_no_prompt() -> None:
+    assert orch.error_line("a\nError: Not logged in\nplease do the task") == "Error: Not logged in"
+    assert orch.error_line("error: bad key lin_api_0123456789abcdefghijklmnopqrstuv") == ""
+    assert orch.error_line("the prompt only") == ""
+    assert orch.no_claim_note(2, "") == ("No session claimed this issue after 2 starts. The last agent left no error line. "
+                                          "Run owlcode check, then move the issue to Todo again.")
+
+
+def start_comment(at: float, token: str) -> dict[str, str]:
+    return {"created": stamp(at), "body": f"Run: claude-sonnet-5-5, effort medium (start {token})"}
+
+
+def test_a_restart_keeps_the_count_of_starts_from_the_issue_s_run_lines(tmp_path: Path) -> None:
+    clock = Clock()
+    host, writes = FakeHost(), FakeWrites()
+    stay = clock.now - 7200
+    lines = [start_comment(clock.now - 900, "20261102T094500Z-mini"), start_comment(clock.now - 600, "20261102T095000Z-mini")]
+    todo = [dict(issue("ABC-635", area="docs"), comments=lines)]
+    entered_calls: list[tuple[str, str]] = []
+
+    def entered(key: str, state: str) -> float | None:
+        entered_calls.append((key, state))
+        return stay
+
+    restarted = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)  # no table of starts
+    restarted.host_name = "mini"
+    decided = restarted.start_decide(todo, [], dry=False, entered=entered)
+    assert host.starts == [] and decided.unclaimed == ("ABC-635",)
+    assert [w[2] for w in writes.done] == ["No session claimed this issue after 2 starts. The last agent left no error line. "
+                                            "Run owlcode check, then move the issue to Todo again."]
+    restarted.start_decide(todo, [], dry=False, entered=entered)
+    assert len(writes.done) == 1 and entered_calls == [("ABC-635", "Todo")]  # the note once, the history read once a stay
+    # a note newer than the last start is on the issue: a second restart writes none
+    noted = [dict(todo[0], comments=[*lines, {"created": stamp(clock.now - 300), "body": writes.done[0][2]}])]
+    again = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
+    again.start_decide(noted, [], dry=False, entered=entered)
+    assert len(writes.done) == 1 and host.starts == []
+    # the starts of an earlier stay in Todo do not count: the owner moved the issue to Todo after them
+    fresh = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
+    assert fresh.start_decide(todo, [], dry=False, entered=lambda key, state: clock.now - 100).unclaimed == ()
+    assert [label for label, _, _ in host.starts] == ["ABC-635 ·"]
+
+
+def test_the_round_retries_an_ended_start_and_notes_its_error_line_when_the_host_shows_it_not_alive(tmp_path: Path) -> None:
+    """`Runner.plan` runs `fix_events` first, which drops each start that is not running from `live`: Paseo's `alive` is false for an
+    agent in error, so the ended start must be found in its own table."""
+    runner, host, writes, clock = runner_of(tmp_path)
+    host.tail = lambda session: "[System Error] Not logged in\n"  # type: ignore[method-assign]
+    todo = [issue("ABC-635", area="docs")]
+    kinds = lambda events: [e.kind for e in events]  # noqa: E731
+    assert kinds(runner.plan(todo, [], dry=False)[1]) == ["started"]
+    for n, label in enumerate(("ABC-635 ·", "ABC-635 · #2"), start=1):
+        clock.now += 10
+        host.ended.add(f"s{n}")  # not alive, and the list shows it at rest
+        host.spaces = [ended_space(label)]
+        events = runner.plan(todo, [], dry=False)[1]
+        assert kinds(events) == (["started"] if n == 1 else ["no_claim"])
+    notes = [body for kind, _, body in writes.done if kind == "comment" and body.startswith("No session")]
+    assert notes == ["No session claimed this issue after 2 starts. The last agent's error: [System Error] Not logged in. "
+                     "Run owlcode check, then move the issue to Todo again."] and len(host.starts) == 2
+
+
+def test_the_start_of_a_setup_failure_is_no_try_in_the_count_from_the_run_lines(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path)
+    todo = [issue("ABC-635", area="docs")]
+    runner.start_round(todo, [], dry=False)
+    host.failed_sessions.add("s1")  # the agent is in error before its claim: a halt, and its try is not counted
+    clock.now += 10
+    runner.setup_failure_events(todo)
+    assert runner.halt.cause and runner.discounted == {"ABC-635": 1}
+    lines = [start_comment(clock.now - 600, "20261102T095000Z-mini"), start_comment(clock.now - 300, "20261102T095500Z-mini")]
+    made_in_todo = lambda key, state: None  # noqa: E731  (no move led to Todo: every line counts)
+    assert runner.start_count(dict(todo[0], comments=lines), made_in_todo) == 1 and runner.start_count(todo[0]) == 0
+    assert runner.start_count(dict(todo[0], comments=lines[:1])) == 0
+
+
+def test_a_failed_history_read_and_a_failed_tail_leave_the_count_and_the_note_standing(tmp_path: Path) -> None:
+    clock = Clock()
+    host, writes = FakeHost(), FakeWrites()
+    lines = [start_comment(clock.now - 900, "20261102T094500Z-mini"), start_comment(clock.now - 600, "20261102T095000Z-mini")]
+    todo = dict(issue("ABC-635", area="docs"), comments=lines)
+    runner = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
+    reads: list[str] = []
+
+    def broken(key: str, state: str) -> float | None:
+        reads.append(key)
+        raise RuntimeError("Linear did not answer")
+
+    # a failed read counts only this process's own starts: the lines may be of earlier stays
+    assert runner.start_count(todo, broken) == 0 and runner.start_count(todo, broken) == 0 and reads == ["ABC-635"]  # an hour of backoff
+    clock.now += 3601
+    assert runner.start_count(todo, lambda key, state: clock.now - 10) == 0  # read again after the hour
+    # a start that the list finds only by its workspace id, and a tail that cannot be read
+    host.tail = lambda session: (_ for _ in ()).throw(RuntimeError("no pane"))  # type: ignore[method-assign]
+    other = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
+    other.start_round([issue("ABC-7", area="docs")], [], dry=False)
+    host.spaces = [{"workspace_id": "s1", "label": "unrelated", "agent_status": "done"}]
+    assert other.start_round([issue("ABC-7", area="docs")], [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium)"]
+    assert other.errors == {"ABC-7": ""}
+
+
+def test_a_label_that_two_workspaces_hold_does_not_end_a_fresh_start(tmp_path: Path) -> None:
+    """A restart numbers the labels again: an older workspace at rest with the label of the new start is no sign for it."""
+    runner, host, _, clock = runner_of(tmp_path)
+    todo = [issue("ABC-635", area="docs")]
+    runner.start_round(todo, [], dry=False)
+    clock.now += 10
+    host.spaces = [ended_space("ABC-635 ·"), dict(ended_space("ABC-635 ·"), workspace_id="other")]
+    assert runner.start_round(todo, [], dry=False) == [] and len(host.starts) == 1
+
+
+def test_a_host_name_that_the_token_changes_is_still_the_service_s_own() -> None:
+    runner = orch.Runner(CFG, FakeHost(), None, Clock())
+    runner.host_name = "mac_mini"
+    assert runner.own_token(orch.start_token(T0, "mac_mini")) and orch.start_token(T0, "mac_mini").endswith("-mac-mini")
+    assert not runner.own_token(orch.start_token(T0, "other-mac_mini"))
 
 
 def test_the_plan_names_a_wait_for_a_slot_and_a_start_never_claimed(tmp_path: Path) -> None:
@@ -2682,17 +3142,16 @@ def test_the_plan_names_a_wait_for_a_slot_and_a_start_never_claimed(tmp_path: Pa
         host.ended.add(f"s{len(host.starts)}")
         clock.now += 121
     plan, _ = runner.plan(todo, [], dry=True)
-    assert plan["other_waits"][0] == {"key": "ABC-635", "reason": "started twice and never claimed: read its last session; to "
-                                                                  "start it again, run `owlcode restart` or move it "
-                                                                  "out of Todo and back"}
+    assert {"key": "ABC-635", "pr": None, "reason": "no session claimed it after 2 starts"} in plan["yours"]
+    assert "ABC-635" not in [w["key"] for w in plan["other_waits"]]
     # a wait for a slot: in its Area's queue (the round's line has the count), or in the other waits with no Area
     issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-635", area="docs"), issue("ABC-636", area="docs")]
-    plan, _ = plan_of(tmp_path, issues, [], max_runs=1)
+    plan, _ = plan_of(tmp_path, issues, [], max_runs=1, busy=("ABC-5",))
     assert plan["other_waits"] == [] and plan["building"] == 1
     assert [(q["area"], [i["key"] for i in q["queue"]], q["next"]) for q in plan["areas"]] == [
         ("backend", [], None), ("docs", ["ABC-635", "ABC-636"], "ABC-635")]
     assert "docs     ▸ ABC-635, ABC-636" in orch.plan_text(plan, [])
-    plan, _ = plan_of(tmp_path, [issue("ABC-5", state="In Progress"), issue("ABC-635")], [], max_runs=1, distinct_areas=False)
+    plan, _ = plan_of(tmp_path, [issue("ABC-5", state="In Progress"), issue("ABC-635")], [], max_runs=1, distinct_areas=False, busy=("ABC-5",))
     assert plan["other_waits"] == [{"key": "ABC-635", "reason": "no free slot"}]
 
 
@@ -2845,6 +3304,7 @@ def test_the_queue_is_one_comment_edited_in_place(tmp_path: Path) -> None:
     assert body.startswith("Orchestrator queue at 2026-11-02T10:00:00Z.")
     assert orch.block_lines(body) == ["build 0/2 · review 0 · you 0", "docs  ABC-2 (starting) ▸ ABC-3"]
     clock.now += 5 * 60
+    working(runner.host, "ABC-2")
     queue_round(runner, [issue("ABC-2", state="In Progress", area="docs"), issue("ABC-3", area="docs")])
     assert fake.calls[2:] == [("update", "c1")] and len(fake.held) == 1  # the same comment, never a second one
     assert orch.block_lines(fake.held[0][1]) == ["build 1/2 · review 0 · you 0", "docs  ABC-2 ▸ ABC-3"]
@@ -4274,30 +4734,32 @@ def test_a_busy_session_gets_no_message_and_the_next_round_tries_again(tmp_path:
     assert len(host.wakes) == 1
 
 
-def test_a_session_that_was_busy_until_the_wait_ended_gets_a_new_session_and_no_wake(tmp_path: Path) -> None:
-    """A round that wakes the old session never also starts a new one for the same event."""
+def test_a_session_that_turns_idle_after_the_wait_is_woken_and_a_new_session_starts_only_when_the_wake_took_no_fix(tmp_path: Path) -> None:
+    """OWL-136: the wake goes out at any round while the fix waits. A round that wakes starts nothing, and no new session
+    starts for `claim_grace_seconds` after the wake."""
     runner, host, _, clock = runner_of(tmp_path)
     host.wakeable = True
     issues, prs = [waiting_issue()], [pr(7, "abc-7-x", reviews=ASKED)]
-    for later in (60, 120, 240):
+    for later in (60, 120, 240, 299, 300, 3000):
         clock.now = T0 + later
         idle_host(host, status="working")
         assert runner.fix_round(issues, prs, dry=False) == []
-    idle_host(host)  # the turn ended just as the wait did
-    clock.now = T0 + 300
+    assert host.wakes == [] and host.starts == []  # busy at every round, so nothing woke, started or escalated
+    idle_host(host)  # the turn ended, long after the wait
+    clock.now = T0 + 3060
+    assert runner.fix_round(issues, prs, dry=False) == ["woke the session of ABC-7 (changes requested)"]
+    assert host.starts == []
+    clock.now = T0 + 3060 + CFG.claim_grace_seconds - 1  # the woken session may not show busy yet
+    assert runner.fix_round(issues, prs, dry=False) == [] and host.starts == []
+    assert runner.fix_waits == {"ABC-7": orch.BUSY_WAIT}
+    clock.now = T0 + 3060 + CFG.claim_grace_seconds  # idle still, no draft mark: the new session, as before
     assert runner.fix_round(issues, prs, dry=False) == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]
-    assert host.wakes == [] and len(host.starts) == 1
-    # a restart that lost the memory of the wake does not wake after the wait either
-    runner, host, _, clock = runner_of(tmp_path)
-    host.wakeable = True
-    idle_host(host)
-    clock.now = T0 + 400
-    assert runner.fix_round(issues, prs, dry=False)[0].startswith("started a fix session") and host.wakes == []
-    # a dry run neither: it says `would start a fix session` only
+    assert len(host.wakes) == 1 and len(host.starts) == 1
+    # a dry run says `would wake` for the idle session and starts nothing
     runner, host, _, clock = runner_of(tmp_path)
     idle_host(host)
     clock.now = T0 + 300
-    assert [e.kind for e in runner.plan(issues, prs, dry=True)[1]] == ["would_start_fix"]
+    assert [e.kind for e in runner.plan(issues, prs, dry=True)[1]] == ["would_wake"]
 
 
 def test_no_wake_when_the_host_list_cannot_be_read(tmp_path: Path) -> None:
@@ -4720,6 +5182,8 @@ def test_a_fix_session_started_before_a_pause_has_its_wait_from_the_resume(tmp_p
     host.wakeable = True
     idle_host(host)
     issues, prs = [waiting_issue()], [pr(7, "abc-7-x", reviews=ASKED)]
+    clock.now = T0 + 60
+    assert [e.kind for e in runner.plan(issues, prs, dry=False)[1]] == ["woke"]  # the one wake of the event
     clock.now = T0 + 300
     assert [e.kind for e in runner.plan(issues, prs, dry=False)[1]] == ["started_fix"]
     host.pause = ("ABC-9", "the usage limit")
@@ -4728,7 +5192,7 @@ def test_a_fix_session_started_before_a_pause_has_its_wait_from_the_resume(tmp_p
     host.pause = None
     clock.now = T0 + 3600
     assert [e.kind for e in runner.plan(issues, prs, dry=False)[1]] == ["resumed"]
-    assert host.wakes == [] and not any(c for c in writes.done if "escalat" in str(c).lower())
+    assert len(host.wakes) == 1 and not any(c for c in writes.done if "escalat" in str(c).lower())  # the wake of T0 + 60 only
     clock.now = T0 + 3900
     events = runner.plan(issues, prs, dry=False)[1]
     assert [e.kind for e in events] == ["escalated"]
@@ -7234,6 +7698,36 @@ def test_a_new_stay_in_decide_gets_one_decider_with_its_line_first_and_no_second
     assert runner.decide_events([in_decide()], False, stay) == [] and len(host.starts) == 1
 
 
+@pytest.mark.parametrize("why", ["refused", "unknown", "edit fails"])
+def test_a_refused_decider_start_retires_its_line_and_frees_the_stay_else_the_hold_stays(tmp_path: Path, why: str) -> None:
+    runner, host, writes, clock = decider_runner(tmp_path)
+    writes.fail_retire = why == "edit fails"
+    error = orch.LaunchUnknown(lambda: None) if why == "unknown" else RuntimeError("herdr start failed: no session created")
+
+    def refuse(label: str, command: str, cwd: str) -> str:
+        raise error
+    start, host.start = host.start, refuse  # type: ignore[method-assign]
+    assert [e.kind for e in runner.decide_events([in_decide()], False, stay)] == ["halted"]
+    token = orch.start_token(T0, runner.host_name)
+    assert writes.retired == ([("ABC-5", token)] if why == "refused" else [])
+    runner.halt.cause = None  # the halt ended
+    host.start = start  # type: ignore[method-assign]
+    clock.now += 60
+    line = next(body for kind, _, body in writes.done if kind == "comment")
+    # Linear shows the line as the edit left it; with no edit it still starts with `Decider:`
+    shown = orch.retired_line(line, token) if why == "refused" else line
+    again = runner.decide_events([in_decide("ABC-5", {"body": shown, "created": stamp(clock.now - 60)})], False, stay)
+    assert [e.kind for e in again] == (["started_decider"] if why == "refused" else [])
+    # a restarted service has no memory of the token: the edited line alone holds no stay
+    assert (orch.decider_said(in_decide("ABC-5", {"body": shown, "created": stamp(T0)})) is None) == (why == "refused")
+
+
+def test_the_refused_line_is_no_decider_line_and_only_the_start_s_own_line_is_retired() -> None:
+    line = orch.decider_line("claude-opus-5-5", "high", "20261206T100000Z-mini")
+    assert orch.retired_line(line, "20261206T100000Z-mini") == "Decider start refused: claude-opus-5-5, effort high (start 20261206T100000Z-mini)"
+    assert orch.retired_line(line, "20261206T100001Z-mini") is None and orch.retired_line("Run: x (start 20261206T100000Z-mini)", "20261206T100000Z-mini") is None
+
+
 @pytest.mark.parametrize("body", ["Decider: claude-opus-5-5, effort high (start 20261102T095000Z-mini)",  # this service before a restart
                                   "Decider: gpt-6.1-sol, effort high (start 20261102T095900Z-other)",  # another orchestrator
                                   "Decider: claude-opus-5-5, effort high"])  # a session that the owner started by hand
@@ -7294,7 +7788,7 @@ def test_a_dry_run_writes_no_decider_line_and_starts_nothing(tmp_path: Path) -> 
     assert runner.decide_events([in_decide()], True, stay) != []  # a dry run keeps no start: it says it again
 
 
-def test_a_failed_line_starts_no_session_and_a_failed_start_keeps_the_stay_s_line(tmp_path: Path) -> None:
+def test_a_failed_line_starts_no_session_and_a_refused_start_frees_the_stay(tmp_path: Path) -> None:
     runner, host, writes, clock = decider_runner(tmp_path)
     writes.fail = True
     assert [e.kind for e in runner.decide_events([in_decide()], False, stay)] == ["decider_line_failed"] and host.starts == []
@@ -7304,11 +7798,12 @@ def test_a_failed_line_starts_no_session_and_a_failed_start_keeps_the_stay_s_lin
     events = runner.decide_events([in_decide()], False, stay)
     assert [e.kind for e in events] == ["halted"] and runner.halt.cause is not None and len(writes.done) == 1
     runner.halt = orch.Halt()
-    assert runner.decide_events([in_decide()], False, stay) == []  # the line holds the stay: the issue waits for the owner
+    assert [e.kind for e in runner.decide_events([in_decide()], False, stay)] == ["halted"]  # a refusal frees the stay: it tries again
 
 
 def test_a_decider_takes_no_slot_so_full_slots_still_start_it_and_the_plan_shows_it_deciding(tmp_path: Path) -> None:
     runner, host, _, _ = decider_runner(tmp_path)  # max_runs 2
+    working(host, "ABC-1", "ABC-2")
     issues = [issue("ABC-1", state="In Progress"), issue("ABC-2", state="In Progress"), in_decide()]
     plan, events = runner.plan(issues, [], False, entered=stay)
     assert "started_decider" in [e.kind for e in events] and plan["building"] == 2 and plan["max_runs"] == 2
@@ -7437,3 +7932,186 @@ def test_a_failed_close_of_a_decider_s_session_says_so_once_and_waits_an_hour(tm
     assert runner.close_events([issue("ABC-5")], False, None) == [] and host.closed == []  # no new try within the hour
     clock.now += HOUR
     assert [e.kind for e in runner.close_events([issue("ABC-5")], False, None)] == ["closed"] and host.closed == ["w9"]
+
+
+# The owner's notice (OWL-141): `notify_command`, with fakes for the command and for the thread that runs it.
+
+
+def notifier_of(commands: list[tuple[list[str], str, dict[str, str]]], code: int = 0, dry: bool = False, at: float = T0 - 3600) -> orch.Notifier:
+    def run(argv: Sequence[str], text: str, env: Mapping[str, str], timeout: float) -> int:
+        commands.append((list(argv), text, dict(env)))
+        return code
+
+    log: list[str] = []
+    notifier = orch.Notifier("/Users/me/bin/notify --quiet", log.append, dry, run=run, spawn=lambda work: work(), clock=lambda: at)
+    notifier.log = log  # type: ignore[attr-defined]
+    notifier.daily_on = datetime.fromtimestamp(T0).astimezone().strftime("%Y-%m-%d")  # the daily step has its own test
+    return notifier
+
+
+def owner_round(tmp_path: Path, notifier: orch.Notifier | None, issues: list[dict[str, Any]], prs: list[dict[str, Any]], clock_at: float = T0,
+                dry: bool = False) -> list[str]:
+    runner, _, _, clock = runner_of(tmp_path)
+    clock.now = clock_at
+    out: list[str] = []
+    orch.round_all([orch.Team(runner.cfg, orch.Reads(lambda: issues, lambda: prs), runner)], out.append, dry=dry, notify=notifier)
+    return out
+
+
+def escalated_issue() -> dict[str, Any]:
+    return dict(issue("ABC-9", state="Escalated", area="docs"), url="https://linear.app/acme/issue/ABC-9", updated="2026-11-02T09:20:00Z")
+
+
+def test_an_item_that_enters_yours_sends_one_line_and_the_same_item_sends_no_second_line(tmp_path: Path) -> None:
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands)
+    owner_round(tmp_path, notifier, [escalated_issue()], [])
+    assert [(argv, text) for argv, text, _ in commands] == [
+        (["/Users/me/bin/notify", "--quiet"], "ABC-9 waits on you: a question on the issue. https://linear.app/acme/issue/ABC-9\n")]
+    owner_round(tmp_path, notifier, [escalated_issue()], [], T0 + 60)
+    assert len(commands) == 1, "the same item and cause: no second line"
+    owner_round(tmp_path, notifier, [], [], T0 + 120)  # it leaves ...
+    owner_round(tmp_path, notifier, [escalated_issue()], [], T0 + 180)  # ... and comes back
+    assert len(commands) == 2
+
+
+def test_a_pull_request_that_waits_on_the_owner_has_its_age_and_its_link() -> None:
+    cfg = EXAMPLE
+    plan = {"yours": [{"key": "ABC-7", "pr": 70, "reason": "code owner's file: merge it."}],
+            "prs": [{"key": "ABC-7", "number": 70, "state": "owner", "reason": "x", "since": "2026-11-02T09:57:00Z"}]}
+    [item] = orch.wait_items(plan, [issue("ABC-7")], cfg, T0)
+    assert orch.wait_line(item) == f"ABC-7 #70 waits on you, 3 min: code owner's file: merge it. https://github.com/{cfg.repo}/pull/70"
+    assert [orch.age_text(s) for s in (0, 59 * 60, 3 * 3600, 47 * 3600, 49 * 3600)] == ["0 min", "59 min", "3 h", "47 h", "2 d"]
+
+
+@pytest.mark.parametrize(("code", "timeout", "failure"), [(1, False, "notify failed: exit 1"), (0, True, "notify failed: timed out after 10 s")])
+def test_a_command_that_fails_or_runs_too_long_is_logged_and_stops_nothing(tmp_path: Path, code: int, timeout: bool, failure: str) -> None:
+    def run(argv: Sequence[str], text: str, env: Mapping[str, str], limit: float) -> int:
+        if timeout:
+            raise subprocess.TimeoutExpired(argv, limit)
+        return code
+
+    seen: list[str] = []
+    notifier = orch.Notifier("notify", seen.append, run=run, spawn=lambda work: work(), clock=lambda: T0 - 3600)
+    notifier.daily_on = datetime.fromtimestamp(T0).astimezone().strftime("%Y-%m-%d")  # no daily line: the zone plays no part
+    out = owner_round(tmp_path, notifier, [escalated_issue()], [])
+    assert seen == [failure] and any("plan" in line or "ABC-9" in line for line in out), "the round went on and printed its plan"
+    assert orch.notify_one("notify", "x", lambda *_: (_ for _ in ()).throw(FileNotFoundError())) == "notify failed: FileNotFoundError"
+
+
+def test_a_halt_sends_its_begin_and_its_end_and_the_owners_pause_sends_none() -> None:
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands)
+    notifier.halt_step("the keychain of acme-orch is locked: run owlcode check", False, T0)
+    notifier.halt_step("the keychain of acme-orch is locked: run owlcode check", False, T0 + 60)
+    notifier.halt_step(None, False, T0 + 12 * 60)
+    notifier.halt_step("paused by the owner", True, T0 + 13 * 60)
+    notifier.halt_step(None, True, T0 + 14 * 60)
+    assert [text for _, text, _ in commands] == ["halted: the keychain of acme-orch is locked: run owlcode check\n",
+                                                 "resumed: the halt cleared after 12 min\n"]
+    notifier.halt_step("the host is down", False, T0 + 20 * 60)  # a halt, then the owner's pause that replaces it, then the pause ends
+    notifier.halt_step("paused by the owner", True, T0 + 21 * 60)
+    notifier.halt_step(None, False, T0 + 22 * 60)
+    assert [text for _, text, _ in commands][2:] == ["halted: the host is down\n"], "no false `resumed` after the pause"
+
+
+def test_a_failed_start_of_the_daemon_sends_its_halt_line_and_the_switch_sends_none(tmp_path: Path) -> None:
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands)
+    runner, _, _, _ = runner_of(tmp_path)
+    teams = [orch.Team(runner.cfg, orch.Reads(list, list), runner)]
+    broken = FakeDaemon(("claude",), (), agents=0)
+    broken.start_error = "a key is not in the Keychain"
+    orch.round_all(teams, lambda _: None, dry=False, daemon=broken, notify=notifier)
+    assert [text for _, text, _ in commands] == ["halted: Paseo daemon not started on claude: a key is not in the Keychain\n"]
+    commands.clear()
+    other = notifier_of(commands)
+    runner2, _, _, _ = runner_of(tmp_path)
+    switching = FakeDaemon(("claude",), ("pi-lithosai",), agents=2)  # the owner's switch waits for its agents: no line
+    orch.round_all([orch.Team(runner2.cfg, orch.Reads(list, list), runner2)], lambda _: None, dry=False, daemon=switching, notify=other)
+    assert runner2.halt.cause and runner2.halt.cause.startswith("switching to ") and commands == []
+
+
+def test_main_wires_the_notice_the_check_line_and_the_test_command(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    path = config_with(tmp_path)
+    path.write_text(path.read_text().replace("\nsession_host", '\nnotify_command = "/Users/me/bin/notify"\nsession_host', 1))
+    log = tmp_path / "log"
+    assert orch.main(["--config", str(path), "--once", "--dry-run", "--log", str(log)], reads_of([escalated_issue()], []), host=FakeHost()) == 0
+    assert "notify (dry run): ABC-9 waits on you: a question on the issue" in log.read_text()
+    said: list[str] = []
+    cfg = orch.load_config(path)
+    probes = orch.Probes(environ={"LINEAR_API_KEY": "x"}, linear=lambda: None, github=lambda: None, log=lambda: "", sessions=list,
+                         installed=lambda: (None, []), state=lambda: None, run_started=lambda key: None)
+    orch.run_check(cfg, probes, said.append)
+    assert "ok   notify: the command is set" in said
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(orch, "notify_one", lambda command, line, run: sent.append((command, line)))
+    assert orch.main(["--config", str(path), "--notify-test"]) == 0
+    assert sent == [("/Users/me/bin/notify", orch.NOTIFY_TEST_LINE)] and "notify: the command took the test line" in capsys.readouterr().out
+
+
+def test_the_daily_line_goes_out_once_a_day_from_nine_and_only_when_something_waits() -> None:
+    def local(day: int, hour: int) -> float:  # the process's own time zone: the test never changes it
+        return datetime(2026, 11, day, hour, 0).astimezone().timestamp()
+
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands, at=local(2, 8))  # started at 08:00
+    notifier.daily_on = None
+    plans = [{"hands_off": 1, "building": 3}]
+    notifier.daily_step(plans, local(2, 8))  # before 09:00: nothing
+    assert commands == []
+    notifier.daily_step(plans, local(2, 9))  # nothing waits but one hands-off: sends
+    assert [text for _, text, _ in commands] == ["daily: 0 wait on you, 1 hands-off, 3 runs building\n"]
+    notifier.daily_step(plans, local(2, 15))
+    assert len(commands) == 1, "once a day"
+    notifier.items["ABC"] = [{"key": "ABC-7", "age": 3 * 3600}, {"key": "ABC-9", "age": 40 * 60}]
+    notifier.daily_step(plans, local(3, 9))
+    assert commands[-1][1] == "daily: 2 wait on you (ABC-7 3 h, ABC-9 40 min), 1 hands-off, 3 runs building\n"
+    notifier.items.clear()
+    notifier.daily_step([{"hands_off": 0}], local(4, 9))
+    assert len(commands) == 2, "nothing waits: no line"
+    late = orch.Notifier("n", lambda _: None, clock=lambda: local(6, 10))  # started at 10:00: no late line for that day
+    assert late.daily_on == "2026-11-06"
+
+
+def test_a_dry_run_prints_the_line_and_runs_nothing(tmp_path: Path) -> None:
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands, dry=True)
+    owner_round(tmp_path, notifier, [escalated_issue()], [], dry=True)
+    assert commands == []
+    assert notifier.log == ["notify (dry run): ABC-9 waits on you: a question on the issue. https://linear.app/acme/issue/ABC-9"]  # type: ignore[attr-defined]
+
+
+def test_the_command_gets_an_environment_with_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in {"LINEAR_API_KEY": "k", "GH_TOKEN": "t", "PATH": "/bin", "HOME": "/h", "USER": "u", "LANG": "C", "TMPDIR": "/t"}.items():
+        monkeypatch.setenv(name, value)
+    seen: list[Mapping[str, str]] = []
+    assert orch.notify_one("notify", "x", lambda argv, text, env, limit: seen.append(env) or 0) is None
+    assert seen == [{"PATH": "/bin", "HOME": "/h", "USER": "u", "LANG": "C", "TMPDIR": "/t"}]
+
+
+def test_the_key_is_optional_one_line_and_checked_and_tested(tmp_path: Path) -> None:
+    assert orch.load_config(config_with(tmp_path)).notify_command == ""
+    assert orch.check_notify(EXAMPLE) == (orch.OK, "notify: off (no notify_command)")
+    path = config_with(tmp_path)
+    path.write_text(path.read_text().replace("\nsession_host", '\nnotify_command = "/Users/me/bin/notify"\nsession_host', 1))
+    cfg = orch.load_config(path)
+    assert cfg.notify_command == "/Users/me/bin/notify" and orch.check_notify(cfg) == (orch.OK, "notify: the command is set")
+    path.write_text(path.read_text().replace('"/Users/me/bin/notify"', '"/Users/me/bin/notify \\"x"'))
+    with pytest.raises(orch.ConfigError, match="notify_command must be one command line"):
+        orch.load_config(path)
+    lines: list[str] = []
+    assert orch.notify_test(EXAMPLE, lines.append) == 1 and lines == ["notify: off (no notify_command)"]
+    sent: list[str] = []
+    assert orch.notify_test(cfg, lines.append, lambda argv, text, env, limit: sent.append(text) or 0) == 0 and sent == [orch.NOTIFY_TEST_LINE + "\n"]
+
+
+def test_the_halt_banner_names_owlcode_up_for_a_cause_that_a_restart_of_the_mac_leaves() -> None:
+    """OWL-139: a locked keychain or a daemon that did not start is cleared by `owlcode up`; another cause is not."""
+    for cause in ("the agent's keychain is locked", "Paseo daemon not started on pi: Tailscale is not connected"):
+        assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}: run owlcode up"]
+    cause = "Paseo daemon not started on claude: a key is not in the Keychain"  # an unlock does not add a key
+    assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}"]
+    assert orch.halt_banner({"halted": "model not found"}) == ["halted: model not found"]
+    assert orch.halt_banner({}) == []

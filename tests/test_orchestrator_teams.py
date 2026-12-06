@@ -178,9 +178,50 @@ def test_max_runs_is_one_number_for_all_teams(tmp_path: Path) -> None:
 def test_the_slot_of_a_run_in_one_team_stops_a_start_in_the_other_in_a_later_round(tmp_path: Path) -> None:
     cfg = dataclasses.replace(config(tmp_path), max_runs=1, dry_run=False)
     host = Host()
+    host.spaces = [{"workspace_id": "w1", "label": "ABC-1 ·", "agent_status": "working"}]
     teams = teams_of(cfg, host, {"ABC": [issue("ABC-1", "In Progress")], "XYZ": [issue("XYZ-1")]}, Writes().writes())
     orch.round_all(teams, dry=False)
     assert host.starts == []
+
+
+def test_a_team_whose_rounds_fail_holds_only_its_working_sessions_for_the_other_team(tmp_path: Path) -> None:
+    """OWL-134: on 2026-12-04 one team's rounds failed, its last plan stayed, and the other team started nothing for 21 hours."""
+    cfg = dataclasses.replace(config(tmp_path), max_runs=2, dry_run=False)
+    host, now = Host(), [1_000_000.0]
+    host.spaces = [{"workspace_id": "w1", "label": "ABC-1 ·", "agent_status": "working"},
+                   {"workspace_id": "w2", "label": "ABC-2 ·", "agent_status": "idle"},
+                   {"workspace_id": "w3", "label": "ABC-3 ·", "agent_status": "idle"}]
+    teams = teams_of(cfg, host, {"ABC": [issue("ABC-1", "In Progress"), issue("ABC-2", "In Progress"), issue("ABC-3", "In Review")],
+                                 "XYZ": [issue("XYZ-1")]}, Writes().writes(), clock=lambda: now[0])
+    orch.round_all(teams, dry=False)
+    assert host.starts == [] and teams[0].runner.last["building"] == 2  # ABC-1 is busy and ABC-2 idle for 0 min: both hold a slot; ABC-3 is in review
+
+    def boom() -> list[dict[str, Any]]:
+        raise RuntimeError("Linear did not answer")
+    teams[0].reads = orch.Reads(issues=boom, prs=lambda: [])  # from now on ABC's rounds fail, and its last plan says `building` 2
+    now[0] += 300
+    assert orch.round_all(teams, dry=False) is False
+    assert host.starts == [] and teams[1].runner.elsewhere() == 2  # ABC-2 is idle for 5 minutes: it still holds its slot
+    now[0] += 301  # idle for more than 10 minutes: its slot is free, whatever the stale plan of ABC says
+    assert orch.round_all(teams, dry=False) is False
+    assert teams[0].runner.last["building"] == 2 and teams[1].runner.elsewhere() == 1
+    assert [label for label, _, _ in host.starts] == ["XYZ-1 ·"]
+
+
+def test_the_other_team_s_session_of_an_issue_in_review_or_a_start_within_the_grace_time(tmp_path: Path) -> None:
+    cfg = dataclasses.replace(config(tmp_path), max_runs=3, dry_run=False)
+    host, now = Host(), [1_000_000.0]
+    host.spaces = [{"workspace_id": "w1", "label": "ABC-1 ·", "agent_status": "idle"},
+                   {"workspace_id": "w2", "label": "ABC-2 ·", "agent_status": "idle"}]
+    teams = teams_of(cfg, host, {"ABC": [issue("ABC-1", "In Review"), issue("ABC-2", "Escalated")], "XYZ": []},
+                     Writes().writes(), clock=lambda: now[0])
+    teams[0].reads = orch.Reads(lambda: [issue("ABC-1", "In Review"), issue("ABC-2", "Todo")], lambda: [])
+    orch.round_all(teams, dry=True)
+    assert teams[1].runner.elsewhere() == 1  # ABC-1 waits for its review (its idle session holds none); ABC-2 is in Todo, its session may claim it
+    teams[0].runner.last_start["ABC-5"], teams[0].runner.live["ABC-5"] = now[0] - 30, orch.Started("s9", now[0] - 30)
+    assert teams[1].runner.elsewhere() == 2  # a start of the other team within the grace time holds one, though the list does not show it
+    now[0] += cfg.claim_grace_seconds
+    assert teams[1].runner.elsewhere() == 1
 
 
 def test_a_team_that_fails_to_read_stops_no_other_team(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -715,3 +756,22 @@ def test_the_check_leaves_the_folder_of_another_user_to_owlcode_check(tmp_path: 
     ok: Callable[[], object] = lambda: None  # noqa: E731 (a one-line stub)
     orch.run_check(config(tmp_path, ""), replace(probes, linear=ok, github=ok, others=(("XYZ", ok, ok, ""),)), lines.append)
     assert not [line for line in lines if "XYZ: run_cwd" in line]
+
+
+def test_a_host_that_lists_no_session_keeps_each_in_progress_issue_of_the_other_team_as_a_slot(tmp_path: Path) -> None:
+    """OWL-134: a plain process lists nothing, so the count of the other team is the older one: each issue in In Progress."""
+    cfg = dataclasses.replace(config(tmp_path), max_runs=3, dry_run=False)
+    plain = orch.ProcessHost(tmp_path / "logs")
+    hosts = orch.Hosts("process", plain, {}.__getitem__, None)
+    assert plain.reports_status is False and hosts.reports_status is False  # the wrapper follows the host in force
+    teams = teams_of(cfg, hosts, {"ABC": [issue("ABC-1", "In Progress"), issue("ABC-2", "In Review")], "XYZ": []}, clock=lambda: 1_000_000.0)
+    orch.round_all(teams, dry=True)
+    assert teams[1].runner.elsewhere() == 1  # ABC-1, though no session shows; ABC-2 waits for its review
+    assert teams[0].runner.held(teams[0].reads.issues(), []) == {"ABC-1": "In Progress"}
+    host = Host()  # a host that lists its sessions: the same issue holds nothing without a session
+    teams = teams_of(cfg, host, {"ABC": [issue("ABC-1", "In Progress")], "XYZ": []}, clock=lambda: 1_000_000.0)
+    orch.round_all(teams, dry=True)
+    assert teams[1].runner.elsewhere() == 0
+    host.workspaces = lambda: (_ for _ in ()).throw(RuntimeError("no list"))  # type: ignore[method-assign]
+    orch.round_all(teams, dry=True)
+    assert teams[1].runner.elsewhere() == 1  # no list this round: the older count

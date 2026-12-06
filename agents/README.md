@@ -23,6 +23,7 @@ loop's numbers ("What to measure"). A product can add its own skills.
 | File | Role | Starts when | Ends with |
 |---|---|---|---|
 | `implementer.md` | Implements one issue | The issue enters Todo with no open "blocked by", an issue in Todo loses its last open "blocked by", an issue in Todo whose only open "blocked by" enters In Review (or Approved with its pull request open) starts as a draft stack ("What can start now"), or the issue enters In Progress after a review asked for changes or a required check failed | The pull request marked ready for review and the issue in In Review, then the fix round in the same session (below) |
+| `implementer-cases.md` | The implementer's rare cases (a draft stack, a workflow patch, a split, a live step and the like) | `implementer.md` names a heading in one line where its case applies, and the run reads that heading then | |
 | `reviewer.md` | Reviews one pull request | The pull request is marked ready for review (`.github/workflows/claude-code-review.yml`), or `carry` starts it after a real commit that follows the approved one (a conflict resolved by hand too), from `carry` or, for a push while the review ran, from `report` (round 1): never on any other push, and never after an automatic merge of main | One formal review on the pull request, approve or request changes, the verdict in its body; the workflow reports it as the check `verdict` |
 | `verdict.schema.json` | The reviewer's verdict | | |
 | `decider.md` | Answers the open choice of one issue in Decide, or writes a recommendation for the owner; it changes no file | The orchestrator starts one session for each stay of an issue in Decide when the profile in force has a `decide` cell (orchestrator/README.md "The decider"); the owner can run `/decide KEY` (the skill `decide`) by hand | One comment on the issue: `Decider's answer, DATE: ...` with the label `decided` and the move to Todo, when the choice passes the brief's three tests and is on no item of its list; else `For the owner, DATE: ...`, and the issue stays in Decide |
@@ -223,7 +224,7 @@ group Area (`backend`, `frontend`, `workflow`, `infra`, `orchestrator`, `docs`, 
 of any Area that needs a file under `.github/workflows/` says so under "Needs the owner": planner.md "The issue"), and the two difficulty labels
 `needs-judgment` and `intricate` (an issue that becomes a pull request carries both, one or neither, by the
 rubric of planner.md "The issue"; the orchestrator chooses a run's model and effort level by them; an implementer
-adds a missing one before its first push, never removes one: implementer.md "While you work"). A task the
+adds a missing one before its first push, never removes one: implementer-cases.md "Harder than its labels"). A task the
 implementer found on the way carries its Area label, and `fast-lane` when it took the fast lane: its first line says
 `Found in ABC-12` (a product's run that files in the loop's team writes `From: a product's run, DATE` instead: planner.md "The issue"). A work issue never holds an open choice (the owner's call, 2026-11-23): the planner asks
 the owner in the session before it files (planner.md "Before you write" step 3), and an agent with no person there
@@ -280,12 +281,12 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 | Triage | Backlog | The owner | The owner parks the issue: it waits for a condition or for an open blocker |
 | Backlog | Todo | The owner | The condition holds, or the last blocker closed |
 | Todo | In Progress | The implementer | At its start, before the first change: the move claims the issue, so no second run takes it (Linear's "Draft PR" automation moves it too, later). Before the move, the orchestrator's run line with its start token holds the issue for 10 minutes against every other starter ("Until then the claims have windows") |
-| In Progress | Todo | The implementer | It found a task that must come first (the issue is now blocked by it; not for a change of the loop's files, which goes to Backlog: "Setting up a product"), or its base is on another issue's open pull request (the run linked the issue as blocked by that issue: implementer.md "While you work"), or it is a draft stack whose blocker went to Decide, Escalated or Canceled (implementer.md "A draft stack"), or the issue is harder than its difficulty labels say and it added the missing label before its first push (implementer.md "While you work") |
+| In Progress | Todo | The implementer | It found a task that must come first (the issue is now blocked by it; not for a change of the loop's files, which goes to Backlog: "Setting up a product"), or its base is on another issue's open pull request (the run linked the issue as blocked by that issue: implementer-cases.md "A task that must come first"), or it is a draft stack whose blocker went to Decide, Escalated or Canceled (implementer-cases.md "A draft stack"), or the issue is harder than its difficulty labels say and it added the missing label before its first push (implementer-cases.md "Harder than its labels") |
 | In Progress | Backlog | The implementer | A flake issue whose test the hunt cannot make fail again: the trigger line and one comment on what it tried ("A flake that did not repeat"); or a product's issue that needs a change of the loop's files first, with the trigger line of "Setting up a product" |
 | In Progress | In Review | Linear, on the ready mark | The pull request is marked ready for review: always the implementer's last step before the review, after every fix is pushed (Linear's "PR opened" automation; the implementer moves it itself when that did not fire) |
 | In Review | In Progress | The reviewer | The verdict is `request-changes` |
 | Approved or Escalated | In Progress | The workflow `gates-failed` | The review approved the head (the check `verdict` passed), but a required gate of that head ended with no pass: it failed, was cancelled or timed out, or was skipped (GitHub counts a skipped required check as passed, so a gate job never skips as a whole: "The guards"). The check `verdict` holds only the review, so the approve stands and the ruleset holds the red gate. Nobody watches the pull request after its approve, so the workflow comments once for the head with verdict.py's `FAILED_GATES` words and the head's hash, takes the label `escalated` off a pull request that waited for the owner's merge, and moves the issue. It starts on the end of a gates run that did not pass and on the end of a review, and reads every open pull request: the approve and the failed gate come in any order. A merged or closed pull request keeps its issue |
-| In Progress or Escalated | Approved | The workflow `verdict-rerun`, on the owner's rerun or on the rerun of `gates-retry` | The implementer moved the issue to Escalated and waited (`implementer.md` "When a review asks for changes"), or the owner reran the gates before an implementer run escalated it (the issue is still in In Progress). The owner reran the failed gates and they passed on the same head that the reviewer approved, and the last comment that starts the rounds again is the failed gates' one (`gates-failed`'s: the check `verdict` itself holds only the review, so it passed already, and the workflow writes it again). The rerun is the owner's answer (or `gates-retry`'s rerun of a setup failure or of a `web` job with only flaky tests, which needs no answer), which the workflow carries to Linear, like `owner-approved`: the job takes the label `escalated` off the pull request, writes the check `verdict` from that approve, with no new review and no new round, moves the issue to Approved and turns on auto-merge (a code owner's file: the same, when the owner's label `owner-approved` stands; else no auto-merge, the label `escalated` goes on, and the issue goes to Escalated or stays there for the owner's merge, as `report` does). The label stands when GitHub's issue events show its last event is `labeled` by the repository owner and newer than the first gates run of the head: never a review's or a comment's text (verdict.py `labeled`). The workflow exists only once its file `.github/workflows/verdict-rerun.yml` is on main (the implementer's app cannot push a workflow); before that, this row does not happen (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
+| In Progress or Escalated | Approved | The workflow `verdict-rerun`, on the owner's rerun or on the rerun of `gates-retry` | The implementer moved the issue to Escalated and waited (`implementer-cases.md` "Failed gates on an approved head"), or the owner reran the gates before an implementer run escalated it (the issue is still in In Progress). The owner reran the failed gates and they passed on the same head that the reviewer approved, and the last comment that starts the rounds again is the failed gates' one (`gates-failed`'s: the check `verdict` itself holds only the review, so it passed already, and the workflow writes it again). The rerun is the owner's answer (or `gates-retry`'s rerun of a setup failure or of a `web` job with only flaky tests, which needs no answer), which the workflow carries to Linear, like `owner-approved`: the job takes the label `escalated` off the pull request, writes the check `verdict` from that approve, with no new review and no new round, moves the issue to Approved and turns on auto-merge (a code owner's file: the same, when the owner's label `owner-approved` stands; else no auto-merge, the label `escalated` goes on, and the issue goes to Escalated or stays there for the owner's merge, as `report` does). The label stands when GitHub's issue events show its last event is `labeled` by the repository owner and newer than the first gates run of the head: never a review's or a comment's text (verdict.py `labeled`). The workflow exists only once its file `.github/workflows/verdict-rerun.yml` is on main (the implementer's app cannot push a workflow); before that, this row does not happen (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
 | In Review | Approved | The reviewer | The verdict is `approve` (with the `gates` workflow off, the gates it ran are green: below) |
 | In Review | Decide | The reviewer | The verdict is `needs-decision`, also for a clean review when the issue's "Needs the owner" names a step before the merge that is not done yet (a check of the result, never a choice; after `owner-approved` or the owner's comment, a new round 1 gives its normal verdict; the review workflow adds the label `decide`) |
 | Approved | Escalated | The review workflow | The approved pull request changes a code owner's file: it gets no auto-merge and waits for the owner's merge on GitHub (the workflow adds the label `escalated`) |
@@ -565,8 +566,8 @@ What keeps an agent from merging its own work, or from changing the rules that w
   they merge on the verdict. A new file in `agents/`, `.claude/`, `.agents/` or `.pi/` is the owner's until CODEOWNERS says otherwise. A pull request that touches one needs the owner's review
   (the workflow `branch-update` sends a conflict with main back to its session while it waits: "The loop" step 5),
   not the reviewer app's: the owner merges it, or adds the label `owner-approved`. An issue that needs a file under
-  `.github/workflows/` goes to Escalated with the run's patch of that file (implementer.md step 6). The workflow's prose
-  (`agents/README.md`, `implementer.md`, `planner.md`) and
+  `.github/workflows/` goes to Escalated with the run's patch of that file (implementer-cases.md "A workflow patch"). The workflow's prose
+  (`agents/README.md`, `implementer.md`, `implementer-cases.md`, `planner.md`) and
   DECISIONS.md check nothing and run nowhere: they merge on the verdict (the owner's call, 2026-10-28: 4 of the
   10 pull requests the owner merged by hand that night changed no guard). `limits.toml` is the owner's only when a change alters or removes the value of a key, or
   adds a key of the owner's list in `.github/verdict.py` (`OWNER_LIMITS` and `OWNER_LIMIT_PREFIXES`: the money, plan and
@@ -732,14 +733,14 @@ follow-up of a pull request that was closed with no merge starts too. An issue w
 resumes like any other, on the implementer app's token (the owner's call, 2026-11-16: 43 of the 80 `workflow`
 pull requests merged from 2026-10-26 changed no file under `.github/workflows/`). The app has no Workflows permission
 ("The guards"): a run that needs such a file does the rest, writes the file's change as a patch on its pull request, and
-escalates (implementer.md step 6); the owner's label `apply-workflow-patch` applies the patch (the workflow of that name, main's script `.github/apply_workflow_patch.py`, the secret `WORKFLOW_PUSH_TOKEN`), and then marks the pull request ready with the implementer app's token, so the review starts with no second step of the owner. An issue in In Progress can resume when its pull request is ready for review (not in draft) and its
+escalates (implementer-cases.md "A workflow patch"); the owner's label `apply-workflow-patch` applies the patch (the workflow of that name, main's script `.github/apply_workflow_patch.py`, the secret `WORKFLOW_PUSH_TOKEN`), and then marks the pull request ready with the implementer app's token, so the review starts with no second step of the owner. An issue in In Progress can resume when its pull request is ready for review (not in draft) and its
 latest verdict asks for changes or a required check failed, or the branch update found a conflict with main (the workflow
-`branch-update`'s comment), or when the issue carries `restart` (implementer.md "Before you change a file", step 4).
+`branch-update`'s comment), or when the issue carries `restart` (implementer-cases.md "A restart").
 
 **A draft stack**. An issue that meets every other rule above, and whose only open blocker is in In Review, or
 in Approved with its pull request open, can start before that blocker merges. Its branch starts from the blocker's branch
 (`mise run start NAME --from BLOCKER-BRANCH`), and it opens no pull request until the blocker merges: its gates and its
-review then read only its own change against main (implementer.md "A draft stack"). The blocked-by link stays. A blocker
+review then read only its own change against main (implementer-cases.md "A draft stack"). The blocked-by link stays. A blocker
 in Decide, Escalated or Canceled stops the stack, and the stacked issue goes back to Todo with a comment; a blocker in In Progress
 for its fix round does not, and the stack merges the blocker's branch after it. A draft stack is marked by its newest
 comment that starts with `Draft stack`, when that comment is the claim `Draft stack on KEY` (the comment `Draft stack ended
@@ -851,7 +852,8 @@ owner just sent to has its `claim_wait_seconds` (the pause's end is kept in memo
 from GitHub's times again). Another error, a crash for example, pauses nothing. herdr and a plain process cannot see a turn's
 error, so they never pause.
 When the pull request is still ready
-5 minutes after the event that began the wait (`claim_wait_seconds`), no session took it: the orchestrator starts one new session for the issue
+5 minutes after the event that began the wait (`claim_wait_seconds`; the count starts again at the last time the pull request
+left draft, when that is later than the event: a session that claimed the round has its time), no session took it: the orchestrator starts one new session for the issue
 with the run command, as a start from Todo does (the owner's call, 2026-11-16). That session resumes the issue from its
 pull request ("Before you change a file", step 4 of the implementer's brief). The start follows the same slot rule as a start
 from Todo (within `max_runs`), never begins beside a session of the key that the host shows busy (or that this process started
@@ -860,8 +862,13 @@ pytest workers N (fix round of PR #N)` on the issue (the review's model and the 
 is the record of the start, so a restart of the service starts no second one. A dry run prints `would start a fix session for
 KEY`. When that session did not claim the fix (the draft mark) within a second `claim_wait_seconds`, or the same pull request
 waits for a fix again after it, the orchestrator adds `escalated` to the pull request, writes one comment (it says that one
-session was started), and moves the issue to Escalated. A wait that could not start a session (a session beside it, no free
-slot, no session list) escalates after two `claim_wait_seconds`, with a comment that says no session was started.
+session was started), and moves the issue to Escalated. A wait with no session started for it (a pull request that waits again after an earlier start has such a wait) never escalates while a session of
+the key is busy, or while a free slot is all that a new session lacks (the owner's call, 2026-12-06: the owner's move to
+Todo needs the same slot, and a session that works may still take the fix): the plan shows it as `fix waits: its session is
+busy` or `fix waits: a slot`, and the start comes when the session turns idle or a slot frees. The wake goes out at any time
+while the fix waits, not only in the first 5 minutes, and no new session starts for `claim_grace_seconds` after it. A wait
+that could not start a session because the session list cannot be read escalates after two `claim_wait_seconds`, with a
+comment that says no session was started.
 A launch failure before a session exists does not count as a try. It halts starts and fix escalations for all teams.
 Wakes, closes and queue updates continue. A passing preflight lets the service retry; a late confirmation of a session
 clears its halt without preflight. A request
@@ -889,9 +896,9 @@ orchestrator does not start the issue (its plan says `started elsewhere at HH:MM
 token is not on the line stops at its claim (implementer.md step 4); a session started by hand has no token. A session's
 own run line comes after its claim and has no token, so an issue that a run claimed and gave back is free again. What
 remains: two starters that read within one round trip of the line's write both start (Linear has no compare-and-set), a
-start whose run line was not written has no guard, and a dead start elsewhere holds the issue for the 10 minutes. After a
-restart the orchestrator knows no token of its own, so its own unclaimed start waits like another's, for the 10 minutes at
-most.
+start whose run line was not written has no guard, and a dead start elsewhere holds the issue for the 10 minutes. A token that
+holds the orchestrator's own host name is its own, after a restart too (`Runner.own_token`), so its unclaimed start does
+not wait for the 10 minutes.
 
 In any harness, `/implement` (the skill `implement`) shows the list of "What can start now" and `/implement KEY` runs one issue, and `/issue` writes the issues for an idea (`planner.md`). Several sessions can run at once, one issue each.
 What limits the number is not the machine but the merges: two pull requests that change the same files conflict, and
@@ -925,6 +932,13 @@ branch, as before.
 The Mac's tools (`orchestrator/`, `.workflow/agent_user.py`, `.workflow/approved_run.py`, `.workflow/model-catalog.json`
 and their tests) are not in the copy: the machine's commands run from the loop's checkout only, and a product's
 `mise.toml` needs no task for the `owlcode` commands (OWL-46, OWL-54: `bin/owlcode` is this repository's own).
+
+A product's Python tests load the plugin `.workflow/pytest_workers.py` (OWL-137): a run's pytest workers follow the machine's
+load, with the orchestrator's share (`pytest workers N` in the run line) as the floor. The product adds `pythonpath =
+[".workflow"]` to its `[tool.pytest.ini_options]` and one line to its `tests/conftest.py`: `pytest_plugins =
+["pytest_workers"]`. A product that already uses the loop adds both lines before the bump that brings OWL-137, or in that
+bump's pull request with its issue (a bump with no issue is a pure bump): `tests/test_pytest_workers.py` imports the plugin, so
+without `pythonpath` the product's pytest stops at collection and the bump's gates go red.
 
 1. **Two GitHub Apps** under the owner's account, implementer and reviewer, with the permissions in "The guards",
    installed on the repository. An app's private key can mint a token for each repository that the app is installed on.

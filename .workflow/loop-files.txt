@@ -75,6 +75,7 @@ tests/test_linear.py
 tests/test_local_review.py
 tests/test_loop_sync.py
 tests/test_measure.py
+tests/test_pytest_workers.py
 tests/test_review_*.py
 tests/test_skills.py
 tests/test_triage_checks.py

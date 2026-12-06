@@ -31,7 +31,7 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
     python3 .github/linear.py link KEY [--related OTHER]... [--blocks OTHER]... [--blocked-by OTHER]...
                                                                link an issue that exists to others that exist (a run whose
                                                                base is not on main yet: `--blocked-by` the issue that holds
-                                                               it, agents/implementer.md "While you work"); every key is
+                                                               it, agents/implementer-cases.md "A task that must come first"); every key is
                                                                read first, and a link that exists is not made again
     python3 .github/linear.py project TEAM --name NAME --body-file FILE
                                                                a new project of the team, the file its content (a feature's
@@ -82,6 +82,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
@@ -330,6 +331,30 @@ def loop_files(root: Path, repo: str | None) -> Callable[[str], bool] | None:
     return lambda path: bool(module.listed_path(path, text))
 
 
+def mise_task_names(root: Path) -> set[str] | None:
+    """The task names of `root/mise.toml`; None when the file is missing or cannot be read."""
+    try:
+        tasks = tomllib.loads((root / "mise.toml").read_text()).get("tasks", {})
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return {str(name) for name in tasks}
+
+
+def owlcode_command_names(root: Path) -> set[str] | None:
+    """The command names of `root/bin/owlcode` (the keys of its `COMMANDS`); None when it has no such file or no keys."""
+    try:
+        text = (root / "bin" / "owlcode").read_text()
+    except OSError:
+        return None
+    return set(re.findall(r'^    "([\w-]+)": \(', text, re.MULTILINE)) or None
+
+
+def own_root(root: Path, repo: str | None) -> Path | None:
+    """`root` when `repo` is the checkout's repository (or none is given: `gh` takes the checkout's), else None: the tasks and
+    commands of this checkout say nothing about another repository's."""
+    return root if not repo or repo.casefold() == (checkout_repo(root) or "").casefold() else None
+
+
 def load_triage() -> ModuleType:
     """.github/triage.py, beside this file (`python3 -I` puts no folder of the script on the path)."""
     spec = importlib.util.spec_from_file_location("github_triage", Path(__file__).with_name("triage.py"))
@@ -479,7 +504,7 @@ class Linear:
 
     def trigger(self, key: str, when: str) -> None:
         """Put the trigger line in the issue's text (`with_trigger`); one read and one write, so an edit of the text in
-        between is lost: the run that parks an issue is the only one on it (agents/implementer.md)."""
+        between is lost: the run that parks an issue is the only one on it (agents/implementer-cases.md "A flake issue")."""
         issue = self.issue(key)
         text = with_trigger(issue["description"], when)
         mutation = "mutation Describe($id: String!, $text: String!) { issueUpdate(id: $id, input: { description: $text }) { success } }"
@@ -655,8 +680,8 @@ class Linear:
     def link(self, key: str, related: Sequence[str] = (), blocks: Sequence[str] = (),
              blocked_by: Sequence[str] = ()) -> list[str]:
         """Link an issue that exists to others that exist: a run that finds its base on another issue's open
-        pull request links its issue as blocked by that issue, and the start reads the link (agents/implementer.md "While
-        you work"). Every key is read before the first link, so a typo links nothing. A link that the issue has already
+        pull request links its issue as blocked by that issue, and the start reads the link (agents/implementer-cases.md
+        "A task that must come first"). Every key is read before the first link, so a typo links nothing. A link that the issue has already
         is not made again, so a second run can give the same command. Every other link is tried; a failure names each
         missing one. One line for each link asked."""
         wanted = [(kind, other.upper()) for kind, others in (("related", related), ("blocks", blocks), ("blocked-by", blocked_by))
@@ -840,18 +865,21 @@ class Linear:
 
     def triage_checks(self, team_key: str, pulls: Sequence[Mapping[str, Any]],
                       loop_file: Callable[[str], bool] | None = None,
-                      other: Callable[[str], Linear | None] | None = None) -> dict[str, Any]:
+                      other: Callable[[str], Linear | None] | None = None,
+                      root: Path | None = None) -> dict[str, Any]:
         """The report of .github/triage.py over every open issue of the team, each read in full (`issues`); `closed` is the
         team's completed, canceled and duplicate states (a state Duplicate has the type `duplicate`, which `issues` reads
         as open), so a blocker in any of them is closed, and an issue in one of them is not checked; `canceled` is the
-        states of type `canceled`; `loop_file` is `loop_files`'s. Reads only."""
+        states of type `canceled`; `loop_file` is `loop_files`'s; `root` is the checkout whose `mise.toml` and `bin/owlcode`
+        name the tasks and commands that `hands_off_stale` accepts. Reads only."""
         triage = load_triage()
         states = self.team(team_key)["states"]
         closed = [str(s["name"]) for s in states if s.get("type") in ("completed", "canceled", "duplicate")]
         canceled = [str(s["name"]) for s in states if s.get("type") == "canceled"]
         issues = [issue for issue in self.issues(team_key, []) if issue["state"] not in closed]
         read = self.trigger_states(team_key, issues, other)
-        found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file, read)
+        found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file, read,
+                                                  mise_task_names(root) if root else None, owlcode_command_names(root) if root else None)
         return found
 
     def triage_set(self, key: str, priority: str | None, size: str | None) -> None:
@@ -1110,7 +1138,8 @@ def run(argv: list[str], post: Post | None = None, environ: Mapping[str, str] | 
                     return None
                 return api if post_given else Linear(http_post(key))
 
-            print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo), loop_file, other), indent=2))
+            root = own_root(Path(__file__).resolve().parents[1], args.repo)
+            print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo), loop_file, other, root), indent=2))
         elif args.command == "triage-set":
             api.triage_set(args.key, args.priority, args.size)
             print("set")

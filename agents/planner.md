@@ -20,7 +20,7 @@ particular to the role.
    2026-11-23). Ask the owner each such choice in the session before you file, with the options, what each
    costs and your recommendation, and write the answer into the issue as `The owner's call, DATE: ...`. The planner
    runs only with the owner (the skills `issue` and `triage`); an agent that files an issue with no person there
-   (implementer.md "While you work", reviewer.md "Follow-ups") makes the choice a `Question:` issue instead ("The
+   (implementer-cases.md "A new issue that waits", reviewer.md "Follow-ups") makes the choice a `Question:` issue instead ("The
    issue", State).
 
 ## One issue or several
@@ -104,13 +104,13 @@ lines).
   parts: the workflows, the scripts of `.github/`, the hooks, the skills and the briefs. A `workflow` issue starts like
   any other (the owner's call, 2026-11-16). An issue that needs a file under `.github/workflows/` says so under
   "Needs the owner", whatever its Area: the implementer's app cannot push such a file, so the run writes its change as a
-  patch on the pull request and escalates (implementer.md step 6). New or changed logic of a workflow goes into a script
+  patch on the pull request and escalates (implementer-cases.md "A workflow patch"). New or changed logic of a workflow goes into a script
   under `.github/`, and the workflow only calls it (a script has tests, and the implementer's app can push it): the "What to do" of such an issue names the script, and
   the workflow file gets only the lines that call a new script: the `run:` line, and the step, its `env:` and a
   checkout of main when the call needs them. A step that holds a secret or a write token
   runs main's copy of the script (a checkout of the default branch, as `flakes.yml` does), never the branch's. For a workflow that a pull request's own events run (`pull_request`), a new script of such a
   step is its own issue with its tests and no workflow change, and the issue with the patch that calls it is blocked by
-  it (implementer.md step 6: else that issue's review finds no script on main). Name the
+  it (implementer-cases.md "A workflow patch": else that issue's review finds no script on main). Name the
   workflow file in the text. When the text
   names a workflow step (an upload, a CI job's step) or the "Needs the owner" line names a workflow change as possible,
   open the workflow file, and say in the text whether the change touches it. "Needs the owner" names the file when the
@@ -223,16 +223,22 @@ harness's own Linear connection: the steps below name the action, not the tool. 
      blocked-by link: propose the link. Without it the orchestrator can start the issue before the other one merges;
    - in a product, an issue in Triage or Todo whose text names a file of the loop, a brief or a skill too
      (`triage-checks`, with REPO a repository that is not the loop's: the product's `.workflow/loop-files.txt` names the
-     file): when the issue changes that file, propose a new issue in the loop's team (implementer.md "While you work")
+     file): when the issue changes that file, propose a new issue in the loop's team (implementer-cases.md "The loop's files")
      and the cancel of this one, with a comment that names the new issue. In the loop's team, an issue that names a
      product (yours);
    - an issue in Todo of size L (`triage-checks`): no run starts it, so propose the split;
+   - an open `hands-off` issue whose text or comments name `mise run TASK` with a TASK that the repository's `mise.toml`
+     lacks, or `owlcode WORD` with a WORD that `bin/owlcode` lacks (`triage-checks`: `hands_off_stale`): the owner cannot
+     do that step as written. The check reads only the `mise.toml` and `bin/owlcode` of the checkout that runs it: a team
+     of another repository gets no case, and a checkout with no `bin/owlcode` (a product) gets no `owlcode` case, so an
+     empty list is no proof that the issues are clean there. The owner closes, rewrites or keeps each case; the check
+     moves nothing;
    - an issue whose named files contradict its size (more than about ten files, under a size
      below L; files of two areas alone are no finding): list it with the split that the session proposes;
    - probable duplicates (the same files or the same result), as pairs;
    - an issue in In Progress with no pull request (the key in a branch name), or with no push in 24 hours (the pull
      request's last commit: `gh pr view N -R REPO --json commits`) (`triage-checks`; a draft stack has no pull request on purpose,
-     implementer.md "A draft stack", and is not listed);
+     implementer-cases.md "A draft stack", and is not listed);
    - an issue in Backlog whose blockers are all closed (`triage-checks`); when a blocker was canceled, the reason says so:
      that is a question for the owner (keep, rewrite or cancel the issue), never a move to Todo;
    - an issue in Backlog whose `Take it when:` line names a date that is past, or an issue (a key or a Linear link) that
