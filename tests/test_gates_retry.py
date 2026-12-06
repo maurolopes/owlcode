@@ -83,6 +83,18 @@ def test_a_web_job_that_failed_with_no_test_failed_after_its_retry_is_rerun_once
     assert decide({"jobs": [job("web", "failure", (SUITE,)), job("python", "failure", (MISE,))]}, counts(flaky=1)) == "rerun"
 
 
+def test_a_failed_shard_of_a_split_suite_is_judged_by_the_suite_counts():
+    """A shard (`web 1/2`) fails in its suite step; the merge job `web` writes the counts. OWL-149."""
+    decide = gates_retry.decide
+    shard = job("web 1/2", "failure", (SUITE,))
+    assert decide({"jobs": [shard]}, counts(flaky=1)) == "rerun"
+    assert decide({"jobs": [shard]}, counts(flaky=1, unexpected=[{"location": "x.spec.mjs:1"}])).startswith(
+        "keep: job web 1/2 failed in the browser suite")
+    assert decide({"jobs": [shard, job("web", "failure", (SUITE,))]}, counts(flaky=1)) == "rerun"
+    assert decide({"jobs": [job("web 2/2", "failure", (MISE,))]}) == "rerun", "a setup step, as for any job"
+    assert decide({"jobs": [job("website", "failure", (SUITE,))]}, counts(flaky=1)).startswith("keep"), "no space: no shard"
+
+
 def test_a_test_that_did_not_run_takes_all_its_checks_and_a_check_of_a_test_that_ran_keeps():
     """Lambda.spec.mjs:314 holds three checks that no other test has. When it does not run, its three names
     are MISSING, and the job is rerun. A MISSING name that no test that did not run holds stopped running in a test that

@@ -390,7 +390,7 @@ without an answer gets a comment and no review, and the workflow moves the issue
 Failed gates alone need no new round when the head stays the same. A run that failed only in a setup step (a failed download of
 the mise binary, an action, apt or a cache: the branch is not at fault) runs its failed jobs again once, with no person: the workflow
 `gates-retry` (the owner's call, 2026-11-08; the rule is `.github/gates_retry.py`, and a failed gate is never rerun, but for
-one case). The case: a `web` job that failed in the browser suite with no test failed after its retry (a flaky test, a test that
+one case). The case: a `web` job (or a shard of it, `web …`) that failed in the browser suite with no test failed after its retry (a flaky test, a test that
 did not run, an error outside any test, as the suite's counts `run.json` say) runs again once too, and the workflow `flakes`
 files the flake from attempt 1, so its issue is the record (the owner's call, 2026-11-16: three pull requests waited
 for the owner's rerun alone in one night). A run
@@ -596,7 +596,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   approve a pull request (the repository setting is off). It does rerun failed jobs: the workflow `gates-retry` (the owner's call,
   2026-11-08) reruns the failed jobs of a `gates` run with that token (`actions: write`, no app key), only from main's copy and its
   rule `.github/gates_retry.py`, only in attempt 1, and only when every failed job failed in a setup step (a download: the mise binary,
-  an action, apt, a cache) or is `web` failed in the browser suite with no test failed after its retry (a flaky test,
+  an action, apt, a cache) or is `web` (or a shard of it) failed in the browser suite with no test failed after its retry (a flaky test,
   a test that did not run, an error outside any test; the flake's issue is the record), or the whole run when GitHub failed it
   at startup with no job. Any other failed gate is never rerun, and a second failure is the owner's. Neither app can read Bitwarden or reach the server.
 - **The git hooks** stay the guard on every clone (no commit on main, no push to it, the fast checks before a push).
@@ -1031,7 +1031,10 @@ without `pythonpath` the product's pytest stops at collection and the bump's gat
    `LINEAR_TEAM` (the team of the flake issues; it has no default: with no value, `flakes.py` takes the team whose
    row in the product's AGENTS.md "The teams" names the repository, and with no such row it stops with exit 1),
    `GATES_SUITE_JOB` and `GATES_SUITE_STEP` (the job and the step of the
-   browser suite), `GATES_CHECKS` (the gates' checks, separated by spaces: `gates_failed.py` reads it), `GATES_WORKFLOW` (the gates' workflow file),
+   browser suite; a product that splits its suite names each shard job `GATES_SUITE_JOB …` and each shard's suite step
+   `GATES_SUITE_STEP …`; the merge job keeps the name `GATES_SUITE_JOB`, runs when a shard failed
+   (`if: ${{ !cancelled() }}`), writes the counts of the merged report and names its own failing step with
+   `GATES_SUITE_STEP` too), `GATES_CHECKS` (the gates' checks, separated by spaces: `gates_failed.py` reads it), `GATES_WORKFLOW` (the gates' workflow file),
    `OWNER_LIMITS_FILE` (the owner's limits file), `OWNER_LIMITS`
    (the owner's keys, separated by spaces) and `OWNER_LIMIT_PREFIXES` (their prefixes).
 5. **A test pull request** that checks the reviewer's review posts, its check `verdict` satisfies the ruleset, and the Linear
