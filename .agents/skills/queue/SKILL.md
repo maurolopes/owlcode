@@ -35,9 +35,10 @@ command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in
 4. For the lines under the table: `python3 .github/linear.py list TEAM --state Triage --since` and `python3
    .github/linear.py list TEAM --state Todo --since`, the second one read for the labels `fast-lane` and `hands-off`. A fast-lane issue has "no run" while it has
    no comment that starts with `Run:` (agents/implementer.md "The run line").
-5. For the list "Decided for you": the issues of the team that changed in the last 7 days, in any state (`python3
-   .github/linear.py list TEAM --updated-since 7`; the issues' comments and labels come with the list). Keep each one that
-   carries the label `decided` and has a comment whose first line starts with `Decider's answer` and is younger than 7 days.
+5. For the list "Decided for you": the issues of the team that changed in the last 7 days, in any state. Read twice, because
+   a read with no `--state` gives only the open issues: `python3 .github/linear.py list TEAM --updated-since 7`, and
+   `python3 .github/linear.py list TEAM --updated-since 7 --state Done --state Canceled` (the issues' comments and labels come
+   with the list). Keep each one that carries the label `decided` and has a comment whose first line starts with `Decider's answer` and is younger than 7 days.
 
 ## The rows
 
