@@ -217,13 +217,38 @@ and `agent_user.py` since the owner's last yes and asks one yes first. The servi
 copy root owns, never the checkout (after a restart `owlcode unlock` unlocks its keychain in its own
 session; for the orchestrator's own user, the boot job loads it after a restart); `owlcode install` installs it after a dry round of the old and the new code side by side.
 
+**The decider** (OWL-122, agents/decider.md). A `[profiles.NAME]` table may hold the cell `decide`, in the shape of the
+other cells (`[MODEL, EFFORT]`, or with a third field that names another profile, whose key Paseo's daemon then holds too).
+The harness that runs it needs `decide_prompt` in its `[harnesses.NAME]` table (`/decide {key} start {token}` for
+Claude Code, `/skill:decide {key} start {token}` for pi). A profile in force with no `decide` cell starts no decider, and
+the service runs as before; `owlcode install` sets `decide_prompt` from the example but never adds the cell: the owner adds
+it to the installed config by hand, then runs `owlcode restart`. `owlcode check` prints `ok   decider: MODEL, effort
+EFFORT (profile NAME)`, or `ok   decider: off (the profile NAME has no decide cell)`.
+
+In each round, for each team, an issue in Decide with no `hands-off` label whose newest `Decider:` line is older than its
+move into Decide (the issue's history, read once for each stay; an issue made in Decide counts from its creation) gets one
+session (`Runner.decide_events`). The orchestrator first writes `Decider: MODEL, effort EFFORT (start TOKEN)` on the
+issue, then starts the session with `decide_prompt` on the product's session endpoint: a failed write starts nothing. A
+`Decider:` line of the stay, whoever wrote it (this service before a restart, another orchestrator, a session started by
+hand), ends the stay's starts: a decider that ends with no answer gets no second start, and the issue waits for the owner.
+The service's own start holds for the whole stay in memory, so a line that Linear does not show yet (`claim_grace_seconds`)
+starts no second session. A halt, a paused profile and the owner's pause hold the start, and the setup preflight runs
+before it. A decider holds no slot of `max_runs` and gets no pytest workers: it changes no file. Its session's label is
+`KEY · decide` (on Paseo, in a workspace titled `KEY decide`): a wake for the key, the busy and idle sessions of a start or
+a fix, the slots and the stops never read it, so a wake goes to the run's newest session. The session closes when its
+issue leaves Decide and the host shows it at rest, whatever `close_after_hours` says. The plan's row `deciding` (the state
+file, `--watch`, the queue comment) lists the issues in Decide with a decider at work; every other issue in Decide is in
+`yours` (a `For the owner` comment, a decider that ended with no comment, or no decider). A dry run writes no line and
+starts nothing: it prints `would start a decider for KEY (MODEL, EFFORT)`. A stay that ends and starts again between two
+rounds is not seen: that issue waits for the owner.
+
 **Retired config keys.** A change that retires a config key (the code refuses it, or the example drops it) adds it to `RETIRED` in
 `deploy/install.py` (a key or a whole table; a retired value goes into `RENAMED`), and the refusal's message names
 `owlcode install` as the fix. The install then removes the key from root's config, shows the edit with the new keys as one diff and
 applies it on the same yes. No README line asks the owner to edit the config by hand before an install.
 
 **Values that the example owns.** `EXAMPLE_VALUES` in `deploy/install.py` lists the keys that are no choice of the owner
-(only `stop_patterns` of each `[harnesses.NAME]` table today: the measured error texts of a harness, so a new pair
-reaches an installed config only through the install). When the installed value differs, the install puts the example's
+(`stop_patterns` of each `[harnesses.NAME]` table: the measured error texts of a harness, so a new pair
+reaches an installed config only through the install; and its `decide_prompt`, the text that starts the skill `decide`). When the installed value differs, the install puts the example's
 value in the same diff and applies it on the same yes; the line "Values that differ" no longer lists it. A key that is an
 owner's choice (the user, the paths, the models, `session_host`) never goes on that list.

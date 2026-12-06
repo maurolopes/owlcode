@@ -2614,3 +2614,27 @@ def test_a_failed_sudo_v_stops_the_command_with_one_line(tmp_path: Path) -> None
 
     with pytest.raises(installer.Refused, match=r"sudo -v failed \(sudo: 1 incorrect password attempt\)"):
         installer.require_unlocked(svc(tmp_path), run)
+
+
+def test_the_install_sets_each_decide_prompt_from_the_example_and_never_adds_a_decide_cell() -> None:
+    """`decide_prompt` is the example's (`EXAMPLE_VALUES`); the `decide` cell is the owner's hand edit (`OWNER_ADDS`, OWL-122)."""
+    example = EXAMPLE.read_text()
+    installed = re.sub(r"(?m)^(decide|decide_prompt) = .*\n", "", example)
+    missing = installer.missing_keys(example, installed)
+    assert {table: set(keys) for table, keys in missing.items()} == {"harnesses.claude": {"decide_prompt"}, "harnesses.pi": {"decide_prompt"}}
+    text = installer.add_keys(installed, missing)
+    assert "decide" not in tomllib.loads(text)["profiles"]["claude"] and installer.missing_keys(example, text) == {}
+    stale = example.replace('decide_prompt = "/decide {key} start {token}"', 'decide_prompt = "/old {key} start {token}"')
+    synced, _, count = installer.sync_example_values(example, stale)
+    assert count == 1 and tomllib.loads(synced)["harnesses"]["claude"]["decide_prompt"] == "/decide {key} start {token}"
+    owner = example.replace('decide = ["claude-opus-5-5", "high"]', 'decide = ["claude-sonnet-5-5", "high"]')
+    assert installer.sync_example_values(example, owner)[2] == 0  # the owner's cell stays as the owner set it
+
+
+def test_the_profile_menu_shows_the_decide_cell_and_the_daemon_holds_its_profile() -> None:
+    catalog = json.loads((REAL_REPO / "orchestrator" / "model-catalog.json").read_text())
+    _, lines = installer.profile_menu(EXAMPLE.read_text(), catalog, lambda _: [])
+    claude = lines[lines.index(next(line for line in lines if line.endswith(". claude  (in force)"))):]
+    assert re.search(r"decide +claude-opus-5-5 +high +subscription$", next(line for line in claude if line.strip().startswith("decide")))
+    tables = {"claude": {}, "pi-ollama": {}}
+    assert installer.cell_profiles("claude", {"decide": ["glm-5.3", "high", "pi-ollama"]}, tables) == ["claude", "pi-ollama"]
