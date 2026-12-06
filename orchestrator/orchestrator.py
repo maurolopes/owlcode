@@ -1273,6 +1273,19 @@ def decider_line(model: str, effort: str, token: str) -> str:
     return f"{DECIDER} {model}, effort {effort or 'none'} (start {token})"
 
 
+DECIDER_REFUSED = "Decider start refused:"  # the first words of a decider line after the host refused its start: no claim
+
+
+def retired_line(body: str, token: str) -> str | None:
+    """The body of a `Decider:` line of start `token` as a refused start's line (`Decider start refused: ...`), or None when the
+    body is not such a line. No reader takes the new first words for a claim (`decider_said`, agents/decider.md step 3)."""
+    first = body.partition("\n")[0]
+    found = DECIDER_TOKEN.search(first)
+    if not first.startswith(DECIDER) or not found or found.group(1) != token:
+        return None
+    return DECIDER_REFUSED + body[len(DECIDER):]
+
+
 DECIDER_TOKEN = re.compile(r"\(start ([0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]{1,63})\)")
 
 
@@ -3265,6 +3278,7 @@ class Writes:
     comment: Callable[[str, str], None]
     move: Callable[[str, str], None]
     close: Callable[[int, str], None] | None = None  # (number, comment); None: no pull request closes
+    retire: Callable[[str, str], None] | None = None  # (key, token): the service's own `Decider:` line of that start stops being one
     notice: Callable[[str | None, float], None] | None = None
     alert: Callable[[str, str], str] | None = None  # (title, body) -> the key of the issue in the failing team
     alert_comment: Callable[[str, str], None] | None = None  # (key, comment) on an alert issue
@@ -3304,8 +3318,23 @@ def real_writes(cfg: Config) -> Writes:
         if done.returncode != 0:
             raise RuntimeError(f"gh pr close failed: {done.stderr.strip()[:300]}")
 
+    def retire(key: str, token: str) -> None:
+        query = """query Comments($id: String!) { issue(id: $id) { comments(first: 100) { nodes { id body user { isMe } } } } }"""
+        api = linear_api(cfg)
+        found = api.post(query, {"id": key}).get("issue")
+        if not isinstance(found, dict):
+            raise RuntimeError(f"no issue {key}")
+        own = [c for c in (found.get("comments") or {}).get("nodes") or [] if (c.get("user") or {}).get("isMe")
+               and retired_line(str(c.get("body") or ""), token) is not None]
+        if not own:
+            raise RuntimeError(f"no own Decider line of start {token} on {key}")
+        mutation = "mutation Edit($id: String!, $body: String!) { commentUpdate(id: $id, input: { body: $body }) { success } }"
+        for c in own:
+            if not api.post(mutation, {"id": c["id"], "body": retired_line(str(c["body"]), token)}).get("commentUpdate", {}).get("success"):
+                raise RuntimeError("commentUpdate refused")
+
     return Writes(label=label, comment=lambda key, body: linear_api(cfg).comment(key, body),
-                  move=lambda key, state: linear_api(cfg).move(key, state), close=close,
+                  move=lambda key, state: linear_api(cfg).move(key, state), close=close, retire=retire,
                   notice=lambda cause, at: halt_notice(cfg, linear_api(cfg), cause, at),
                   alert=lambda title, body: alert_issue(cfg, linear_api(cfg), title, body),
                   alert_comment=lambda key, body: linear_api(cfg).comment(key, body),
@@ -4376,8 +4405,9 @@ class Runner:
         no slot of `max_runs` and gets no pytest workers: it changes no file. Its session carries its own label
         (`decider_label`), so a wake for the key never reaches it. A stay that ends and starts again between two rounds is
         not seen: the issue then waits for the owner. A start that the host refuses with no session created (not
-        `LaunchUnknown`) frees the stay: its line's token goes to `refused_deciders`, `decider_said` skips that line, and the
-        start comes again when the halt ends; a start that may have made a session keeps the hold. A dry run writes nothing and starts nothing: `would start a decider`."""
+        `LaunchUnknown`) frees the stay once the start's own line is edited to `Decider start refused: ...` (`retire_line`: no
+        reader takes it for a claim, in this process or another); the start then comes again when the halt ends. A start that may
+        have made a session, or a line that cannot be edited, keeps the hold. A dry run writes nothing and starts nothing: `would start a decider`."""
         in_decide = {str(i["identifier"]): i for i in issues if i.get("state") == self.cfg.decide}
         for table in (self.decided, self.stays, self.deciders):
             for key in [k for k in table if k not in in_decide]:
@@ -4422,15 +4452,27 @@ class Runner:
             self.decided[key] = self.clock()
             try:
                 session = self.host.start(label, command, cwd)
-            except Exception as e:  # the halt stops the next starts; the line holds the stay only when the session may exist
-                if not isinstance(e, LaunchUnknown):  # a definite refusal: no session, so the stay gets a decider when the halt ends
-                    self.refused_deciders.add(token)
+            except Exception as e:  # the halt stops the next starts; the line holds the stay unless the host refused with no session
+                if not isinstance(e, LaunchUnknown) and self.retire_line(key, token):  # a definite refusal and the line is no claim now
                     del self.decided[key]
                 events.append(self.halt.stop(self.cfg, self.clock(), key, model, e))
                 break
             self.deciders[key] = Started(session, self.clock())
             events.append(Event("started_decider", key, f"started a decider for {key} {cell}", model=model, effort=effort))
         return events
+
+    def retire_line(self, key: str, token: str) -> bool:
+        """Edit this start's own `Decider:` line so that it is no claim (`retired_line`): the stay's next start then reads no
+        line, whoever reads (a restarted service, another orchestrator, the decider's own step 3). True when the edit is done; the
+        token also goes to `refused_deciders`, for the rounds before Linear shows the edit. False keeps the stay's hold."""
+        if self.writes is None or self.writes.retire is None:
+            return False
+        try:
+            self.writes.retire(key, token)
+        except Exception:  # the line stays a claim: the hold keeps the stay for the owner, as before
+            return False
+        self.refused_deciders.add(token)
+        return True
 
     def stay_start(self, issue: Mapping[str, Any], entered: Callable[[str, str], float | None] | None) -> float | None:
         """When the issue's stay in Decide began: the history's move into Decide, else the issue's creation; None with no

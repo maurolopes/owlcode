@@ -706,6 +706,8 @@ class FakeWrites:
     def __init__(self) -> None:
         self.done: list[tuple[str, ...]] = []
         self.fail = False
+        self.fail_retire = False  # the edit of a refused decider line fails
+        self.retired: list[tuple[str, str]] = []
 
     def writes(self) -> Any:
         def comment(key: str, body: str) -> None:
@@ -716,8 +718,12 @@ class FakeWrites:
             if self.fail:
                 raise RuntimeError("gh pr close failed")
             self.done.append(("close", str(number), body))
+        def retire(key: str, token: str) -> None:
+            if self.fail_retire:
+                raise RuntimeError("commentUpdate refused")
+            self.retired.append((key, token))
         return orch.Writes(label=lambda number, name: self.done.append(("label", str(number), name)), comment=comment,
-                           move=lambda key, state: self.done.append(("move", key, state)), close=close)
+                           move=lambda key, state: self.done.append(("move", key, state)), close=close, retire=retire)
 
 
 def runner_of(tmp_path: Path, **changes: Any) -> tuple[Any, FakeHost, FakeWrites, Clock]:
@@ -7555,21 +7561,34 @@ def test_a_new_stay_in_decide_gets_one_decider_with_its_line_first_and_no_second
     assert runner.decide_events([in_decide()], False, stay) == [] and len(host.starts) == 1
 
 
-@pytest.mark.parametrize("unknown", [False, True])
-def test_a_refused_decider_start_frees_the_stay_but_a_start_that_may_have_a_session_keeps_it(tmp_path: Path, unknown: bool) -> None:
+@pytest.mark.parametrize("why", ["refused", "unknown", "edit fails"])
+def test_a_refused_decider_start_retires_its_line_and_frees_the_stay_else_the_hold_stays(tmp_path: Path, why: str) -> None:
     runner, host, writes, clock = decider_runner(tmp_path)
-    error = orch.LaunchUnknown(lambda: None) if unknown else RuntimeError("herdr start failed: no session created")
+    writes.fail_retire = why == "edit fails"
+    error = orch.LaunchUnknown(lambda: None) if why == "unknown" else RuntimeError("herdr start failed: no session created")
 
     def refuse(label: str, command: str, cwd: str) -> str:
         raise error
     start, host.start = host.start, refuse  # type: ignore[method-assign]
     assert [e.kind for e in runner.decide_events([in_decide()], False, stay)] == ["halted"]
+    token = orch.start_token(T0, runner.host_name)
+    assert writes.retired == ([("ABC-5", token)] if why == "refused" else [])
     runner.halt.cause = None  # the halt ended
     host.start = start  # type: ignore[method-assign]
     clock.now += 60
     line = next(body for kind, _, body in writes.done if kind == "comment")
-    again = runner.decide_events([in_decide("ABC-5", {"body": line, "created": stamp(clock.now - 60)})], False, stay)
-    assert [e.kind for e in again] == ([] if unknown else ["started_decider"])
+    # Linear shows the line as the edit left it; with no edit it still starts with `Decider:`
+    shown = orch.retired_line(line, token) if why == "refused" else line
+    again = runner.decide_events([in_decide("ABC-5", {"body": shown, "created": stamp(clock.now - 60)})], False, stay)
+    assert [e.kind for e in again] == (["started_decider"] if why == "refused" else [])
+    # a restarted service has no memory of the token: the edited line alone holds no stay
+    assert (orch.decider_said(in_decide("ABC-5", {"body": shown, "created": stamp(T0)})) is None) == (why == "refused")
+
+
+def test_the_refused_line_is_no_decider_line_and_only_the_start_s_own_line_is_retired() -> None:
+    line = orch.decider_line("claude-opus-5-5", "high", "20261206T100000Z-mini")
+    assert orch.retired_line(line, "20261206T100000Z-mini") == "Decider start refused: claude-opus-5-5, effort high (start 20261206T100000Z-mini)"
+    assert orch.retired_line(line, "20261206T100001Z-mini") is None and orch.retired_line("Run: x (start 20261206T100000Z-mini)", "20261206T100000Z-mini") is None
 
 
 @pytest.mark.parametrize("body", ["Decider: claude-opus-5-5, effort high (start 20261102T095000Z-mini)",  # this service before a restart
