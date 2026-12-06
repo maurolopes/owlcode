@@ -293,9 +293,35 @@ def test_hands_off_stale_gives_no_case_for_a_list_that_is_not_known():
     assert keys(triage.hands_off_stale(issues, None, COMMANDS)) == ["ABC-1"]
 
 
-def test_the_repositorys_own_tasks_and_commands_are_read():
-    assert "start:deps" in linear.mise_task_names(REAL_REPO) and "github-setup" in linear.owlcode_command_names(REAL_REPO)
-    assert linear.mise_task_names(REAL_REPO / "tests") is None and linear.owlcode_command_names(REAL_REPO / "tests") is None
+def test_the_tasks_and_commands_are_read_from_files(tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "mise.toml").write_text('[tasks.start]\nrun = "x"\n[tasks."start:deps"]\nrun = "y"\n')
+    (tmp_path / "bin" / "owlcode").write_text('COMMANDS = {\n    "install": ("install", "x", f),\n    "github-setup": ("g", "y", f),\n}\n')
+    assert linear.mise_task_names(tmp_path) == {"start", "start:deps"}
+    assert linear.owlcode_command_names(tmp_path) == {"install", "github-setup"}
+    assert linear.mise_task_names(tmp_path / "none") is None and linear.owlcode_command_names(tmp_path / "none") is None
+
+
+def test_this_repositorys_own_tasks_and_commands_are_read():
+    """A product has no `bin/owlcode`: only this repository's own file is read (a product copies this test)."""
+    assert "start:deps" in (linear.mise_task_names(REAL_REPO) or set())
+    if (REAL_REPO / "bin" / "owlcode").is_file():
+        assert "github-setup" in (linear.owlcode_command_names(REAL_REPO) or set())
+
+
+def test_own_root_is_the_checkout_only_for_its_own_repository(tmp_path):
+    subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", "git@github.com:Acme/Product.git"], check=True)
+    assert linear.own_root(tmp_path, None) == tmp_path and linear.own_root(tmp_path, "acme/product") == tmp_path
+    assert linear.own_root(tmp_path, "acme/other") is None
+
+
+def test_triage_checks_for_another_repository_gives_no_stale_case(capsys):
+    fake = Fake()
+    fake.pages = [[listed("ABC-8", "Todo", priority=3, estimate=1, description="`mise run no-such-task`",
+                          labels={"nodes": [{"name": "workflow"}, {"name": "hands-off"}]})]]
+    assert linear.run(["triage-checks", "abc", "--repo", "acme/elsewhere"], post=fake, pulls=lambda: []) == 0
+    assert json.loads(capsys.readouterr().out)["checks"]["hands_off_stale"]["cases"] == []
 
 
 def test_triage_checks_prints_hands_off_stale(capsys):

@@ -349,6 +349,12 @@ def owlcode_command_names(root: Path) -> set[str] | None:
     return set(re.findall(r'^    "([\w-]+)": \(', text, re.MULTILINE)) or None
 
 
+def own_root(root: Path, repo: str | None) -> Path | None:
+    """`root` when `repo` is the checkout's repository (or none is given: `gh` takes the checkout's), else None: the tasks and
+    commands of this checkout say nothing about another repository's."""
+    return root if not repo or repo.casefold() == (checkout_repo(root) or "").casefold() else None
+
+
 def load_triage() -> ModuleType:
     """.github/triage.py, beside this file (`python3 -I` puts no folder of the script on the path)."""
     spec = importlib.util.spec_from_file_location("github_triage", Path(__file__).with_name("triage.py"))
@@ -1132,7 +1138,7 @@ def run(argv: list[str], post: Post | None = None, environ: Mapping[str, str] | 
                     return None
                 return api if post_given else Linear(http_post(key))
 
-            root = Path(__file__).resolve().parents[1]
+            root = own_root(Path(__file__).resolve().parents[1], args.repo)
             print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo), loop_file, other, root), indent=2))
         elif args.command == "triage-set":
             api.triage_set(args.key, args.priority, args.size)
