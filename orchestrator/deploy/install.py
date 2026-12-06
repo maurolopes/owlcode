@@ -353,12 +353,14 @@ def must(run: Run, cmd: Sequence[str], **kw: Any) -> str:
 # -I also ignores PYTHONUNBUFFERED, so -u keeps the log lines prompt.
 
 
-def as_agent(svc: Service, folder: Path, *args: str, config: Path | None = None) -> list[str]:
+def as_agent(svc: Service, folder: Path, *args: str, config: Path | None = None, no_unlock: bool = False) -> list[str]:
     """A command as the agents' user, in `folder`, through that folder's `agent_user.py run` (its Linear key, its own gh shim),
-    on `config` (the installed one by default)."""
+    on `config` (the installed one by default). `no_unlock` adds the flag that makes `run` refuse on a locked keychain in
+    place of the unlock's password prompt (OWL-118)."""
     inner = [str(svc.python), "-I", "-u", str(folder / "orchestrator.py"), "--config", str(config or svc.config), *args]
     if args != ("--preflight",):  # the offline preflight needs no Linear key or installed local review settings
-        inner = ["/usr/bin/python3", "-I", str(folder / "agent_user.py"), "run", "--", *with_keys(svc, folder, inner)]
+        inner = ["/usr/bin/python3", "-I", str(folder / "agent_user.py"), "run",
+                 *(["--no-unlock"] if no_unlock else []), "--", *with_keys(svc, folder, inner)]
     return ["sudo", "-u", svc.user, "-H", "/bin/sh", "-c", f"cd {shlex.quote(str(folder))} && exec {shlex.join(inner)}"]
 
 
@@ -1010,7 +1012,7 @@ def disabled_in(run: Run, uid: str, label: str) -> bool:
     return found is not None and found.group(1) in ("disabled", "true")
 
 
-def own_properties(svc: Service, run: Run) -> list[tuple[bool, str]]:
+def own_properties(svc: Service, run: Run, locked: bool = False) -> list[tuple[bool, str]]:
     """The install's own properties, each one `(passed, line)`: who runs the service and in which launchd domain, that the job is not in the owner's own domain or root's
     `user/0`, who may
     change its files, that launchd restarts it, that its gh shim is root's and found first, and that its keychain check holds
@@ -1084,11 +1086,12 @@ def own_properties(svc: Service, run: Run) -> list[tuple[bool, str]]:
     meta = run(["stat", "-f", "%Su %Lp", str(shim)])
     rows.append(_line(meta.returncode == 0 and meta.stdout.strip() == "root 755",
                       f"{shim} is root's, mode 755 (found: {meta.stdout.strip() or meta.stderr.strip()[:100] or 'nothing'})"))
-    inner = shlex.join(["/usr/bin/python3", "-I", str(svc.install_dir / "agent_user.py"), "run", "--", "/usr/bin/which", "gh"])
-    first = run(["sudo", "-u", svc.user, "-H", "/bin/sh", "-c", f"cd {shlex.quote(str(svc.install_dir))} && exec {inner}"],
-                cwd=AGENT_CWD)
-    rows.append(_line(first.returncode == 0 and first.stdout.strip() == str(shim),
-                      f"the service's PATH finds {shim} before any other gh (found: {first.stdout.strip() or first.stderr.strip()[:200] or 'nothing'})"))
+    if not locked:  # this step runs `agent_user.py run`, which needs the keychain (OWL-118)
+        inner = shlex.join(["/usr/bin/python3", "-I", str(svc.install_dir / "agent_user.py"), "run", "--no-unlock", "--", "/usr/bin/which", "gh"])
+        first = run(["sudo", "-u", svc.user, "-H", "/bin/sh", "-c", f"cd {shlex.quote(str(svc.install_dir))} && exec {inner}"],
+                    cwd=AGENT_CWD)
+        rows.append(_line(first.returncode == 0 and first.stdout.strip() == str(shim),
+                          f"the service's PATH finds {shim} before any other gh (found: {first.stdout.strip() or first.stderr.strip()[:200] or 'nothing'})"))
     # the check that the running service waits on is the plist's `--check` argument, not the config's line
     waits = shlex.split(prog[prog.index("--check") + 1]) if "--check" in prog[:-1] else []
     rows.append(_line("-w" in waits or ("find-generic-password" not in waits and bool(waits)),
@@ -1460,18 +1463,34 @@ def service_user_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
 def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
     """The installed copy's `orchestrator.py --check` as the agents' user, through the installed `agent_user.py run` (the
     keys of the service), then the install's own properties, each product's agents' user (`project_lines`), the keys
-    in that user's keychain (`key_lines`), the reach of the orchestrator's own app (`app_lines`) and, for the orchestrator's own user, its boot job
+    in that user's keychain (`key_lines`), the reach of the orchestrator's own app (`app_lines`; a failed lock probe of the service's keychain gives one FAIL line and no app check, OWL-119) and, for the orchestrator's own user, its boot job
     (`boot_lines`) and what a session would leave there (`service_user_lines`). The exit code is 1 when either part fails."""
     require_owner(svc, run)
-    done = run(as_agent(svc, svc.install_dir, "--check"), cwd=AGENT_CWD)
-    for text in (done.stdout, done.stderr):
+    # `agent_user.py run` unlocks a locked keychain, which asks for a password on a terminal that the check has captured:
+    # the owner types blind and the password shows (OWL-118). The probe never asks, and `--no-unlock` is the second guard.
+    # The probe runs in the owner's own security session, which `owlcode unlock` does not reach (it unlocks the service's
+    # session): the line names the step of `restart` and `install`. On a locked keychain the install's own lines still
+    # print; the service's `--check`, the `which gh` step and the app check, which read that keychain, do not run.
+    keychain, code = locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)])
+    locked = code == LOCKED
+    if locked:
+        out(f"wait the keychain of {svc.user} is locked in this session: run sudo -u {svc.user} -H security "
+            f"unlock-keychain {keychain}, then owlcode check")
+    done = None if locked else run(as_agent(svc, svc.install_dir, "--check", no_unlock=True), cwd=AGENT_CWD)
+    for text in (done.stdout, done.stderr) if done else ():
         if text.strip():
             out(text.rstrip())
-    rows = (own_properties(svc, run) + project_lines(svc, run) + key_lines(svc, run) + app_lines(svc, run)
-            + boot_lines(svc, run) + service_user_lines(svc, run))
+    # A probe that failed (an exit code that is not 0, 2 or 10) leaves the lock state unknown: `app-check` could show the
+    # dialog, so it does not run. With no app in the config no line prints (as `app_lines`), and `key_lines` does the same
+    # for a user whose probe failed (OWL-80).
+    unknown = bool(keychain) and not locked and bool(svc.app_client_id)
+    app = ([_line(False, f"github: the lock probe of {svc.user}'s keychain failed (exit {code}): no app check runs there, "
+                         "so no password is asked")] if unknown else [] if locked else app_lines(svc, run))
+    rows = (own_properties(svc, run, locked) + project_lines(svc, run) + key_lines(svc, run)
+            + app + boot_lines(svc, run) + service_user_lines(svc, run))
     rows = list(dict.fromkeys(rows))  # a sudo that needs a password fails in two functions: one line (OWL-117)
     out("\n".join(line for _, line in rows))
-    return 1 if done.returncode != 0 or not all(ok for ok, _ in rows) else 0
+    return 1 if done is None or done.returncode != 0 or not all(ok for ok, _ in rows) else 0
 
 
 def restart(svc: Service, run: Run, out: Callable[[str], None]) -> int:

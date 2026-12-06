@@ -1198,6 +1198,27 @@ def test_run_hands_the_command_its_own_arguments_and_the_key_only_in_its_environ
     assert len(ran) == 2
 
 
+def test_run_with_no_unlock_refuses_a_locked_keychain_and_never_unlocks(tmp_path, monkeypatch, capsys):
+    """OWL-118: `owlcode check` passes the flag, so no path of it reaches `unlock`'s password prompt."""
+    ran: list[list[str]] = []
+    monkeypatch.setattr(agent, "unlock", lambda sh: pytest.fail("unlock asks for a password"))
+    monkeypatch.setattr(agent, "run_env", lambda sh, home, env: env)
+
+    def execvpe(file, argv, env):  # the real one never returns
+        ran.append(argv)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(agent.os, "execvpe", execvpe)
+    monkeypatch.setattr(agent, "Sh", object)
+    monkeypatch.setattr(agent, "keychain_unlocked", lambda sh: False)
+    assert agent.main(["run", "--no-unlock", "--", "echo", "x"]) == 1
+    assert not ran and "is locked in this session" in capsys.readouterr().err
+    monkeypatch.setattr(agent, "keychain_unlocked", lambda sh: True)
+    with pytest.raises(SystemExit):
+        agent.main(["run", "--no-unlock", "--", "echo", "x"])
+    assert ran == [["echo", "x"]]
+
+
 def test_paseo_daemon_in_a_project_s_own_user_finds_the_install_by_its_project_file_and_loads_no_service(tmp_path, monkeypatch):
     """OWL-76: in design b2 the service runs only in the orchestrator's own user, under that user's label. A project's own
     user has no plist of its own name, so `install_folder` takes the folder from the project file (`install_dir`), and the
