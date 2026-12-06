@@ -7555,6 +7555,23 @@ def test_a_new_stay_in_decide_gets_one_decider_with_its_line_first_and_no_second
     assert runner.decide_events([in_decide()], False, stay) == [] and len(host.starts) == 1
 
 
+@pytest.mark.parametrize("unknown", [False, True])
+def test_a_refused_decider_start_frees_the_stay_but_a_start_that_may_have_a_session_keeps_it(tmp_path: Path, unknown: bool) -> None:
+    runner, host, writes, clock = decider_runner(tmp_path)
+    error = orch.LaunchUnknown(lambda: None) if unknown else RuntimeError("herdr start failed: no session created")
+
+    def refuse(label: str, command: str, cwd: str) -> str:
+        raise error
+    start, host.start = host.start, refuse  # type: ignore[method-assign]
+    assert [e.kind for e in runner.decide_events([in_decide()], False, stay)] == ["halted"]
+    runner.halt.cause = None  # the halt ended
+    host.start = start  # type: ignore[method-assign]
+    clock.now += 60
+    line = next(body for kind, _, body in writes.done if kind == "comment")
+    again = runner.decide_events([in_decide("ABC-5", {"body": line, "created": stamp(clock.now - 60)})], False, stay)
+    assert [e.kind for e in again] == ([] if unknown else ["started_decider"])
+
+
 @pytest.mark.parametrize("body", ["Decider: claude-opus-5-5, effort high (start 20261102T095000Z-mini)",  # this service before a restart
                                   "Decider: gpt-6.1-sol, effort high (start 20261102T095900Z-other)",  # another orchestrator
                                   "Decider: claude-opus-5-5, effort high"])  # a session that the owner started by hand
@@ -7615,7 +7632,7 @@ def test_a_dry_run_writes_no_decider_line_and_starts_nothing(tmp_path: Path) -> 
     assert runner.decide_events([in_decide()], True, stay) != []  # a dry run keeps no start: it says it again
 
 
-def test_a_failed_line_starts_no_session_and_a_failed_start_keeps_the_stay_s_line(tmp_path: Path) -> None:
+def test_a_failed_line_starts_no_session_and_a_refused_start_frees_the_stay(tmp_path: Path) -> None:
     runner, host, writes, clock = decider_runner(tmp_path)
     writes.fail = True
     assert [e.kind for e in runner.decide_events([in_decide()], False, stay)] == ["decider_line_failed"] and host.starts == []
@@ -7625,7 +7642,7 @@ def test_a_failed_line_starts_no_session_and_a_failed_start_keeps_the_stay_s_lin
     events = runner.decide_events([in_decide()], False, stay)
     assert [e.kind for e in events] == ["halted"] and runner.halt.cause is not None and len(writes.done) == 1
     runner.halt = orch.Halt()
-    assert runner.decide_events([in_decide()], False, stay) == []  # the line holds the stay: the issue waits for the owner
+    assert [e.kind for e in runner.decide_events([in_decide()], False, stay)] == ["halted"]  # a refusal frees the stay: it tries again
 
 
 def test_a_decider_takes_no_slot_so_full_slots_still_start_it_and_the_plan_shows_it_deciding(tmp_path: Path) -> None:
@@ -7819,6 +7836,7 @@ def test_a_command_that_fails_or_runs_too_long_is_logged_and_stops_nothing(tmp_p
 
     seen: list[str] = []
     notifier = orch.Notifier("notify", seen.append, run=run, spawn=lambda work: work(), clock=lambda: T0 - 3600)
+    notifier.daily_on = datetime.fromtimestamp(T0).astimezone().strftime("%Y-%m-%d")  # no daily line: the zone plays no part
     out = owner_round(tmp_path, notifier, [escalated_issue()], [])
     assert seen == [failure] and any("plan" in line or "ABC-9" in line for line in out), "the round went on and printed its plan"
     assert orch.notify_one("notify", "x", lambda *_: (_ for _ in ()).throw(FileNotFoundError())) == "notify failed: FileNotFoundError"

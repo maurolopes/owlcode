@@ -1273,9 +1273,17 @@ def decider_line(model: str, effort: str, token: str) -> str:
     return f"{DECIDER} {model}, effort {effort or 'none'} (start {token})"
 
 
-def decider_said(issue: Mapping[str, Any]) -> float | None:
-    """When the newest `Decider:` line of the issue was written (an orchestrator's or a session's own), or None."""
-    return max((made for c in issue.get("comments") or [] if str(c.get("body") or "").startswith(DECIDER)
+DECIDER_TOKEN = re.compile(r"\(start ([0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]{1,63})\)")
+
+
+def decider_said(issue: Mapping[str, Any], refused: Collection[str] = ()) -> float | None:
+    """When the newest `Decider:` line of the issue was written (an orchestrator's or a session's own), or None. A line whose
+    start token is in `refused` (a start that the host refused: no session exists for it) is no line."""
+    def counts(body: str) -> bool:
+        found = DECIDER_TOKEN.search(body.partition("\n")[0])
+        return body.startswith(DECIDER) and not (found and found.group(1) in refused)
+
+    return max((made for c in issue.get("comments") or [] if counts(str(c.get("body") or ""))
                 and (made := _seconds(c.get("created"))) is not None), default=None)
 
 
@@ -3753,6 +3761,7 @@ class Runner:
     by_hand: list[Dropped] = field(default_factory=list)  # this round's pull requests of canceled issues that are the owner's
     elsewhere: Callable[[], int] = field(default=lambda: 0)  # the slots that the other teams' runs hold: `max_runs` is one number for all teams
     host_name: str = field(default_factory=socket.gethostname)  # the second half of each start token
+    refused_deciders: set[str] = field(default_factory=set)  # the tokens of decider starts that the host refused: their lines hold no stay
     own_tokens: set[str] = field(default_factory=set)  # the start tokens of this process: its own run line never blocks its retry
     prestart: Callable[[], Sequence[Line]] = field(default=lambda: [])  # the setup preflight before a start
     streak: dict[str, Any] = field(default_factory=dict)  # failed rounds in a row: {"first": time, "count": n}; empty after a passed round
@@ -4366,7 +4375,9 @@ class Runner:
         (`blocked`), and the setup preflight runs once before the round's first real start, as for a run. A decider holds
         no slot of `max_runs` and gets no pytest workers: it changes no file. Its session carries its own label
         (`decider_label`), so a wake for the key never reaches it. A stay that ends and starts again between two rounds is
-        not seen: the issue then waits for the owner. A dry run writes nothing and starts nothing: `would start a decider`."""
+        not seen: the issue then waits for the owner. A start that the host refuses with no session created (not
+        `LaunchUnknown`) frees the stay: its line's token goes to `refused_deciders`, `decider_said` skips that line, and the
+        start comes again when the halt ends; a start that may have made a session keeps the hold. A dry run writes nothing and starts nothing: `would start a decider`."""
         in_decide = {str(i["identifier"]): i for i in issues if i.get("state") == self.cfg.decide}
         for table in (self.decided, self.stays, self.deciders):
             for key in [k for k in table if k not in in_decide]:
@@ -4380,7 +4391,7 @@ class Runner:
             key = str(issue["identifier"])
             if key in self.decided or set(issue.get("labels") or []) & set(self.cfg.skip_labels) or self.blocked(profile):
                 continue
-            if (said := decider_said(issue)) is not None:
+            if (said := decider_said(issue, self.refused_deciders)) is not None:
                 try:
                     stay = self.stay_start(issue, entered)
                 except Exception as e:  # one issue that cannot be read waits; the others go on
@@ -4411,7 +4422,10 @@ class Runner:
             self.decided[key] = self.clock()
             try:
                 session = self.host.start(label, command, cwd)
-            except Exception as e:  # the line holds the stay: no second start, and the halt stops the next starts
+            except Exception as e:  # the halt stops the next starts; the line holds the stay only when the session may exist
+                if not isinstance(e, LaunchUnknown):  # a definite refusal: no session, so the stay gets a decider when the halt ends
+                    self.refused_deciders.add(token)
+                    del self.decided[key]
                 events.append(self.halt.stop(self.cfg, self.clock(), key, model, e))
                 break
             self.deciders[key] = Started(session, self.clock())
