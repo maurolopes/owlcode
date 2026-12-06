@@ -1925,6 +1925,18 @@ def test_check_prints_the_app_check_s_lines_only_with_the_orchestrator_s_app(tmp
     assert said[-1].splitlines()[-1] == "FAIL github: the orchestrator's app check failed (exit 1): agent_user.py: cannot read the file"
 
 
+def test_check_runs_no_app_check_on_a_locked_service_keychain_with_the_orchestrator_s_app(tmp_path: Path) -> None:
+    """OWL-118 (review R1-1): `app-check` reads the app's key with `security find-generic-password`, which shows a dialog on
+    a locked keychain. With the app in the config and a locked keychain, no `app-check` runs and no `github:` line prints."""
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text().replace("[service]\n", "[service]\n" + APP_KEYS, 1))
+    fake = CheckFake(locked=("agents",))
+    said: list[str] = []
+    assert installer.main(["check", "--config", str(config)], run=fake, out=said.append) == 1
+    assert not [c for c in fake.calls if "app-check" in c]
+    assert "github:" not in "\n".join(said)
+
+
 class UsersProfileFake(ProfileFake):
     """ProfileFake for design b2: the keys are in each product's own user, so the `key_check` runs as that user (`missing`
     words as in CheckFake) and the home comes from `dscl`."""
