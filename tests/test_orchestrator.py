@@ -167,6 +167,12 @@ class FakeHost:
         return {**({None: self.pause} if self.pause else {}), **self.pauses}
 
 
+def working(host: FakeHost, *keys: str, status: str = "working") -> None:
+    """Add a session of each key to the host's list, with `status`: an issue in In Progress holds a slot only while a session of it
+    works (OWL-134)."""
+    host.spaces = [*host.spaces, *({"workspace_id": f"w-{k}", "label": f"{k} ·", "agent_status": status} for k in keys)]
+
+
 
 # -- can_start: Todo, no hands-off, no open blocker, not size L ----------------------------------------------------------
 
@@ -311,7 +317,7 @@ def test_can_resume_never_for_hands_off_or_workflow_issues() -> None:
         assert orch.can_resume(issue(state="In Progress", labels=(label, "restart")), None, CFG) is None
         assert orch.can_resume(issue(state="In Progress", labels=(label, "restart")), asked, CFG) is None
     runner, held = orch.Runner(CFG, FakeHost()), [issue(state="In Progress", labels=("workflow", "restart"))]
-    assert runner.fix_round(held, [], dry=True) == [] and runner.used(held, []) == {"ABC-1"}
+    assert runner.fix_round(held, [], dry=True) == [] and runner.used(held, [], {"ABC-1"}) == {"ABC-1"}
 
 
 def test_can_resume_on_the_restart_label_with_or_without_a_pull_request() -> None:
@@ -912,9 +918,11 @@ def test_the_fix_session_takes_the_slot_of_the_keys_own_finished_session(tmp_pat
     runner, host, _, clock = runner_of(tmp_path, max_runs=2)
     runner.start_run("ABC-7", "start")
     host.spaces = [{"id": "w1", "label": "ABC-7 ·", "agent_status": "idle"}]
+    working(host, "ABC-5")
     issues = [waiting_issue(), issue("ABC-5", state="In Progress")]
     prs = [pr(7, "abc-7-x", reviews=ASKED), pr(5, "abc-5-z", draft=True)]
-    assert runner.used(issues, prs) == {"ABC-7", "ABC-5"}  # the old session counts as a slot
+    runner.sessions_read()
+    assert runner.used(issues, prs) == {"ABC-7", "ABC-5"}  # the old session counts as a slot: it is idle for less than 10 minutes
     clock.now = T0 + 400
     assert runner.fix_round(issues, prs, dry=False) == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]
     assert len(host.starts) == 2
@@ -937,14 +945,17 @@ def test_no_start_when_the_session_list_cannot_be_read(tmp_path: Path) -> None:
 def test_a_fix_start_keeps_to_max_runs(tmp_path: Path) -> None:
     runner, host, writes, clock = runner_of(tmp_path, max_runs=2)
     clock.now = T0 + 300
+    working(host, "ABC-5", "ABC-4")
     issues = [waiting_issue(key="ABC-7"), issue("ABC-5", state="In Progress")]
     prs = [pr(7, "abc-7-x", reviews=ASKED), pr(5, "abc-5-z", draft=True)]
     assert runner.fix_round(issues, prs, dry=False) == ["started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]  # ABC-5 holds one slot
     assert [c for _, c, _ in host.starts] == ["run-it ABC-7 start"]
-    # Every In Progress issue holds a slot: with ABC-8's fix round beside it, no slot is free for ABC-6's new session
-    issues += [waiting_issue(key="ABC-6"), waiting_issue(key="ABC-8")]
+    # Two other issues in In Progress have a busy session each: no slot is free for a new session of ABC-6, ABC-7 or ABC-8, whose own
+    # sessions are gone (an issue in In Progress with no session holds none)
+    issues += [waiting_issue(key="ABC-6"), waiting_issue(key="ABC-8"), issue("ABC-4", state="In Progress")]
     prs += [pr(6, "abc-6-w", reviews=ASKED), pr(8, "abc-8-y", reviews=ASKED)]
     runner, host, writes, clock = runner_of(tmp_path, max_runs=2)
+    working(host, "ABC-5", "ABC-4")
     for later in (T0 + 300, T0 + 600, T0 + 7200):  # OWL-136: a slot is all that is missing, so nothing escalates at any age
         clock.now = later
         assert runner.fix_round(issues, prs, dry=False) == [] and host.starts == [] and writes.done == []
@@ -1127,7 +1138,8 @@ def test_no_start_for_a_draft_a_restart_or_an_issue_out_of_in_progress(tmp_path:
     prs = [pr(7, "abc-7-x", draft=True, reviews=ASKED),  # a session took the round: its draft mark
            pr(8, "abc-8-y", reviews=ASKED), pr(9, "abc-9-z", reviews=ASKED)]
     assert runner.fix_round(issues, prs, dry=False) == []
-    assert runner.used(issues, prs) == {"ABC-7", "ABC-8"}  # ABC-7's session holds a slot, and so does the restart's issue (it is In Progress)
+    assert runner.used(issues, prs, {"ABC-7", "ABC-8"}) == {"ABC-7", "ABC-8"}  # ABC-7's session holds a slot, and so does the restart's issue while a session works
+    assert runner.used(issues, prs) == set()  # with no session working, an issue in In Progress holds none
     assert writes.done == [] and host.starts == []
 
 
@@ -1220,9 +1232,10 @@ def test_a_failed_move_writes_one_comment_and_stops_no_other_issue(tmp_path: Pat
     assert moves.count("ABC-7") == 2  # the move is tried again
 
 
-def test_a_run_by_hand_holds_a_slot(tmp_path: Path) -> None:
+def test_a_run_by_hand_holds_a_slot_while_its_session_works(tmp_path: Path) -> None:
     runner, _, _, _ = runner_of(tmp_path, max_runs=1)
-    assert runner.used([issue("ABC-5", state="In Progress")], []) == {"ABC-5"}
+    assert runner.used([issue("ABC-5", state="In Progress")], [], {"ABC-5"}) == {"ABC-5"}
+    assert runner.used([issue("ABC-5", state="In Progress")], []) == set()
 
 
 def test_waiting_since_reads_the_time_of_the_event(tmp_path: Path) -> None:
@@ -1764,8 +1777,9 @@ def test_an_issue_this_process_started_holds_no_area_in_escalated_while_its_sess
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == ["ABC-635 waits: area docs: ABC-9 runs"]
 
 
-def test_the_slots_count_the_in_progress_issues(tmp_path: Path) -> None:
-    runner, _, _, _ = runner_of(tmp_path)
+def test_the_slots_count_the_in_progress_issues_whose_sessions_work(tmp_path: Path) -> None:
+    runner, host, _, _ = runner_of(tmp_path)
+    working(host, "ABC-5", "ABC-6")
     issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-6", state="In Progress", area="frontend"),
               issue("ABC-635", area="docs")]
     assert runner.start_round(issues, [], dry=True) == ["ABC-635 waits: no free slot"]
@@ -1995,6 +2009,7 @@ def test_the_setup_preflight_runs_only_before_a_real_start(tmp_path: Path) -> No
         return [(orch.OK, "preflight")]
 
     runner.prestart = prestart
+    working(host, "ABC-5", "ABC-6")
     issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-6", state="In Progress", area="frontend"),
               issue("ABC-635", area="docs")]
     assert runner.start_round(issues, [], dry=False) == ["ABC-635 waits: no free slot"]
@@ -2106,7 +2121,7 @@ def test_a_restarted_runner_holds_the_in_progress_issues_that_a_run_has(tmp_path
     prs = [pr(8, "abc-8-x", draft=True, reviews=ASKED)]
     decided = restarted.start_decide(issues, prs, dry=False)
     assert host.starts == [] and decided.items == [orch.Wait("ABC-9", orch.NO_SLOT)]
-    assert restarted.held(issues, prs, decided.busy) == {"ABC-7": "In Progress", "ABC-8": "In Progress"}
+    assert restarted.held(issues, prs, decided.busy) == {"ABC-7": "busy", "ABC-8": "busy"}
 
 
 def test_a_restarted_runner_holds_a_fix_that_no_draft_mark_claims_yet_busy_or_at_rest(tmp_path: Path) -> None:
@@ -2118,11 +2133,11 @@ def test_a_restarted_runner_holds_a_fix_that_no_draft_mark_claims_yet_busy_or_at
     issues = [issue("ABC-7", state="In Progress", area="backend"), issue("ABC-9", area="docs")]
     prs = [pr(7, "abc-7-x", reviews=ASKED)]
     decided = restarted.start_decide(issues, prs, dry=False)
-    assert host.starts == [] and restarted.held(issues, prs, decided.busy) == {"ABC-7": "In Progress"}
-    idle = FakeHost()  # the same issue with an idle session: it holds the slot too
+    assert host.starts == [] and restarted.held(issues, prs, decided.busy) == {"ABC-7": "busy"}
+    idle = FakeHost()  # the same issue with an idle session: it holds the slot too, for 10 minutes
     idle.spaces = [{"workspace_id": "w1", "label": "ABC-7 ·", "agent_status": "idle"}]
     other = orch.Runner(fix_cfg(tmp_path, max_runs=1), idle, None, Clock())
-    assert other.held(issues, prs, other.start_decide(issues, prs, dry=False).busy) == {"ABC-7": "In Progress"}
+    assert other.held(issues, prs, other.start_decide(issues, prs, dry=False).busy) == {"ABC-7": "idle 0 min"}
     assert idle.starts == []
 
 
@@ -2152,20 +2167,22 @@ def test_a_session_that_does_not_wake_holds_its_slot_too(tmp_path: Path) -> None
     runner, host, _, clock = runner_of(tmp_path)
     idle_host(host)
     clock.now = T0 + 60
-    assert runner.plan(issues, prs, dry=True)[0]["slots"] == [{"key": "ABC-7", "reason": "In Progress"}]  # a dry run wakes nobody
+    assert runner.plan(issues, prs, dry=True)[0]["slots"] == [{"key": "ABC-7", "reason": "idle 0 min"}]  # a dry run wakes nobody
     runner, host, _, clock = runner_of(tmp_path)  # a fresh runner: the dry run above kept `woke` for the event
     idle_host(host)
     clock.now = T0 + 60
     assert runner.fix_round(issues, prs, dry=False) == [] and host.wakes == [("ABC-7", WAKE_TEXT)]  # sent; the host answered False
-    assert runner.held(issues, prs, set()) == {"ABC-7": "In Progress"}
+    assert runner.held(issues, prs, set()) == {"ABC-7": "idle 0 min"}
 
 
-def test_a_fix_round_that_no_session_shows_holds_a_slot_and_a_review_in_progress_holds_none(tmp_path: Path) -> None:
+def test_a_fix_round_whose_session_is_idle_holds_a_slot_and_a_review_in_progress_holds_none(tmp_path: Path) -> None:
     """The log of 2026-11-24 16:57 UTC: a fix round whose pull request says "changes requested" and whose session is
-    not busy and not in `live` freed its slot for a moment, and the round started a new issue (`build 5/3`)."""
+    not busy and not in `live` freed its slot for a moment, and the round started a new issue (`build 5/3`). Its idle session
+    holds the slot for 10 minutes now (OWL-134)."""
     def decide(fix_state: str) -> tuple[orch.Runner, FakeHost, orch.StartRound, list[dict[str, Any]], list[dict[str, Any]]]:
         host = FakeHost()
         host.spaces = [{"workspace_id": "w1", "label": "ABC-8 ·", "agent_status": "working"},
+                       {"workspace_id": "w2", "label": "ABC-6 ·", "agent_status": "working"},
                        {"workspace_id": "w3", "label": "ABC-7 ·", "agent_status": "idle"}]
         runner = orch.Runner(fix_cfg(tmp_path, max_runs=3), host, None, Clock())
         issues = [issue("ABC-6", state="In Progress", area="backend"), issue("ABC-8", state="In Progress", area="frontend"),
@@ -2175,7 +2192,7 @@ def test_a_fix_round_that_no_session_shows_holds_a_slot_and_a_review_in_progress
 
     runner, host, decided, issues, prs = decide("In Progress")
     assert host.starts == [] and decided.items == [orch.Wait("ABC-9", orch.NO_SLOT)]
-    assert runner.held(issues, prs, decided.busy) == {"ABC-6": "In Progress", "ABC-7": "In Progress", "ABC-8": "In Progress"}
+    assert runner.held(issues, prs, decided.busy) == {"ABC-6": "busy", "ABC-7": "idle 0 min", "ABC-8": "busy"}
     runner, host, decided, issues, prs = decide("In Review")  # the same pull request in review: its issue is not In Progress
     assert [s[1] for s in host.starts] == ["run-it ABC-9 start"]
     assert set(runner.held(issues, prs, decided.busy)) == {"ABC-6", "ABC-8", "ABC-9"}
@@ -2738,26 +2755,107 @@ def test_a_session_in_review_holds_no_slot_and_a_fresh_start_does(tmp_path: Path
     runner.start_run("ABC-10", "start")
     clock.now += 30  # inside the grace time; both sessions alive
     issues = [issue("ABC-9", state="In Review", area="docs"), issue("ABC-10", area="infra"), issue("ABC-5", state="In Progress")]
-    assert runner.used(issues, [pr(9, "abc-9-x")]) == {"ABC-10", "ABC-5"}  # ABC-9 waits for its verdict; ABC-5 was started by hand
+    assert runner.used(issues, [pr(9, "abc-9-x")], {"ABC-5"}) == {"ABC-10", "ABC-5"}  # ABC-9 waits for its verdict; ABC-5 was started by hand
     clock.now += 200  # past the grace time: a start whose claim never showed holds no slot
-    assert runner.used(issues, [pr(9, "abc-9-x")]) == {"ABC-5"}
+    assert runner.used(issues, [pr(9, "abc-9-x")], {"ABC-5"}) == {"ABC-5"}
 
 
-def test_an_in_progress_fix_round_holds_its_slot_whether_its_session_lives_or_not(tmp_path: Path) -> None:
+def test_an_in_progress_fix_round_holds_its_slot_while_its_session_works(tmp_path: Path) -> None:
     runner, host, _, clock = runner_of(tmp_path)
     runner.start_run("ABC-7", "start")
     clock.now += 3600
     issues, prs = [issue("ABC-7", state="In Progress")], [pr(7, "abc-7-x", reviews=ASKED)]  # ready, not yet in draft
-    assert runner.used(issues, prs) == {"ABC-7"}  # R1-1: the session reads the verdict within a minute
+    working(host, "ABC-7")
+    runner.sessions_read()
+    assert runner.held(issues, prs) == {"ABC-7": "busy"}  # R1-1: the session reads the verdict within a minute
+    host.spaces = []
+    working(host, "ABC-7", status="idle")  # it waits for its own background test run: idle, and its tests use the CPUs
+    runner.sessions_read()
+    assert runner.held(issues, prs) == {"ABC-7": "idle 0 min"}
+    clock.now += 599
+    assert runner.held(issues, prs) == {"ABC-7": "idle 9 min"}  # the same idle spell, 599 s old
+    clock.now += 1
+    assert runner.held(issues, prs) == {} and runner.silent(issues, {}) == ["ABC-7"]  # 10 minutes idle: no slot, and the plan says so
+    working(host, "ABC-7")  # it works again
+    runner.sessions_read()
+    assert runner.held(issues, prs) == {"ABC-7": "busy"}
+    host.spaces = []
+    runner.sessions_read()
     host.ended.add("s1")
-    assert runner.used(issues, prs) == {"ABC-7"}  # no session shows, and the issue still holds its slot
+    assert runner.held(issues, prs) == {}  # no session shows: the issue holds no slot
     assert runner.used([issue("ABC-7", state="In Review")], prs) == set()  # a pull request in review holds none
+
+
+def test_an_idle_spell_starts_again_after_a_busy_turn_and_a_done_session_holds_no_slot(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path)
+    issues = [issue("ABC-7", state="In Progress")]
+    working(host, "ABC-7", status="idle")
+    runner.sessions_read()
+    clock.now += 500
+    working(host, "ABC-7")  # a second session of the key is busy: the key is busy, not idle
+    runner.sessions_read()
+    assert runner.held(issues, []) == {"ABC-7": "busy"}
+    host.spaces = []
+    working(host, "ABC-7", status="idle")  # idle again: the spell counts from now, not from 500 s ago
+    runner.sessions_read()
+    clock.now += 599
+    assert runner.held(issues, []) == {"ABC-7": "idle 9 min"}
+    host.spaces = []
+    working(host, "ABC-7", status="done")  # a session that ended holds nothing
+    runner.sessions_read()
+    assert runner.held(issues, []) == {}
+
+
+def test_a_start_or_a_wake_within_the_grace_time_holds_a_slot_that_the_list_does_not_show_yet(tmp_path: Path) -> None:
+    runner, _, _, clock = runner_of(tmp_path)
+    issues = [issue("ABC-7", state="In Progress")]
+    runner.sessions_read()  # a list that shows no session
+    runner.start_run("ABC-7", "start")
+    assert runner.held(issues, []) == {"ABC-7": "started 1 min ago"}
+    clock.now += runner.cfg.claim_grace_seconds
+    assert runner.held(issues, []) == {}
+    runner.woke_at["ABC-7"] = clock.now - 30
+    assert runner.held(issues, []) == {"ABC-7": "woken 1 min ago"}
+    clock.now += runner.cfg.claim_grace_seconds
+    assert runner.held(issues, []) == {}
+
+
+def test_a_host_that_lists_no_session_or_a_list_that_failed_keeps_each_issue_in_progress_as_a_slot(tmp_path: Path) -> None:
+    runner, host, _, _ = runner_of(tmp_path)
+    issues = [issue("ABC-7", state="In Progress")]
+    host.reports_status = False  # type: ignore[attr-defined]  # the plain process host
+    assert runner.held(issues, []) == {"ABC-7": "In Progress"}
+    del host.reports_status
+    assert runner.held(issues, []) == {}
+    host.workspaces = lambda: (_ for _ in ()).throw(RuntimeError("no list"))  # type: ignore[method-assign]
+    assert runner.sessions_read() is None
+    assert runner.held(issues, []) == {"ABC-7": "In Progress"}  # no list: the slots are not told from one
+
+
+def test_the_plan_lists_the_in_progress_issue_that_no_session_works_on(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path, max_runs=4)
+    working(host, "ABC-8", status="idle")
+    working(host, "ABC-12")
+    issues = [issue("ABC-12", state="In Progress", area="backend"), issue("ABC-8", state="In Progress", area="docs"),
+              issue("ABC-9", state="In Progress", area="infra")]
+    plan, _ = runner.plan(issues, [], dry=True)
+    assert plan["slots"] == [{"key": "ABC-12", "reason": "busy"}, {"key": "ABC-8", "reason": "idle 0 min"}]
+    assert plan["no_session"] == [{"key": "ABC-9", "reason": "In Progress, no session works"}] and plan["building"] == 2
+    assert "waits    ABC-9 (In Progress, no session works)" in orch.plan_text(plan, [])  # padded to the width of the Area names
+    assert orch.shown_state(plan)["no_session"] == plan["no_session"]
+    clock.now += 90  # the idle minutes change each round, the screen's text does
+    shown = orch.render(plan, clock.now, 80, 20, False)
+    assert "slots  2 of 4: ABC-12 (busy), ABC-8 (idle 0 min)" in shown and "waits  ABC-9 (In Progress, no session works)" in shown
+    assert not any("slots" in line or "waits" in line for line in orch.render(dict(plan, slots=[], no_session=[]), clock.now, 80, 20, False))
+    narrow = orch.render(plan, clock.now, 30, 20, False)
+    assert all(len(line) <= 30 for line in narrow) and any(line.startswith("slots  2 of 4") and line.endswith("…") for line in narrow)
 
 
 def test_the_round_names_each_held_slot_and_why_it_counts(tmp_path: Path) -> None:
     """under the round's line, each slot that `building` counts, with its reason; the state file has the same list."""
-    runner, _, _, clock = runner_of(tmp_path, max_runs=3)
+    runner, host, _, clock = runner_of(tmp_path, max_runs=3)
     runner.start_run("ABC-700", "start")
+    working(host, "ABC-663")
     clock.now += 30
     issues = [issue("ABC-663", state="In Progress", area="backend"), issue("ABC-700", area="docs"),
               issue("ABC-9", state="In Review", area="infra")]
@@ -2765,16 +2863,16 @@ def test_the_round_names_each_held_slot_and_why_it_counts(tmp_path: Path) -> Non
     state = tmp_path / "s.json"
     assert orch.round_once(runner.cfg, reads_of(issues, [pr(9, "abc-9-x")]), said.append, runner, dry=True, state_file=state)
     assert unstamped("\n".join(said))[:2] == ["T build 2/3 · review 1 · you 0",
-                                               "slots: ABC-663 (In Progress) · ABC-700 (started 1 min ago, not claimed yet)"]
+                                               "slots: ABC-663 (busy) · ABC-700 (started 1 min ago, not claimed yet)"]
     assert orch.json.loads(state.read_text())["slots"] == [
-        {"key": "ABC-663", "reason": "In Progress"}, {"key": "ABC-700", "reason": "started 1 min ago, not claimed yet"}]
+        {"key": "ABC-663", "reason": "busy"}, {"key": "ABC-700", "reason": "started 1 min ago, not claimed yet"}]
     clock.now += 61  # the age counts in whole minutes, up
     plan, _ = runner.plan(issues, [pr(9, "abc-9-x")], dry=True)
     assert plan["slots"][1] == {"key": "ABC-700", "reason": "started 2 min ago, not claimed yet"}
     assert "slots:" not in "\n".join(orch.queue_lines(plan))  # the pinned queue changes only when the queues change
     clock.now += CFG.claim_grace_seconds  # past the grace time: the start holds no slot
     plan, _ = runner.plan(issues, [pr(9, "abc-9-x")], dry=True)
-    assert plan["slots"] == [{"key": "ABC-663", "reason": "In Progress"}] and plan["building"] == 1
+    assert plan["slots"] == [{"key": "ABC-663", "reason": "busy"}] and plan["building"] == 1
 
 
 def test_the_round_prints_no_slots_line_with_no_slot_held(tmp_path: Path) -> None:
@@ -2783,8 +2881,11 @@ def test_the_round_prints_no_slots_line_with_no_slot_held(tmp_path: Path) -> Non
     assert not any(line.startswith("slots") for line in orch.plan_text(plan, events))
 
 
-def plan_of(tmp_path: Path, issues: list[dict[str, Any]], prs: list[dict[str, Any]], dry: bool = True, **changes: Any) -> Any:
-    runner, _, _, _ = runner_of(tmp_path, **changes)
+def plan_of(tmp_path: Path, issues: list[dict[str, Any]], prs: list[dict[str, Any]], dry: bool = True, busy: tuple[str, ...] = (),
+            **changes: Any) -> Any:
+    """One plan; `busy`: the keys that have a busy session in the host's list."""
+    runner, host, _, _ = runner_of(tmp_path, **changes)
+    working(host, *busy)
     return runner.plan(issues, prs, dry)
 
 
@@ -2793,7 +2894,7 @@ def test_the_plan_groups_the_waits_in_one_queue_per_area(tmp_path: Path) -> None
               issue("ABC-658", priority="low", area="orchestrator"), issue("ABC-602", size="XS", area="docs"),
               issue("ABC-636", area="docs"), issue("ABC-700", related=("ABC-602",), area="frontend"), issue("ABC-701"),
               issue("ABC-9", state="Escalated", area="infra"), issue("ABC-5", state="In Progress", area="backend")]
-    plan, events = plan_of(tmp_path, issues, [pr(386, "abc-386-x"), pr(9, "abc-9-y")], max_runs=3)
+    plan, events = plan_of(tmp_path, issues, [pr(386, "abc-386-x"), pr(9, "abc-9-y")], max_runs=3, busy=("ABC-5",))
     assert [(e.kind, e.key) for e in events] == [("would_start", "ABC-602")]
     assert (plan["building"], plan["max_runs"], plan["reviewing"], orch.your_count(plan)) == (1, 3, 1, 1)
     assert [(q["area"], [h["key"] for h in q["holders"]], [i["key"] for i in q["queue"]], q["next"]) for q in plan["areas"]] == [
@@ -2805,7 +2906,7 @@ def test_the_plan_groups_the_waits_in_one_queue_per_area(tmp_path: Path) -> None
                                                                                  "model": "claude-sonnet-5-5", "effort": "medium"}]
     text = orch.plan_text(plan, events)
     assert text[1:] == [
-        "slots: ABC-5 (In Progress)",
+        "slots: ABC-5 (busy)",
         "would start ABC-602 (claude-sonnet-5-5, medium)",
         "backend       ABC-5",
         "orchestrator  ABC-386 (in review) ▸ ABC-388, ABC-658",
@@ -3004,12 +3105,12 @@ def test_the_plan_names_a_wait_for_a_slot_and_a_start_never_claimed(tmp_path: Pa
     assert "ABC-635" not in [w["key"] for w in plan["other_waits"]]
     # a wait for a slot: in its Area's queue (the round's line has the count), or in the other waits with no Area
     issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-635", area="docs"), issue("ABC-636", area="docs")]
-    plan, _ = plan_of(tmp_path, issues, [], max_runs=1)
+    plan, _ = plan_of(tmp_path, issues, [], max_runs=1, busy=("ABC-5",))
     assert plan["other_waits"] == [] and plan["building"] == 1
     assert [(q["area"], [i["key"] for i in q["queue"]], q["next"]) for q in plan["areas"]] == [
         ("backend", [], None), ("docs", ["ABC-635", "ABC-636"], "ABC-635")]
     assert "docs     ▸ ABC-635, ABC-636" in orch.plan_text(plan, [])
-    plan, _ = plan_of(tmp_path, [issue("ABC-5", state="In Progress"), issue("ABC-635")], [], max_runs=1, distinct_areas=False)
+    plan, _ = plan_of(tmp_path, [issue("ABC-5", state="In Progress"), issue("ABC-635")], [], max_runs=1, distinct_areas=False, busy=("ABC-5",))
     assert plan["other_waits"] == [{"key": "ABC-635", "reason": "no free slot"}]
 
 
@@ -3162,6 +3263,7 @@ def test_the_queue_is_one_comment_edited_in_place(tmp_path: Path) -> None:
     assert body.startswith("Orchestrator queue at 2026-11-02T10:00:00Z.")
     assert orch.block_lines(body) == ["build 0/2 · review 0 · you 0", "docs  ABC-2 (starting) ▸ ABC-3"]
     clock.now += 5 * 60
+    working(runner.host, "ABC-2")
     queue_round(runner, [issue("ABC-2", state="In Progress", area="docs"), issue("ABC-3", area="docs")])
     assert fake.calls[2:] == [("update", "c1")] and len(fake.held) == 1  # the same comment, never a second one
     assert orch.block_lines(fake.held[0][1]) == ["build 1/2 · review 0 · you 0", "docs  ABC-2 ▸ ABC-3"]
@@ -7630,6 +7732,7 @@ def test_a_failed_line_starts_no_session_and_a_failed_start_keeps_the_stay_s_lin
 
 def test_a_decider_takes_no_slot_so_full_slots_still_start_it_and_the_plan_shows_it_deciding(tmp_path: Path) -> None:
     runner, host, _, _ = decider_runner(tmp_path)  # max_runs 2
+    working(host, "ABC-1", "ABC-2")
     issues = [issue("ABC-1", state="In Progress"), issue("ABC-2", state="In Progress"), in_decide()]
     plan, events = runner.plan(issues, [], False, entered=stay)
     assert "started_decider" in [e.kind for e in events] and plan["building"] == 2 and plan["max_runs"] == 2

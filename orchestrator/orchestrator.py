@@ -19,7 +19,7 @@ session for the fix (the owner's call, 2026-11-16): within `max_runs`, with the 
 round of PR #N)`, and never beside a busy session of the key (or one that this process started and the host does not list). One start for each wait: when that session also
 takes no fix within a second `claim_wait_seconds`, or the pull request waits for a fix again after it, the orchestrator moves the
 issue to Escalated with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
-start, within `max_runs`: none related to an issue that runs, and one per Area while `distinct_areas` is on. A
+start, within `max_runs` (a slot stands for a session that works: `Runner.held`, OWL-134): none related to an issue that runs, and one per Area while `distinct_areas` is on. A
 follow-up (`From: PR #N`) starts only when pull request N is no longer open (`unmerged_origin`; each of its
 `From: PR #N` lines for a follow-up that collects several reviews' findings).
 Each run gets the model and the effort level that the issue's difficulty labels map to (`run_settings`: the cells of the
@@ -69,7 +69,7 @@ with every missing key's line from the example, ready to paste.
 
 Several products: the config's own tables are the first product (its team, repo and `run_cwd`), and each `[[product]]`
 table adds one: `team_configs` makes a Config of each, `round_all` runs one round over them one after the other, each with its own
-runner, and `max_runs` stays one number for all (`Runner.elsewhere`: the slots that the other teams' last plans held). A run opens
+runner, and `max_runs` stays one number for all (`Runner.elsewhere`: the slots that the other teams' working sessions hold, read from the host's list). A run opens
 in its team's `run_cwd`; the repository, the closes and the escalations are the team's own.
 Each product names its session endpoint (`Endpoint`: `paseo_host`, `paseo_password_item`, `cpus`): its sessions run in the
 Paseo daemon at that address, in the product's own user or on another machine, and each `paseo` call for it goes there
@@ -1387,6 +1387,34 @@ SESSION_LABEL = re.compile(r"^([A-Z][A-Z0-9]{0,9}-[0-9]{1,7}) ·(?: #[0-9]{1,3})
 BUSY = {"working", "blocked"}  # herdr's agent states of a session that has not finished
 FINISHED = {"idle", "done"}  # herdr's agent states of a session that may close: "unknown" stays open too
 HOUR = 3600
+# A session that the host shows idle holds its slot this long (OWL-134): a session that waits for its own background test run
+# shows idle while its tests use the CPUs. A constant, not a config key: an installed config needs no new key.
+IDLE_SLOT_SECONDS = 600
+
+
+@dataclass
+class Sessions:
+    """What the host's list showed at its last read, for the slots (OWL-134): the keys that have a busy session, and for each
+    key with an idle session and no busy one, when this process first saw it idle (the list has no time of its own). A key whose
+    sessions are all done, or that has none, is in neither. Memory only: a restart sees each idle session as new, so it holds
+    its slot for another `IDLE_SLOT_SECONDS`. A list that failed to read leaves the last read as it was and sets `ok` to False:
+    the slots are then not told from it."""
+
+    busy: set[str] = field(default_factory=set)
+    idle: dict[str, float] = field(default_factory=dict)
+    ok: bool = True
+
+    def read(self, spaces: Iterable[tuple[str, str]], now: float) -> None:
+        """Take one read of the list: each (issue key, agent status) of a session that carries the orchestrator's label."""
+        listed = list(spaces)
+        self.busy = {k for k, status in listed if status in BUSY}
+        self.idle = {k: self.idle.get(k, now) for k in {k for k, status in listed if status == "idle"} - self.busy}
+        self.ok = True
+
+    def working(self, now: float) -> dict[str, str]:
+        """The keys whose sessions work, with why: `busy`, or `idle N min` for an idle one younger than `IDLE_SLOT_SECONDS`."""
+        return {**{k: f"idle {int((now - since) // 60)} min" for k, since in self.idle.items() if now - since < IDLE_SLOT_SECONDS},
+                **{k: "busy" for k in self.busy}}
 
 
 def key_variable(profile: str) -> str:
@@ -1596,9 +1624,10 @@ def drop_comment(key: str) -> str:
 
 # -- The round's plan: what the terminal, the log and the state file show. A GUI reads the state file, never the text.
 
-PLAN_VERSION = 8  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
+PLAN_VERSION = 9  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
 # `yours` is a list of what waits on the owner, no longer a count; 4: no key `session`; 5: `pause`; 6: `pause` is a list, a row for each profile with a stop
-# 7: the state file's `hosts`, each session's host (`Hosts.record`); 8: `deciding`, the issues in Decide with a decider at work
+# 7: the state file's `hosts`, each session's host (`Hosts.record`); 8: `deciding`, the issues in Decide with a decider at work;
+# 9: `no_session`, the issues in In Progress that hold no slot
 AREA_WAIT = "area "  # the first word of `pick_starts`' reason for the Area rule: such an issue waits in its Area's queue
 NO_SLOT = "no free slot"  # an issue with an Area that waits for a slot waits in its Area's queue too: the round's line has the count
 STARTS = ("started", "would_start")
@@ -1764,7 +1793,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
                slots: Mapping[str, str], running: Sequence[str], areas: Mapping[str, str | None], events: Sequence[Event],
                waits: Sequence[Wait], stacks: Sequence[tuple[str, str]], by_hand: Sequence[Dropped] = (),
                busy: Collection[str] | None = None, pause: Sequence[Mapping[str, Any]] = (),
-               deciding: Collection[str] = (), unclaimed: Collection[str] = ()) -> dict[str, Any]:
+               deciding: Collection[str] = (), unclaimed: Collection[str] = (), no_session: Collection[str] = ()) -> dict[str, Any]:
     """The round as data: the counts, `pause` (a row for each profile with a stop: its retry's wait or its pause, with the key, cause and phase), one queue per Area (the issues that hold it, then its issues in Todo in the order they
     start: those that wait for the Area or for a slot, and the blocked ones), the slots in use with why each counts
     (`Runner.held`), the other waits, the count of the issues in Todo that a skip label holds back (`hands_off`), the events, the draft stacks, and the open pull requests of canceled issues
@@ -1773,6 +1802,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     `deciding`: the issues in Decide whose decider session is at work; such an issue is not in `yours` (the decider may answer
     it), and every other issue in Decide is: a `For the owner` comment, a decider that ended with no comment, or no decider.
     `unclaimed`: the issues in Todo that two starts did not get claimed; each is in `yours` too.
+    `no_session`: the issues in In Progress that hold no slot because no session of them works (`Runner.silent`), each with its reason.
     Keys, Area names, states and reasons only: no issue text."""
     by_key = {str(i["identifier"]): i for i in issues}
     now = _seconds(stamp) or 0.0
@@ -1827,6 +1857,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     return {
         "version": PLAN_VERSION, "time": stamp, "poll_seconds": cfg.poll_seconds, "building": len(slots), "max_runs": cfg.max_runs,
         "reviewing": len(reviewing),
+        "no_session": [{"key": k, "reason": f"{cfg.in_progress}, no session works"} for k in sorted(no_session)],
         "yours": yours, "deciding": sorted(deciding), "prs": sorted(states, key=lambda p: p["number"]),
         "slots": [{"key": k, "reason": why} for k, why in slots.items()], "areas": queues,
         "other_waits": [{"key": w.key, "reason": w.reason} for w in other],
@@ -1846,6 +1877,7 @@ def shown_state(plan: Mapping[str, Any]) -> dict[str, Any]:
     return {"counts": counts_text(plan), "slots": [s["key"] for s in plan["slots"]], "pause": plan.get("pause"),
             "quiet": [e for e in plan["events"] if e["event"] in QUIET], **{k: plan[k] for k in ("areas", "other_waits", "stacks")},
             "hands_off": plan.get("hands_off") or 0, "close_by_hand": plan.get("close_by_hand") or [],
+            "no_session": plan.get("no_session") or [],
             "yours": plan.get("yours"), "deciding": plan.get("deciding") or [], "prs": [{k: p[k] for k in ("key", "number", "state", "reason")} for p in plan.get("prs") or []]}
 
 
@@ -1931,6 +1963,8 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
         rows.append((q["area"], " ▸ ".join(p for p in (held, queue) if p) if held else f"▸ {queue}"))
     if plan["other_waits"]:
         rows.append(("other waits", " · ".join(f"{w['key']} {w['reason']}" for w in plan["other_waits"])))
+    if plan.get("no_session"):
+        rows.append(("waits", " · ".join(f"{w['key']} ({w['reason']})" for w in plan["no_session"])))
     if plan["stacks"]:
         rows.append(("draft stacks", ", ".join(f"{s['key']} on {s['on']}" for s in plan["stacks"]) + " (by hand: /implement)"))
     rows += [(f"#{p['number']}", pr_text(p)) for p in shown_prs(plan)]
@@ -2074,9 +2108,15 @@ def _one_line(items: Sequence[str], width: int, first: str) -> str:
     return first  # not reached: shown == 0 returns
 
 
+def _clip(line: str, width: int) -> str:
+    return line if len(line) <= width else line[:max(1, width - 1)] + "…"
+
+
 def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None, commit: str = "") -> list[str]:
     """The plan as the lines of a screen `width` wide and `height` tall: the round's local time, the counts and the plan's
-    age (in a narrow pane `updated` goes first, then the counts' names `b` and `r`, then the age); each Area in bold with the issues that hold it (`●` building, `◐` in review) and its Todo queue after
+    age (in a narrow pane `updated` goes first, then the counts' names `b` and `r`, then the age); then the slots with the session of each
+    (`slots  2 of 4: ABC-12 (busy), XYZ-7 (idle 3 min)`) and the issues in In Progress that no session works on
+    (`waits  ABC-9 (In Progress, no session works)`); each Area in bold with the issues that hold it (`●` building, `◐` in review) and its Todo queue after
     `▸`, wrapped; then `yours`: what waits on the owner with its reason (bold yellow), `deciding`: the issues in Decide with a
     decider at work, `pull requests`: each other open
     pull request on one line with its age and state (a stale one red), and `other`: the count of the `hands-off` issues, the other waits, the draft stacks,
@@ -2113,6 +2153,10 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
         top.append(head + paint(you, BOLD_YELLOW if mark else "") + (" · " + paint(tail, RED if old else GRAY) if tail else "") + (paint(mine, GRAY) if mine else ""))
     elif not top:
         top.append("no round yet")
+    if slots := plan.get("slots") or []:  # the sessions that hold the slots, then the issues in In Progress that have none (OWL-134)
+        top.append(_clip(f"slots  {len(slots)} of {plan['max_runs']}: " + ", ".join(f"{s['key']} ({s['reason']})" for s in slots), width))
+    if silent := plan.get("no_session") or []:
+        top.append(_clip("waits  " + ", ".join(f"{w['key']} ({w['reason']})" for w in silent), width))
 
     def areas(compact: bool, queues: bool = True) -> list[str]:
         lines: list[str] = []
@@ -2878,6 +2922,8 @@ class ProcessHost:
     """A run is a detached process (a new session: a restart of the orchestrator does not end it), its output in a file.
     For a host with no herdr, and for the tests."""
 
+    reports_status = False  # it lists no session, so no slot is told from a list: each issue in In Progress holds one (OWL-134)
+
     def __init__(self, log_dir: Path) -> None:
         self.log_dir = log_dir
         self.procs: dict[str, subprocess.Popen[bytes]] = {}
@@ -3042,6 +3088,7 @@ class Hosts:
                  clock: Callable[[], float] = time.time, drop_after: float = 12 * HOUR,
                  endpoints: Collection[str] | None = None, make_endpoint: Callable[[Endpoint], Host] | None = None) -> None:
         self.name, self.primary, self.make, self.clock, self.drop_after = name, primary, make, clock, drop_after
+        self.reports_status = getattr(primary, "reports_status", True)  # the host in force starts the sessions: its list tells the slots
         self.seen: dict[str, list[tuple[str, str, float]]] = {name: []}  # host -> (key, id, first seen) of its sessions
         self.unreached: dict[str, float] = {}  # old host -> when its list first failed
         self.where: dict[str, str] = {}  # workspace id -> its host, from the last list: `close`
@@ -3751,7 +3798,7 @@ class Runner:
     told: set[str] = field(default_factory=set)  # the workspaces a dry run printed `would close` for: once each
     told_prs: set[int] = field(default_factory=set)  # the pull requests a dry run printed `would close PR` for: once each
     by_hand: list[Dropped] = field(default_factory=list)  # this round's pull requests of canceled issues that are the owner's
-    elsewhere: Callable[[], int] = field(default=lambda: 0)  # the slots that the other teams' runs hold: `max_runs` is one number for all teams
+    elsewhere: Callable[[], int] = field(default=lambda: 0)  # the slots that the other teams' working sessions hold (`slots_elsewhere`): `max_runs` is one number for all teams
     host_name: str = field(default_factory=socket.gethostname)  # the second half of each start token
     own_tokens: set[str] = field(default_factory=set)  # the start tokens of this process: its own run line never blocks its retry
     prestart: Callable[[], Sequence[Line]] = field(default=lambda: [])  # the setup preflight before a start
@@ -3770,6 +3817,8 @@ class Runner:
     discounted: dict[str, int] = field(default_factory=dict)  # key -> starts whose run line stays on the issue, but that no try counts (a setup failure)
     todo_entered: dict[str, float | None] = field(default_factory=dict)  # key in Todo -> when its stay began: one read a stay
     no_claim_said: set[str] = field(default_factory=set)  # keys whose note of a start that no session claimed is on the issue
+    rest: Sessions = field(default_factory=Sessions)  # the host's list as the last read showed it: busy sessions, and when each key began to show idle
+    states: dict[str, str] = field(default_factory=dict)  # key -> its Linear state in this team's last good round: the other teams' count of slots reads it
 
     @property
     def resumed_at(self) -> float | None:
@@ -3935,7 +3984,9 @@ class Runner:
         try:
             listed = [(k, str(s.get("agent_status") or "")) for s in self.host.workspaces() if (k := own_key(s.get("label")))]
         except Exception:
+            self.rest.ok = False
             return None
+        self.rest.read(listed, self.clock())
         shown = {k for k, _ in listed}
         beside = {k for k, status in listed if status in BUSY} | {k for k in self.live if k not in shown}
         return beside, {k for k, status in listed if status in FINISHED} - beside
@@ -4142,26 +4193,49 @@ class Runner:
 
     def held(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]],
              busy: Collection[str] = ()) -> dict[str, str]:
-        """Each slot in use, key -> why it counts: each issue in In Progress, as the state's name, whatever its pull request
-        and its session show. A fix round counts too: its pull request still says "changes requested", and its session
-        is at rest between two turns or before the wake, so any signal of the pull request or the session would free its slot
-        for a moment, and a new start would take it (`build 5/3`, 2026-11-24). Then each key this process started less than
-        `claim_grace_seconds` ago whose issue is still in Todo (its claim may not show yet): `started N min ago, not claimed
-        yet`. Then each key of `busy` (the busy sessions of the round's one list read) whose issue is in Todo: `session busy,
-        not claimed yet`; a restart loses `last_start`, and without this a busy session of a Todo issue would hold no slot. A
-        run in review holds no slot, whoever started it: its issue is not In Progress, and its session only waits for the
-        verdict. The count can pass `max_runs` by a review that sends a pull request back while all slots are full: the wake of
-        a fix round's session waits for no slot. A new session for a fix still needs a free slot (`fix_events`: it counts the
-        other In Progress issues, not its own). Keys and reasons only: no issue text."""
+        """Each slot in use, key -> why it counts. A slot stands for a session that works (OWL-134, the owner's call, 2026-12-06).
+        An issue in In Progress holds one while a session of its key is busy (`busy`), or idle for less than `IDLE_SLOT_SECONDS`
+        (`idle N min`: a session that waits for its own background test run shows idle while its tests use the CPUs), or this
+        process started or woke it less than `claim_grace_seconds` ago (`started N min ago`, `woken N min ago`: the list may not
+        show it yet). An issue in In Progress with no such session holds none: a session that stopped on an error, one that waits
+        for a wake it will not get, and an approved head that `gates-failed` sent back before a session took it (`silent`
+        lists them). A fix round holds its slot as any such issue does: while its session works. Its pull request still says
+        "changes requested" at rest, so no signal of the pull request counts. A host that lists no session (a plain process),
+        or a list that the last read could not get, keeps the older count: each issue in In Progress, as the state's name.
+        Then each key this process started less than `claim_grace_seconds` ago whose issue is still in Todo (its claim may not
+        show yet): `started N min ago, not claimed yet`. Then each key of `busy` (the busy sessions of the round's one list read)
+        whose issue is in Todo: `session busy, not claimed yet`; a restart loses `last_start`, and without this a busy session
+        of a Todo issue would hold no slot. A run in review holds no slot, whoever started it: its issue is not In Progress, and
+        its session only waits for the verdict. The count can pass `max_runs` by a review that sends a pull request back while
+        all slots are full: the wake of a fix round's session waits for no slot. A new session for a fix still needs a free
+        slot (`fix_events`: it counts the other In Progress issues, not its own). Keys and reasons only: no issue text."""
         now = self.clock()
         todo = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
-        slots = {str(i["identifier"]): self.cfg.in_progress for i in issues if i.get("state") == self.cfg.in_progress}
+        slots = {str(i["identifier"]): why for i in issues if i.get("state") == self.cfg.in_progress
+                 and (why := self.session_slot(str(i["identifier"]), busy, now))}
         for key, at in self.last_start.items():
             if now - at < self.cfg.claim_grace_seconds and key in todo and key in self.unclaimed:  # a start that ended holds no slot
                 slots[key] = f"started {max(1, math.ceil((now - at) / 60))} min ago, not claimed yet"
         for key in sorted(todo & set(busy)):
             slots.setdefault(key, "session busy, not claimed yet")
         return slots
+
+    def session_slot(self, key: str, busy: Collection[str], now: float) -> str:
+        """Why the issue in In Progress holds a slot (`held`), or an empty text when no session of it works."""
+        if not getattr(self.host, "reports_status", True) or not self.rest.ok:
+            return self.cfg.in_progress
+        if key in busy:
+            return "busy"
+        if why := self.rest.working(now).get(key):
+            return why
+        for table, word in ((self.last_start, "started"), (self.woke_at, "woken")):
+            if (at := table.get(key)) is not None and now - at < self.cfg.claim_grace_seconds:
+                return f"{word} {max(1, math.ceil((now - at) / 60))} min ago"
+        return ""
+
+    def silent(self, issues: Sequence[Mapping[str, Any]], slots: Mapping[str, str]) -> list[str]:
+        """The keys in In Progress that hold no slot because no session of them works (the plan's `no_session`)."""
+        return sorted(str(i["identifier"]) for i in issues if i.get("state") == self.cfg.in_progress and str(i["identifier"]) not in slots)
 
     def origin_areas(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]],
                      labels: Callable[[str], list[str]] | None, branch: Callable[[int], str] | None
@@ -4235,6 +4309,7 @@ class Runner:
             for s in listed:
                 if decided := decider_key(s.get("label")):
                     deciders[decided] = deciders.get(decided, False) or str(s.get("agent_status") or "") in BUSY
+            self.rest.read(spaces, now)
             busy = {k for k, status in spaces if status in BUSY}
             idle = {k for k, status in spaces if status == "idle"} - busy
             recent |= busy
@@ -4245,6 +4320,7 @@ class Runner:
                      and self.at_rest(started, listed)}
         except Exception as e:
             no_list = True
+            self.rest.ok = False
             lines.append(Event("start_failed", "", f"no start this round: the session list failed: {type(e).__name__}", type(e).__name__))
         for key in ended:  # its start holds no slot and no Area any more: the next start comes in this round
             started = self.unclaimed.pop(key)
@@ -4762,7 +4838,9 @@ class Runner:
         stamp = datetime.fromtimestamp(self.clock(), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         # A session that this process started and that still runs is busy too: a plain process shows in no list (`sessions_read`)
         busy = (decided.busy | {k for k, started in self.live.items() if self.host.alive(started.session)}) if decided.listed else None
-        plan = build_plan(issues, prs, self.cfg, stamp=stamp, slots=self.held(issues, prs, decided.busy), running=decided.running,
+        self.states = {str(i["identifier"]): str(i.get("state")) for i in issues}
+        slots = self.held(issues, prs, decided.busy)
+        plan = build_plan(issues, prs, self.cfg, stamp=stamp, slots=slots, running=decided.running, no_session=self.silent(issues, slots),
                           areas=decided.areas, events=events, waits=[*(w for w in decided.items if isinstance(w, Wait)), *(Wait(k, r) for k, r in self.fix_waits.items())],
                           stacks=stack_pairs(issues, prs, self.cfg), by_hand=self.by_hand, busy=busy, pause=self.pause_plan(),
                           deciding=self.deciding(issues, decided.deciders if decided.listed else None), unclaimed=decided.unclaimed)
@@ -5914,17 +5992,31 @@ def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes:
 
 
 def slots_elsewhere(teams: Sequence[Team], me: Team) -> Callable[[], int]:
-    """The count of slots that the other teams' runs held in their last plan: what `me` takes off `max_runs`. A dry round
-    starts nothing, so a `would_start` or `would_start_fix` of the plan takes a slot as a real start does (a real round's
-    `started` is in `building` already: it is not counted twice)."""
-    def count(runner: Runner) -> int:
-        plan = runner.last or {}
-        held = int(plan.get("building") or 0)
-        if runner.confirmed_slot and not any(s["key"] == runner.confirmed_slot for s in plan.get("slots", [])):
-            held += 1
-        return held + sum(1 for e in plan.get("events") or [] if e.get("event") in ("would_start", "would_start_fix"))
+    """The count of slots that the other teams' sessions hold: what `me` takes off `max_runs` (OWL-134). It reads the host's list
+    as `me`'s round read it (`Runner.rest`, one list of every endpoint and every team), never another team's last plan: a team
+    whose rounds fail keeps an old plan, and that plan once held all the other team's slots for 21 hours (2026-12-04). A key of
+    another team holds a slot while a session of it is busy, or idle for less than `IDLE_SLOT_SECONDS`, as `Runner.held` counts
+    for its own team; its issue holds none when that team's last good round saw it in a state that is neither In Progress nor
+    Todo (a run in review). Also each key that team's runner started less than `claim_grace_seconds` ago and that still runs, and its late
+    launch (`confirmed_slot`). A dry round starts nothing, so a `would_start` or `would_start_fix` of the plan takes a slot as a real
+    start does (a key counts once)."""
+    def count() -> int:
+        runner = me.runner
+        now = runner.clock()
+        working = runner.rest.working(now)
+        held: set[str] = set()
+        for other in teams:
+            if other is me:
+                continue
+            o, cfg = other.runner, other.cfg
+            held |= {k for k in working if k.rpartition("-")[0] == cfg.team and o.states.get(k, cfg.in_progress) in (cfg.in_progress, cfg.todo)}
+            held |= {k for k, at in o.last_start.items() if now - at < cfg.claim_grace_seconds and k in o.live}
+            if o.confirmed_slot:
+                held.add(o.confirmed_slot)
+            held |= {str(e["key"]) for e in (o.last or {}).get("events") or [] if e.get("event") in ("would_start", "would_start_fix")}
+        return len(held)
 
-    return lambda: sum(count(o.runner) for o in teams if o is not me)
+    return count
 
 
 def combined_state(teams: Sequence[Team], entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -5953,7 +6045,7 @@ def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: b
     not a dry run's repeat, or when `shown_state` changed; after `HEARTBEAT_SECONDS` of quiet it prints one `no change since`
     line. A failed read or write prints its error each time, writes the last plan again with the failure to `state_file`
     (`--check` and `--watch` read it), and returns False; it never raises. One team's failure never stops the others. The
-    teams share `max_runs`: each runner counts the slots that the others held in their last plan (`Runner.elsewhere`). With
+    teams share `max_runs`: each runner counts the slots that the other teams' working sessions hold (`Runner.elsewhere`). With
     `daemon` (Paseo, not dry), `daemon_step` keeps that daemon on the profile in force before any start."""
     first = teams[0]
     halt, now = first.runner.halt, first.runner.clock()

@@ -214,6 +214,12 @@ say so and ask the owner first.
     draft when that is later, the wake goes out at any time while the fix waits, and no escalation comes while a session
     of the key is busy or a free slot is the only thing missing (the owner's call, 2026-12-06: 3 escalations in two weeks
     were needless, and the owner's move to Todo needs the same slot).
+  - **A slot of `max_runs` stands for a session that works, not for an issue in In Progress** (the owner's call,
+    2026-12-06, OWL-134). `max_runs` keeps the runs' tests from overloading the machine's CPUs, and a session that
+    stopped on an error, or waits for a wake, uses none. One team's failing rounds once held all of the other team's
+    slots for 21 hours (2026-12-04). So an issue in In Progress holds a slot while a session of its key is busy, idle
+    for less than 10 minutes (a session that waits for its own background test run shows idle) or started or woken
+    less than `claim_grace_seconds` ago. The other teams' slots come from the host's list, never from their last plans.
 - **The agent loop moves to its own public repository, which names no product** (2026-11-23, the owner's calls). The
   name owlcode reads as "I'll code", and the owl works at night while the owner sleeps. The owner shows the loop in
   public, and the products that it builds stay private. So the whole loop lives here: the orchestrator, the review
