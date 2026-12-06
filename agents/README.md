@@ -849,7 +849,8 @@ owner just sent to has its `claim_wait_seconds` (the pause's end is kept in memo
 from GitHub's times again). Another error, a crash for example, pauses nothing. herdr and a plain process cannot see a turn's
 error, so they never pause.
 When the pull request is still ready
-5 minutes after the event that began the wait (`claim_wait_seconds`), no session took it: the orchestrator starts one new session for the issue
+5 minutes after the event that began the wait (`claim_wait_seconds`; the count starts again at the last time the pull request
+left draft, when that is later than the event: a session that claimed the round has its time), no session took it: the orchestrator starts one new session for the issue
 with the run command, as a start from Todo does (the owner's call, 2026-11-16). That session resumes the issue from its
 pull request ("Before you change a file", step 4 of the implementer's brief). The start follows the same slot rule as a start
 from Todo (within `max_runs`), never begins beside a session of the key that the host shows busy (or that this process started
@@ -858,8 +859,13 @@ pytest workers N (fix round of PR #N)` on the issue (the review's model and the 
 is the record of the start, so a restart of the service starts no second one. A dry run prints `would start a fix session for
 KEY`. When that session did not claim the fix (the draft mark) within a second `claim_wait_seconds`, or the same pull request
 waits for a fix again after it, the orchestrator adds `escalated` to the pull request, writes one comment (it says that one
-session was started), and moves the issue to Escalated. A wait that could not start a session (a session beside it, no free
-slot, no session list) escalates after two `claim_wait_seconds`, with a comment that says no session was started.
+session was started), and moves the issue to Escalated. A wait with no session started for it (a pull request that waits again after an earlier start has such a wait) never escalates while a session of
+the key is busy, or while a free slot is all that a new session lacks (the owner's call, 2026-12-06: the owner's move to
+Todo needs the same slot, and a session that works may still take the fix): the plan shows it as `fix waits: its session is
+busy` or `fix waits: a slot`, and the start comes when the session turns idle or a slot frees. The wake goes out at any time
+while the fix waits, not only in the first 5 minutes, and no new session starts for `claim_grace_seconds` after it. A wait
+that could not start a session because the session list cannot be read escalates after two `claim_wait_seconds`, with a
+comment that says no session was started.
 A launch failure before a session exists does not count as a try. It halts starts and fix escalations for all teams.
 Wakes, closes and queue updates continue. A passing preflight lets the service retry; a late confirmation of a session
 clears its halt without preflight. A request

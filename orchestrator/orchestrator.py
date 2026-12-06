@@ -14,11 +14,11 @@ that a test replaces. A run is a session in a session host (`start_run`): herdr,
 the host in their own config (the owner's call, 2026-11-11): the host is a personal view of the runs. A switch of `session_host` needs no wait (`Hosts`): new sessions start on the new host, and a session of the old host gets its wakes and its close there. With `dry_run` it prints
 what it would do and writes nothing to Linear or GitHub. The session that opened a pull request runs its own fix round (the owner's call,
 2026-11-10). When an issue waits for a fix, the orchestrator first wakes that session with a message, once for each event, when the host shows it
-idle (`wake_events`). When no session took the fix within `claim_wait_seconds`, it starts one new
+idle (`wake_events`, at any round while the fix waits). When no session took the fix within `claim_wait_seconds` (from the review, or from the last time the pull request left draft), it starts one new
 session for the fix (the owner's call, 2026-11-16): within `max_runs`, with the run line `Run: MODEL, effort EFFORT (fix
 round of PR #N)`, and never beside a busy session of the key (or one that this process started and the host does not list). One start for each wait: when that session also
 takes no fix within a second `claim_wait_seconds`, or the pull request waits for a fix again after it, the orchestrator moves the
-issue to Escalated with one comment. It starts the issues in Todo that can
+issue to Escalated with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
 start, within `max_runs`: none related to an issue that runs, and one per Area while `distinct_areas` is on. A
 follow-up (`From: PR #N`) starts only when pull request N is no longer open (`unmerged_origin`; each of its
 `From: PR #N` lines for a follow-up that collects several reviews' findings).
@@ -1117,6 +1117,8 @@ def rerun_pending(pr: Mapping[str, Any], why: str, since: float, now: float, cfg
     return False
 
 
+BUSY_WAIT = "fix waits: its session is busy"  # the plan's reason for a fix that no session took while a session of the key works
+SLOT_WAIT = "fix waits: a slot"  # ... and while no free slot is the only thing that a new session lacks
 ESCALATION = "This issue waits for a fix"  # the first words of the orchestrator's escalation comment
 
 
@@ -1616,7 +1618,7 @@ OWNER_REASONS = (
 class Event:
     """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
     escalation_failed, no_claim, no_claim_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
-    would_start_decider, decider_line_failed or decider_read_failed. A start carries the run's model and effort level.
+    would_start_decider, decider_line_failed, decider_read_failed or draft_read_failed. A start carries the run's model and effort level.
     `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text."""
 
     kind: str
@@ -3166,6 +3168,7 @@ class Reads:
     branch: Callable[[int], str] | None = None  # one pull request's branch: the issue of a closed pull request a follow-up came from
     final: Final | None = None  # one issue's state, when it entered it if final, and its labels
     entered: Callable[[str, str], float | None] | None = None  # when an issue last moved into a state: a stay in Decide's start
+    left_draft: Callable[[int], float | None] | None = None  # when one pull request last left draft (its ready mark): a fix wait counts from it
 
 
 def read_linear(cfg: Config, environ: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
@@ -3204,11 +3207,28 @@ def read_github(cfg: Config) -> list[dict[str, Any]]:
     return found
 
 
+READY_MARK_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) "
+                    "{ timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) { nodes { ... on ReadyForReviewEvent { createdAt } } } } } }")
+
+
+def read_left_draft(cfg: Config, number: int) -> float | None:
+    """When pull request `number` last left draft: the time of its newest ready mark, through `gh`. None when it has none.
+    `gh pr list` has no such field, so a fix wait reads it only for a pull request that has waited `claim_wait_seconds`."""
+    owner, _, name = cfg.repo.partition("/")
+    command = ["gh", "api", "graphql", "-f", f"query={READY_MARK_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
+               "--jq", ".data.repository.pullRequest.timelineItems.nodes[0].createdAt // empty"]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=GH_TIMEOUT, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(f"gh api graphql failed: {done.stderr.strip()[:300]}")
+    return _seconds(done.stdout.strip()) if done.stdout.strip() else None
+
+
 def real_reads(cfg: Config) -> Reads:
     """The reads of one team through its Linear module and its repository."""
     return Reads(issues=lambda: read_linear(cfg), prs=lambda: read_github(cfg),
                  labels=lambda key: list(linear_api(cfg).issue(key)["labels"]), branch=lambda number: read_branch(cfg, number),
-                 final=lambda key: read_final(cfg, key), entered=lambda key, state: _seconds(linear_api(cfg).entered(key, state)))
+                 final=lambda key: read_final(cfg, key), entered=lambda key, state: _seconds(linear_api(cfg).entered(key, state)),
+                 left_draft=lambda number: read_left_draft(cfg, number))
 
 
 @dataclass(frozen=True)
@@ -3698,6 +3718,9 @@ class Runner:
     woke: dict[str, float] = field(default_factory=dict)  # key -> the wait's start (`waiting_since`) whose session was woken: one wake
     # for each event, in memory only (a restart may wake once more: the draft claim still guards the fix round)
     todo_wake: dict[str, bool] = field(default_factory=dict)  # key in Todo -> True: its idle session was woken, False: the wake found none
+    woke_at: dict[str, float] = field(default_factory=dict)  # key -> when its wake went out: no new session for `claim_grace_seconds` after it (memory only)
+    fix_waits: dict[str, str] = field(default_factory=dict)  # key -> why this round's fix wait neither starts nor escalates (BUSY_WAIT, SLOT_WAIT): the plan's `other_waits`
+    draft_said: set[tuple[str, float, str]] = field(default_factory=set)  # (key, wait's start, error type) of a draft_read_failed already printed
     wake_said: set[tuple[str, float, str]] = field(default_factory=set)  # (key, wait's start, error type) of a wake_failed already printed
     shown: dict[str, Any] | None = None  # the state the loop printed last (`shown_state`); None after a failed round
     said_at: float | None = None  # when the loop printed last: a round or a heartbeat
@@ -3863,8 +3886,9 @@ class Runner:
             events.append(Event("halted", key, f"start failed for {key}: the agent is in error before its claim", cause))
         return events
 
-    def fix_round(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool) -> list[str]:
-        return [e.text for e in self.fix_events(issues, prs, dry)]
+    def fix_round(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
+                  left_draft: Callable[[int], float | None] | None = None) -> list[str]:
+        return [e.text for e in self.fix_events(issues, prs, dry, left_draft)]
 
     def pause_plan(self) -> list[dict[str, Any]]:
         """The plan's `pause`: one row for each profile with a stop: the stopped session's key and cause, and whether the row
@@ -3906,7 +3930,7 @@ class Runner:
         tries again, until the session is idle or the wait ends. A host that finds no session or a busy one answers False: no
         event, and the ladder goes on. A host that fails raises: one `wake_failed` for each wait and error type. A dry run
         sends nothing and says `would wake` for a key whose session the list shows finished. No Linear comment. `fix_events`
-        calls it only while the event is younger than `claim_wait_seconds`."""
+        calls it in every round while the fix waits, until the event has its one wake."""
         found = sessions()
         if found is None or key in found[0]:
             return []
@@ -3927,15 +3951,22 @@ class Runner:
         self.woke[key] = since
         return [Event("woke", key, f"woke the session of {key} ({why})", why)]
 
-    def fix_events(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool) -> list[Event]:
+    def fix_events(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
+                   left_draft: Callable[[int], float | None] | None = None) -> list[Event]:
         """A fix that no session took: the issue waits for a fix (`can_resume`, not the restart label) and its pull request is
-        still ready `claim_wait_seconds` after it began to wait. The session that opened the pull request runs its own fix round
-        and claims it with the draft mark. At once, when the round sees the event, the orchestrator wakes that session with a
-        message, if the host shows it idle (`wake_events`). When none claimed, the orchestrator starts one new session for the issue, once (the owner's
+        still ready `claim_wait_seconds` after it began to wait. The wait counts from the review (or the failed check, or the
+        conflict comment), or from the last time the pull request left draft (`left_draft`) when that is later: a session that
+        claimed the round and went back to ready has its time. The session that opened the pull request runs its own fix round
+        and claims it with the draft mark. When the round sees the event, and at any later round while the fix waits (the session
+        may turn idle late), the orchestrator wakes that session with a message, if the host shows it idle (`wake_events`); a
+        round that woke it starts nothing, and no session starts for `claim_grace_seconds` after a wake. When none claimed, the orchestrator starts one new session for the issue, once (the owner's
         call, 2026-11-16: `fix_began` keeps the start, so a restart or a later round starts no second one), within
         `max_runs` and never beside a busy session of the key in the host's list (or one that this process started and the list does not show). It escalates when that session
         took the fix neither within a second `claim_wait_seconds`, or when the pull request waits again after it. A wait that
-        could not start a session (a session beside it, no free slot, no list) escalates after two `claim_wait_seconds`.
+        could not start a session because the session list cannot be read escalates after two `claim_wait_seconds`. It never
+        escalates while no session was started for the wait and a session of the key is busy, or while a free slot is all that
+        a new session lacks (the owner's call, 2026-12-06): `fix_waits` holds the reason, `fix waits: its session is busy` or `fix waits:
+        a slot`, and the plan shows it in `other_waits`. The session may still take the fix, and a slot may free.
         The times come from GitHub, so a restart loses nothing, except the pause floor: `resumed_at` is kept in memory, so a restart
         within `claim_wait_seconds` after a resume counts from GitHub's times again. While the host's pause of a profile holds
         (`Stops.pause`) the round wakes, starts and escalates nothing for an issue whose cell runs on that profile (a pause of a session with no profile label holds every issue): after the pause, a wait counts from the pause's end
@@ -3943,6 +3974,7 @@ class Runner:
         nothing while a rerun can still come (`rerun_pending`)."""
         lines: list[Event] = []
         now, wait = self.clock(), self.cfg.claim_wait_seconds
+        self.fix_waits = {}
         for key, started in list(self.live.items()):
             if not self.host.alive(started.session):
                 del self.live[key]
@@ -3975,34 +4007,57 @@ class Runner:
                 if began is not None and began >= since:
                     began = max(began, floor)
                 since = max(since, floor)
-            if now - since < wait or self.halted(profile):
-                # A halt stops new sessions and escalations, not wakes of an existing session.
-                if (began is None or began < since) and self.woke.get(key) != event_at:
-                    lines += self.wake_events(key, pr, why, event_at, dry, sessions)
-                continue
+            # The wake goes at any time while the fix waits (the session may turn idle late), once for each event. A wake that
+            # was sent ends this round's turn: that session is on the fix, and a new session beside it would be a second one.
+            if (began is None or began < since) and self.woke.get(key) != event_at:
+                woke = self.wake_events(key, pr, why, event_at, dry, sessions)
+                lines += woke
+                if any(e.kind in ("woke", "would_wake") for e in woke):
+                    self.woke_at[key] = now
+                    continue
+            # The wait counts from the later of: the review (or the failed check, or the conflict), and the last time the pull
+            # request left draft (a session that claimed the round and went back to ready).
+            counted = since
+            if now - counted >= wait and not self.halted(profile) and left_draft is not None:
+                try:
+                    mark = left_draft(int(pr["number"]))
+                except Exception as e:  # no time for the mark: nothing starts or escalates for this wait in this round
+                    if (key, event_at, type(e).__name__) not in self.draft_said:
+                        self.draft_said.add((key, event_at, type(e).__name__))
+                        lines.append(Event("draft_read_failed", key, f"read of the draft marks of PR {pr['number']} failed: {type(e).__name__}: {e}", type(e).__name__))
+                    continue
+                counted = max(counted, mark) if mark is not None else counted
+            if now - counted < wait or self.halted(profile):
+                continue  # a halt stops new sessions and escalations, not the wakes above
             reason = ""  # why no session was started for this wait
             if began is None and not escalated_since(issue, event_at):  # an escalation that failed to move the issue is tried again, not started
                 found = sessions()
                 beside = found[0] if found is not None else None
-                recent = now - self.last_start.get(key, -math.inf) < self.cfg.claim_grace_seconds
+                # a session that was started or woken a moment ago may not show busy in the list yet
+                recent = now - max(self.last_start.get(key, -math.inf), self.woke_at.get(key, -math.inf)) < self.cfg.claim_grace_seconds
                 if beside is None:
                     reason = "the session list could not be read"
                 elif key in beside or recent:
-                    reason = "a session of the key was still busy"
+                    self.fix_waits[key] = BUSY_WAIT  # no escalation while a session of the key works: it may take the fix
+                    continue
                 elif len((self.used(issues, prs, beside) - {key}) | planned) + self.elsewhere() >= self.cfg.max_runs:  # its new session takes the slot of its old one
-                    reason = "no slot was free"
+                    self.fix_waits[key] = SLOT_WAIT  # a free slot is all that is missing: the start comes when one frees
+                    continue
                 else:
                     planned.add(key)
                     lines += self.start_fix(issue, pr, why, dry)
                     continue
-                if now - since < 2 * wait:
+                if now - counted < 2 * wait:
                     continue  # it waits: the session beside it may still claim, and a slot may free
             elif began is not None and began >= since:
-                if now - began < wait:
+                if now - max(began, counted) < wait:
                     continue  # the session that was started has its time
+            if (began is None or began < since) and not escalated_since(issue, event_at) and (found := sessions()) is not None and key in found[0]:
+                self.fix_waits[key] = BUSY_WAIT  # a session of the key works, and none was started for this wait: it may take the fix
+                continue
             if retry_fix:
                 continue  # allow the failed start to retry, but do not shorten the time before escalation
-            minutes = int((now - (began if began is not None and began >= since else since)) // 60)
+            minutes = int((now - (max(began, counted) if began is not None and began >= since else counted)) // 60)
             if began is None:
                 said = f"{why}: no session took the fix in {minutes} min"
             elif began >= since:
@@ -4672,7 +4727,8 @@ class Runner:
     def plan(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
              labels: Callable[[str], list[str]] | None = None, branch: Callable[[int], str] | None = None,
              final: Final | None = None, token: object | None = None,
-             entered: Callable[[str, str], float | None] | None = None) -> tuple[dict[str, Any], list[Event]]:
+             entered: Callable[[str, str], float | None] | None = None,
+             left_draft: Callable[[int], float | None] | None = None) -> tuple[dict[str, Any], list[Event]]:
         """One round's decisions and actions (the setup failures, the host's pause, the escalations, the deciders' starts, the
         starts, the closes of workspaces, then the closes of the pull requests of canceled issues), then its plan (`build_plan`)
         and its events in order.
@@ -4680,7 +4736,7 @@ class Runner:
         events = [] if dry else self.setup_failure_events(issues)
         self.halt.claim_waited(issues, self.clock(), self.cfg.todo)
         events += self.pause_events(dry, token)
-        events += self.fix_events(issues, prs, dry)
+        events += self.fix_events(issues, prs, dry, left_draft)
         events += self.decide_events(issues, dry, entered)
         decided = self.start_decide(issues, prs, dry, labels, branch, entered)
         events += [e for e in decided.items if isinstance(e, Event)]
@@ -4690,7 +4746,7 @@ class Runner:
         # A session that this process started and that still runs is busy too: a plain process shows in no list (`sessions_read`)
         busy = (decided.busy | {k for k, started in self.live.items() if self.host.alive(started.session)}) if decided.listed else None
         plan = build_plan(issues, prs, self.cfg, stamp=stamp, slots=self.held(issues, prs, decided.busy), running=decided.running,
-                          areas=decided.areas, events=events, waits=[w for w in decided.items if isinstance(w, Wait)],
+                          areas=decided.areas, events=events, waits=[*(w for w in decided.items if isinstance(w, Wait)), *(Wait(k, r) for k, r in self.fix_waits.items())],
                           stacks=stack_pairs(issues, prs, self.cfg), by_hand=self.by_hand, busy=busy, pause=self.pause_plan(),
                           deciding=self.deciding(issues, decided.deciders if decided.listed else None), unclaimed=decided.unclaimed)
         return plan, events
@@ -5667,7 +5723,7 @@ def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes:
     stamp = _when(now)
     try:
         issues, prs = reads.issues(), reads.prs()
-        plan, events = runner.plan(issues, prs, dry, reads.labels, reads.branch, reads.final, token, reads.entered)
+        plan, events = runner.plan(issues, prs, dry, reads.labels, reads.branch, reads.final, token, reads.entered, reads.left_draft)
     except Exception as e:  # a failed read or write must never end the process: the next round tries again
         emit(f"{stamp} round failed: {type(e).__name__}: {e}" if not header else f"{stamp} round failed ({cfg.team}): {type(e).__name__}: {e}")
         runner.shown, runner.said_at = None, now  # the next good round prints in full

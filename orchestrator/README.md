@@ -7,7 +7,16 @@ workflow end to end, are in AGENTS.md "Autonomous runs" and agents/README.md. A 
 The orchestrator (agents/README.md "Until an orchestrator exists"): `orchestrator.py`, standard
 library, Python 3.11+, names no product (its settings: `orchestrator.example.toml`). The session that opened a pull request
 runs its fix round: the orchestrator wakes it with a message when the host shows it at rest, idle or done, a fix that no session
-took within `claim_wait_seconds` gets one new session, and an escalation when that one takes it neither. An issue that goes back to Todo while its first session waits idle (it asked the owner) gets one wake
+took within `claim_wait_seconds` gets one new session, and an escalation when that one takes it neither. The ladder of that fix (OWL-136): the wait counts from the review, the failed check or the conflict comment, or from the last
+time the pull request left draft (its newest ready mark, one `gh api graphql` read for each pull request that waits past
+`claim_wait_seconds`), when that is later. The wake goes to the session at any round while the fix waits, once for each event,
+and no new session starts for `claim_grace_seconds` after it. A wait that has no session started for it never escalates while a session
+of the key is busy, or while a free slot is all that a new session lacks. The plan lists such a key in its other waits as `fix waits: its session is
+busy` or `fix waits: a slot`, and the start comes when the session turns idle or a slot frees. An idle session that no wake
+reached still gets its new session, and then the escalation, as before. A session that the orchestrator started for the wait has its one
+`claim_wait_seconds` and then the escalation, whatever the host shows. Only a session list that cannot be read still escalates with no session started,
+after two `claim_wait_seconds`. If `gh` cannot read the draft marks, the round prints `read of the draft marks of PR N failed` once and holds that wait.
+An issue that goes back to Todo while its first session waits idle (it asked the owner) gets one wake
 for that session, not a second session beside it; the start goes on when the host finds no session to wake. A setup
 failure does not count as a try. It halts all teams' starts and fix escalations. Wakes, closes and queue updates continue.
 Preflight must pass before the next launch attempt, unless the host confirms the pending launch. The
