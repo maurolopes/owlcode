@@ -317,3 +317,14 @@ def test_version_refuses_when_origin_main_cannot_be_counted(tmp_path: Path, monk
         return subprocess.CompletedProcess(done.args, 128, "", "bad revision") if args[0] == "rev-list" else done
     with pytest.raises(owlcode.Refused, match=r"cannot count the commits of origin/main.*bad revision"):
         owlcode.version_lines(config, git)
+
+
+def test_notify_test_runs_the_installed_notify_test_as_the_service_s_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(PROJECTS.replace('[service]\nuser = "acme-agent"\n', WATCH))
+    monkeypatch.setattr(owlcode, "CONFIG", config)
+    assert owlcode.argv_for(["notify-test"]) == ["sudo", "-u", "acme-orch", "-H", "/usr/local/bin/python3", "-I",
+                                                 "/usr/local/lib/orchestrator/orchestrator.py", "--config", str(config), "--notify-test"]
+    assert "notify-test" in owlcode.FROM_ROOT
+    with pytest.raises(owlcode.Refused, match="takes no argument"):
+        owlcode.argv_for(["notify-test", "now"])

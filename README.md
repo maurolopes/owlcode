@@ -106,6 +106,7 @@ owlcode pause                                       hold the new starts and fix 
 owlcode resume                                      end the pause: the service starts again in its next round (sudo)
 owlcode unlock                                      unlock the agents' keychain in the service's own session, once after each restart of the Mac (sudo, then the keychain's password)
 owlcode watch [--once]                              draw the orchestrator's plan of every team in place, as [service] user, until Ctrl-C; --once prints it one time (sudo)
+owlcode notify-test                                 send one test line to notify_command, as [service] user (sudo)
 owlcode version                                     show the installed commit and the commits of origin/main after it, with no sudo
 owlcode models                                      show the inference catalog's valid combinations and token prices
 owlcode models-check                                compare catalog IDs with the providers' model lists, as the agents' user

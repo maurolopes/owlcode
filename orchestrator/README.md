@@ -100,6 +100,31 @@ that `owlcode admin` made gets none of these lines, whatever the products' `pase
 daemon (`local_paseo` is None, so the service has no `PaseoDaemon`). Switch `[service] user` to the orchestrator's
 user as the last step of the move: after each product has its own user, its `paseo_host` and its password item, and the orchestrator's keychain holds each team's Linear key and the orchestrator's app key. The two kinds of user and their keys: README.md "The agents' macOS user".
 
+**The owner's notice** (OWL-141). The optional top-level key `notify_command` is a command line that the service runs, as its
+own user, with one line of text on its standard input. The loop names no notice service: the command is the owner's own
+script, outside this repository, and it reads its own secret from its own keychain item. Its environment holds `PATH`, `HOME`,
+`USER`, `LANG` and `TMPDIR` only: no Linear key, no `GH_TOKEN`. A path in it starts with `/`. The service runs it when:
+
+- an item enters the plan's row `yours` (once for each item and cause: an item that leaves and comes back with the same cause
+  sends a second line; the first round after a start of the service sends each item that waits then);
+- a halt of the starts begins, and when it ends (the owner's own pause and a switch of the daemon that the owner asked for are no
+  event);
+- once a day, at the first round from 09:00 of the service's local time, with the counts, only when something waits (a start after
+  09:00 sends no line for that day).
+
+```
+ABC-7 #70 waits on you, 3 min: code owner's file: merge it, or add owner-approved. https://github.com/OWNER/REPO/pull/70
+ABC-9 waits on you: a question in Decide. https://linear.app/WORKSPACE/issue/ABC-9
+halted: the keychain of acme-orch is locked: run owlcode check
+resumed: the halt cleared after 12 min
+daily: 2 wait on you (ABC-7 3 h, ABC-9 40 min), 1 hands-off, 3 runs building
+```
+
+The command runs in a thread, so it never slows a round. A command that fails or runs longer than 10 s gives one log line
+(`notify failed: exit 1`) and stops nothing. A dry run prints `notify (dry run): LINE` and runs no command. `owlcode check`
+shows `ok   notify: the command is set` or `ok   notify: off (no notify_command)`. `owlcode notify-test` sends one test line
+through the same command and environment, as `[service] user`.
+
 **The service with no login** (OWL-73). The orchestrator's own user has no SSH login, so no login loads the
 LaunchAgent there after a restart. The facts (measured 2026-11-27 on macOS 27.2.1, on a hidden Standard user that never
 logged in): `launchctl print user/UID` works before any login, so the domain exists; root's `launchctl bootstrap user/UID

@@ -4,7 +4,7 @@
     owlcode            print the list of commands
     owlcode COMMAND [ARGUMENT ...]
 
-Each command but `version`, `watch`, `models-check` and `github-setup` (below) runs the script that its mise task ran before, through `.workflow/approved_run.py`, so the launcher still
+Each command but `version`, `watch`, `notify-test`, `models-check` and `github-setup` (below) runs the script that its mise task ran before, through `.workflow/approved_run.py`, so the launcher still
 shows what changed in a guarded file since the owner's last yes. This file only maps a command to a script and its
 arguments, and runs it from this checkout. Put the checkout's `bin` on the PATH (README.md).
 
@@ -22,6 +22,8 @@ that store those items, and refuses a name that a table names as its `agent_user
 
 `watch` runs the installed `orchestrator.py --watch` as `[service] user` through `sudo -u USER -H` (OWL-72): the state file is
 in that user's home, and in design b2 no other user can read it. It takes `[service] install_dir` for the path.
+
+`notify-test` (OWL-141) runs the installed `orchestrator.py --notify-test` the same way: one test line to `notify_command`.
 
 `version` (OWL-112) runs in this process, with no sudo: it reads `[service] install_dir`'s `COMMIT` (root's file, mode 644) and
 prints the installed commit with its date and subject from this checkout, and the commits of the checkout's `origin/main`
@@ -207,16 +209,28 @@ def watch_command(args: Sequence[str]) -> list[str]:
     home (mode 700), and in design b2 that user has no login of its own. No file is shared between users."""
     if list(args) not in ([], ["--once"]):
         raise Refused("owlcode watch [--once]: --once prints the plan one time; no other argument")
-    table = service_table(CONFIG, "`owlcode watch` takes the orchestrator's user and its install_dir from its [service] table")
+    color = ["NO_COLOR=1"] if os.environ.get("NO_COLOR") else []  # sudo clears the environment: the owner's choice goes through
+    return installed_orchestrator("watch", "--watch", args, color)
+
+
+def notify_test_command(args: Sequence[str]) -> list[str]:
+    """`orchestrator.py --notify-test` of the installed copy, as `[service] user` (OWL-141): the command reads its secret from
+    that user's keychain, so only that user's run proves it."""
+    if list(args):
+        raise Refused("owlcode notify-test takes no argument")
+    return installed_orchestrator("notify-test", "--notify-test", args, [])
+
+
+def installed_orchestrator(name: str, flag: str, args: Sequence[str], env: Sequence[str]) -> list[str]:
+    table = service_table(CONFIG, f"`owlcode {name}` takes the orchestrator's user and its install_dir from its [service] table")
     missing = [key for key in ("user", "install_dir") if not table.get(key)]
     if missing:
-        raise Refused(f"{CONFIG} has no [service] {' or '.join(missing)}: `owlcode watch` runs the installed orchestrator as that user")
+        raise Refused(f"{CONFIG} has no [service] {' or '.join(missing)}: `owlcode {name}` runs the installed orchestrator as that user")
     install_dir = table["install_dir"]
     if not install_dir.startswith("/"):
         raise Refused(f"{CONFIG}: [service] install_dir {install_dir!r} is not an absolute path")
-    color = ["NO_COLOR=1"] if os.environ.get("NO_COLOR") else []  # sudo clears the environment: the owner's choice goes through
-    return ["sudo", "-u", checked_user(CONFIG, table["user"]), "-H", *color, ORCHESTRATOR_PYTHON, "-I",
-            f"{install_dir.rstrip('/')}/orchestrator.py", "--config", str(CONFIG), "--watch", *args]
+    return ["sudo", "-u", checked_user(CONFIG, table["user"]), "-H", *env, ORCHESTRATOR_PYTHON, "-I",
+            f"{install_dir.rstrip('/')}/orchestrator.py", "--config", str(CONFIG), flag, *args]
 
 
 def version_command(args: Sequence[str]) -> list[str]:
@@ -285,6 +299,7 @@ COMMANDS: Mapping[str, tuple[str, str, Callable[[Sequence[str]], list[str]]]] = 
                "the keychain's password)", install_command("unlock")),
     "watch": ("watch [--once]", "draw the orchestrator's plan of every team in place, as [service] user, until Ctrl-C; --once prints "
               "it one time (sudo)", watch_command),
+    "notify-test": ("notify-test", "send one test line to notify_command, as [service] user (sudo)", notify_test_command),
     "version": ("version", "show the installed commit and the commits of origin/main after it, with no sudo", version_command),
     "models": ("models", "show the inference catalog's valid combinations and token prices", agent_command("models")),
     "models-check": ("models-check", "compare catalog IDs with the providers' model lists, as the agents' user", models_check_command),
@@ -300,7 +315,7 @@ COMMANDS: Mapping[str, tuple[str, str, Callable[[Sequence[str]], list[str]]]] = 
 
 # The commands that run as another user, who cannot read the owner's checkout: they start in `/`, so the command does not
 # start in a folder that it cannot open.
-FROM_ROOT = frozenset({"watch"})
+FROM_ROOT = frozenset({"watch", "notify-test"})
 
 
 def help_text() -> str:
