@@ -58,3 +58,8 @@ def test_platform_with_no_load_average_keeps_the_share(monkeypatch: pytest.Monke
     with_share(monkeypatch, "3")
     monkeypatch.setattr(os, "getloadavg", no_load)
     assert plugin.pytest_xdist_auto_num_workers(None) == 3
+
+
+def test_the_conftest_loads_the_plugin(pytestconfig: pytest.Config) -> None:
+    """Without `pytest_plugins` in the conftest, xdist never calls the hook and the share stays fixed."""
+    assert pytestconfig.pluginmanager.has_plugin("pytest_workers")
