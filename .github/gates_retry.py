@@ -2,7 +2,7 @@
 """The rerun of failed gates, for the workflow gates-retry.yml (agents/README.md "The guards").
 
     python3 .github/gates_retry.py JOBS [--pulls PULLS --head SHA] [--suite RUN]
-        `rerun` when the run's failed jobs failed only in a setup step, or the suite's job in the browser suite with no test
+        `rerun` when the run's failed jobs failed only in a setup step, or the suite's job (or a shard of it) in the browser suite with no test
         failed after its retry (RUN is the suite's counts, the file run.json of its reporter), `rerun all` when the run has
         no job at all (GitHub failed it at startup), else `keep: REASON` (each on one line, exit 0).
         JOBS is the file that holds the reply of `gh api repos/OWNER/REPO/actions/runs/ID/jobs`. For a `pull_request` run,
