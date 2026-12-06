@@ -15,6 +15,7 @@ agents/
 # The guards and the metrics of a run, the skills, the harnesses' settings
 .agents/guards/
 .agents/metrics/
+.agents/skills/decide/
 .agents/skills/implement/
 .agents/skills/issue/
 .agents/skills/measure/

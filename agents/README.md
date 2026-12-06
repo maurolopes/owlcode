@@ -16,7 +16,7 @@ and `.claude/skills/NAME` is a link to it (Claude Code follows a linked skill fo
 own skills too. A skill holds only its trigger and points to a brief in `agents/` (or, for a product skill, to the
 rules it follows). It names no tool of one harness: it names each action by what it does ("read the issue with its
 relations", "move the issue to In Progress", "add one comment"), done with `.github/linear.py` or the harness's own Linear
-connection. The skills: `implement`, `issue` and `triage` start the briefs below; `queue` lists what waits on
+connection. The skills: `implement`, `decide`, `issue` and `triage` start the briefs below; `queue` lists what waits on
 the owner, each pull request and issue with its reason and its one action ("The issue states"); `measure` prints the
 loop's numbers ("What to measure"). A product can add its own skills.
 
@@ -25,6 +25,7 @@ loop's numbers ("What to measure"). A product can add its own skills.
 | `implementer.md` | Implements one issue | The issue enters Todo with no open "blocked by", an issue in Todo loses its last open "blocked by", an issue in Todo whose only open "blocked by" enters In Review (or Approved with its pull request open) starts as a draft stack ("What can start now"), or the issue enters In Progress after a review asked for changes or a required check failed | The pull request marked ready for review and the issue in In Review, then the fix round in the same session (below) |
 | `reviewer.md` | Reviews one pull request | The pull request is marked ready for review (`.github/workflows/claude-code-review.yml`), or `carry` starts it after a real commit that follows the approved one (a conflict resolved by hand too), from `carry` or, for a push while the review ran, from `report` (round 1): never on any other push, and never after an automatic merge of main | One formal review on the pull request, approve or request changes, the verdict in its body; the workflow reports it as the check `verdict` |
 | `verdict.schema.json` | The reviewer's verdict | | |
+| `decider.md` | Answers the open choice of one issue in Decide, or writes a recommendation for the owner; it changes no file | The owner runs `/decide KEY` (the skill `decide`); the orchestrator's start of a session for each stay in Decide is a later issue | One comment on the issue: `Decider's answer, DATE: ...` with the label `decided` and the move to Todo, when the choice passes the brief's three tests and is on no item of its list; else `For the owner, DATE: ...`, and the issue stays in Decide |
 | `local-review.md` | Reviews the implementer's own diff, read-only, before its first ready mark ("The local review") | The implementer runs `.github/local_review.py` (`implementer.md` "When you are done", step 2) | Findings printed for the implementer; no verdict and no check |
 | `planner.md` | Turns the owner's idea into issues, and sorts Triage with the owner ("The triage") | The owner asks (the skill `issue`), or asks for a triage (the skill `triage`), only in a session with the owner | Issues in Triage with their area, project, proposed priority and blocked-by links, or a project for a larger feature; never an issue in Todo. A triage ends with the groups and the checks shown, and only the issues that the owner accepted moved |
 
@@ -190,8 +191,12 @@ Decide and Escalated wait on the owner (DECISIONS.md "Two states wait on the own
 choice (a run's question, a `needs-decision` verdict, a pull request still blocked after the last round), Escalated an
 action of the owner on a pull request. Only
 the owner moves an issue from Triage to Todo or to Backlog, and from Backlog to Todo (in a triage, the owner's answer in
-the session is the move: `planner.md` "The triage"), and only the owner answers an issue in Decide or Escalated. The owner
-answers an issue in Decide on the issue and moves it to Todo, Backlog or Canceled: that move is the answer. Two moves
+the session is the move: `planner.md` "The triage"), and only the owner answers an issue in Decide or Escalated, but for one case: the decider answers an issue in Decide
+whose choice passes the three tests of `decider.md` and is on no item of its list. The owner
+answers an issue in Decide on the issue and moves it to Todo, Backlog or Canceled: that move is the answer. The
+decider's answer is one comment (`Decider's answer, DATE: ...`), the label `decided` and the move to Todo: that move is
+the answer too. For any other choice the decider writes its recommendation (`For the owner, DATE: ...`), and the issue
+stays in Decide for the owner. Two moves
 out of Escalated are not the owner's. One is the verdict of a new review that `carry` started after a real commit
 ("The loop" step 5): it answers nothing, it reviews code the earlier approve no longer covers. The other is
 `verdict-rerun`'s move to Approved after a rerun that `gates-retry` started with no person (a setup failure, or
@@ -208,7 +213,10 @@ never takes an issue from Backlog. Labels: `follow-up` (an issue the reviewer fi
 issue an agent created in Todo: "The fast lane"), `hands-off` (the owner works on it:
 no agent touches it, except that the implementer may add one comment with the live steps of its own pull request and relate the two issues, nothing else: "When you are done" step 5 of agents/implementer.md; the owner's own work, such as an account, a sign-up, a secret or data on the server, is assigned to
 the owner and carries it), `restart` (stop the run and start it again from the issue as it is now, on the issue's branch and pull request; the
-run that acts on it removes the label first, which is its claim: a second run then finds no label), and one label of the
+run that acts on it removes the label first, which is its claim: a second run then finds no label), `decided` (the
+decider answered the issue's choice: `decider.md`), `overturned` (the owner overturned the decider's answer, with a
+comment on the issue; the owner checks the rule after 20 answers: DECISIONS.md "The decider answers an open choice that
+passes three tests"), and one label of the
 group Area (`backend`, `frontend`, `workflow`, `infra`, `orchestrator`, `docs`, `business`: the part the issue changes most;
 `workflow` is the loop's own parts, the workflows, the scripts of `.github/`, the hooks, the skills and the briefs; an issue
 of any Area that needs a file under `.github/workflows/` says so under "Needs the owner": planner.md "The issue"), and the two difficulty labels
@@ -283,6 +291,7 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 | Approved | Escalated | The review workflow's job `report`, and the workflow `verdict-rerun`'s job `rerun` | GitHub refused to turn on auto-merge on every try, with "Base branch was modified" (another pull request merged at the same time), with "is in clean status", "is in unstable status" or "is in has_hooks status" (GitHub could merge the pull request at once; the next try merges it at once, OWL-104), or with a 502, 503 or 504 answer (GitHub's own failure); the job `report` tries 5 times, 10 s apart. Before each try it checks the workflow-file case (a workflow file and a state that merges at once: a comment, and no merge by the app), and before each new try it reads the pull request: auto-merge on or a merge already (a 5xx answer can come after GitHub did the work) ends the step with success, with no label and no move; after the last of the 5 failed tries, or at once after any other answer, the workflow adds the label `escalated` and comments on the issue; `rerun`, after it moved the issue to Approved, does the same as `report` (OWL-109): the same 5 tries, the same workflow-file check before each try, the same read before each new try, and for any other answer the label, the move to Escalated and a failed step at once. The owner runs the failed job again, turns on auto-merge or merges on GitHub |
 | In Progress | Decide | The implementer | It has a question only the owner can answer, or the harness refused a tool call (`implementer.md` "Asking the owner"; it adds the label `decide` to the pull request when there is one) |
 | In Review | Escalated | The implementer | A second ready mark also started no review (`implementer.md` "When you are done" step 6; it adds the label `escalated` to the pull request). The owner's action (the owner's call, the triage of 2026-11-09): look at the Actions tab first, since the review watchdog may have started the review already. When no review runs, start it by hand with the round left empty, `gh workflow run claude-code-review.yml -f pr=N`, so the workflow counts the round from the earlier reviews; then move the issue back to In Review. Never a third ready mark and never `round=1`: both can count the round wrong |
+| Decide | Todo | The decider | The choice passes the three tests of `decider.md` and is on no item of its list: one comment `Decider's answer, DATE: ...`, the label `decided`, then the move. A choice that fails a test stays in Decide with the decider's `For the owner, DATE: ...` comment, for the owner's row below |
 | Decide or Escalated | Todo, Backlog or Canceled | The owner | The owner answered on the issue: Todo to have the answer implemented, Backlog to park it (with its trigger line), Canceled to drop it (the orchestrator closes the open pull request 10 minutes later, `cancel_grace_minutes`, unless the issue is `hands-off`; with no orchestrator running, the owner closes it on GitHub; Done means merged) |
 | Decide or Escalated | Approved | The review workflow, on the owner's label | The owner accepts the pull request as it is: the owner adds the label `owner-approved` to the pull request on GitHub ("The guards"). The workflow posts an approve for the owner on the labeled head, writes the check `verdict` from it, moves the issue to Approved and turns on auto-merge, also for a code owner's file (the label is the owner's merge too). A move to Approved in Linear alone gives the pull request no check `verdict` (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
 | Approved or Escalated | In Progress | The workflow `branch-update` | GitHub refused the branch update of a pull request that conflicts with main: the workflow comments on the pull request and turns its auto-merge off, and takes the label `escalated` off a pull request that waits for the owner's merge |
@@ -359,7 +368,8 @@ Rounds are counted since the owner last answered the issue in Decide or Escalate
 Backlog, Approved or Canceled, or to In Progress when no request-changes came during the stay: `verdict.py answered`), or since the
 pull request was first reviewed: the reviewer's earlier verdicts on the pull request after that
 moment, plus one. So the owner's answer starts the count again: the next review is round 1, of the whole pull request,
-with the answer as part of the issue. Three events on an approved pull request start it again too, each with a comment
+with the answer as part of the issue. The decider's move out of Decide starts the count again too, as the owner's answer
+does: every Linear key is the owner's, so the two moves look the same in the issue's history. Three events on an approved pull request start it again too, each with a comment
 on the pull request, and the count starts at that comment: a conflict that the branch update found (the owner's call,
 2026-10-28), and failed gates on the approved head (the owner's calls, 2026-10-28), and a real commit after the approved one. The review after the fix, or the new review, is round 1, of the whole pull request.
 Only these comments count, each after an approve that is still the reviewer's last verdict: the implementer app's (the
@@ -930,14 +940,15 @@ and their tests) are not in the copy: the machine's commands run from the loop's
    differs (`--dry-run` first; safe to run again; `/usr/local/bin/python3 -I` (python.org 3.11 or newer, its certificates installed) on a Mac whose
    `python3` has no root certificates, AGENTS.md "Traps"): the workflow states Decide, Todo, In Progress, In Review, Escalated (named Needs decision before
    2026-10-25: on a team made before, rename that state in Linear first, or setup makes a second one),
-   Approved and Done; the labels `follow-up`, `fast-lane`, `hands-off`, `restart`, the difficulty labels `needs-judgment` and `intricate` (team labels outside any group), and the group Area with its seven labels inside it
+   Approved and Done; the labels `follow-up`, `fast-lane`, `hands-off`, `restart`, the difficulty labels `needs-judgment` and `intricate`, the decider's `decided` and `overturned` (team labels outside any group), and the group Area with its seven labels inside it
    (`AREAS`: a label of that name outside the group is reported, never made a second time); the git automations, Draft PR to In Progress, PR
    opened to In Review, PR merged to Done, and Review requested and Ready for merge to nothing (whether "PR opened" fires
    on the ready mark of a draft is what step 5 shows); and the triage inbox on, whose state is Triage. The key reaches
    the command from a hidden prompt, never a file: `read -rs LINEAR_API_KEY && export LINEAR_API_KEY`, the command, then
    `unset LINEAR_API_KEY`. A product that already uses the loop runs `linear.py setup TEAM` again before the bump that
    brings OWL-1 (the state Decide), and adds `Decide` to its orchestrator's `[linear] read_states`: else the review's
-   and the runs' moves to Decide fail with `no state 'Decide' in the team`. By hand: the seven Area labels on GitHub too, with the same names and Linear's colors (`gh label create NAME -R
+   and the runs' moves to Decide fail with `no state 'Decide' in the team`. It runs setup again before the bump that
+   brings OWL-121 (the decider): else the decider's label `decided` fails with `no label`. By hand: the seven Area labels on GitHub too, with the same names and Linear's colors (`gh label create NAME -R
    OWNER/REPO --color HEX` for each: a pull request carries its issue's Area label); the GitHub integration installed on the repository (Settings, Integrations, GitHub;
    its issue sync one way, GitHub to Linear, or none: Linear is the record, so nothing of it becomes a GitHub issue);
    the API keys, personal API keys of the owner's Linear account (so `linear.py create --assignee me` assigns an issue to
@@ -1156,7 +1167,7 @@ whole mix, so the reviews compare across the cells). `measure`'s table by model 
 ## What lives in this folder
 
 The briefs of the roles that run without a person (AGENTS.md "Autonomous runs"): the implementer, the reviewer and the schema
-of the reviewer's verdict, the local review (`local-review.md`, which `.github/local_review.py` runs), the planner (an idea
+of the reviewer's verdict, the decider (`decider.md`, the answer to an open choice in Decide), the local review (`local-review.md`, which `.github/local_review.py` runs), the planner (an idea
 into issues, and the triage with the owner), and `README.md`, the workflow end to end (the loop, the record in Linear, the
 follow-up rules, the guards, how a product is set up). `AGENTS-block.md` and `AUTONOMOUS-block.md` are the two blocks
 of every AGENTS.md that uses the loop: the delivery rules and the rules of an autonomous run ("Setting up a product",
@@ -1165,8 +1176,8 @@ named there; those are the orchestrator's settings. `.github/linear.py` is how a
 `.github/branch_update.py` runs the job of the workflow `branch-update` (the workflow only calls it): it chooses the pull
 request to check for a conflict after a merge and reports the conflict. `.github/gates_failed.py` runs the job of the workflow
 `gates-failed`: it reports the gates of an approved head that did not pass. The
-skills `issue`, `implement` and `triage` are the owner's way into the planner, the implementer and the triage from any
-harness: one copy in `.agents/skills/NAME`, linked from `.claude/skills/NAME` (this file: which harness reads which folder).
+skills `issue`, `implement`, `decide` and `triage` are the owner's way into the planner, the implementer, the decider and
+the triage from any harness: one copy in `.agents/skills/NAME`, linked from `.claude/skills/NAME` (this file: which harness reads which folder).
 `reviewer.md`, `verdict.schema.json` and each skill's `SKILL.md` are the owner's (CODEOWNERS; a skill's frontmatter
 can grant tools or declare hooks; a skill's other files merge on the verdict); the other briefs merge
 on the verdict, and the review reads main's copies of its rules.

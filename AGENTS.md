@@ -137,7 +137,7 @@ rules are there). The skills read this table. A product's own AGENTS.md holds it
 
 <!-- autonomous:begin: a copy of agents/AUTONOMOUS-block.md of the loop's repository; edit that file, never this copy -->
 An orchestrator can start an agent from an issue, with no person in the session. These rules hold for every such run,
-whatever the harness and the model. Each role's brief is in `agents/` (`implementer.md`, `reviewer.md`, `planner.md`); the harness, the
+whatever the harness and the model. Each role's brief is in `agents/` (`implementer.md`, `reviewer.md`, `planner.md`, `decider.md`); the harness, the
 model and the effort are the orchestrator's settings, never part of a rule.
 
 - **An issue in Todo is the owner's "implement".** The rule "question, recommendation, then implement" (How to work here)
@@ -147,7 +147,9 @@ model and the effort are the orchestrator's settings, never part of a rule.
   verdict and the issue's state.
 - **Never ask in the session: nobody answers there.** Every harness's interactive question tool is off for these runs. A
   question for the owner is one comment on the issue (the question, the options, what each costs, a recommendation); the
-  run then moves the issue to Decide and stops. The owner's calls: anything DECISIONS.md holds or would hold, a
+  run then moves the issue to Decide and stops. The decider answers the question when it passes the three tests of
+  `agents/decider.md` (in scope, can be reversed, a named basis) and is on no item of its list; the owner answers the
+  rest (the owner's call, 2026-12-06). The owner's calls: anything DECISIONS.md holds or would hold, a
   product or design choice, a change of scope, a cost or security trade-off, and two issues or pull requests that disagree.
 - **Work found on the way is a new issue, never a wider pull request.** A task that must come first is created, the
   current issue is linked as blocked by it and goes back to Todo, and the run stops (a product's issue that needs a change in
