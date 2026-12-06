@@ -858,7 +858,7 @@ pytest workers N (fix round of PR #N)` on the issue (the review's model and the 
 is the record of the start, so a restart of the service starts no second one. A dry run prints `would start a fix session for
 KEY`. When that session did not claim the fix (the draft mark) within a second `claim_wait_seconds`, or the same pull request
 waits for a fix again after it, the orchestrator adds `escalated` to the pull request, writes one comment (it says that one
-session was started), and moves the issue to Escalated. A wait with no session of ours never escalates while a session of
+session was started), and moves the issue to Escalated. A wait with no session started for it (a pull request that waits again after an earlier start has such a wait) never escalates while a session of
 the key is busy, or while a free slot is all that a new session lacks (the owner's call, 2026-12-06: the owner's move to
 Todo needs the same slot, and a session that works may still take the fix): the plan shows it as `fix waits: its session is
 busy` or `fix waits: a slot`, and the start comes when the session turns idle or a slot frees. The wake goes out at any time

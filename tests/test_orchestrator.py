@@ -1030,6 +1030,19 @@ def test_a_session_started_for_the_wait_escalates_even_while_the_host_shows_it_b
     assert runner.fix_waits == {}
 
 
+def test_a_wait_again_after_an_earlier_start_holds_while_the_session_is_busy(tmp_path: Path) -> None:
+    """The run line of the earlier start is older than the new review: no session was started for this wait."""
+    runner, host, writes, clock = runner_of(tmp_path)
+    host.spaces = [{"id": "w1", "label": "ABC-7 ·", "agent_status": "working"}]
+    again = pr(7, "abc-7-x", reviews=(("CHANGES_REQUESTED", stamp(T0 + 1000)),), commit=stamp(T0 + 500))
+    clock.now = T0 + 1300
+    assert runner.fix_round([waiting_issue(fix_comment(T0 + 300))], [again], dry=False) == []
+    assert runner.fix_waits == {"ABC-7": orch.BUSY_WAIT} and writes.done == [] and host.starts == []
+    host.spaces = []  # the session ended with no claim: the escalation, as before
+    lines = runner.fix_round([waiting_issue(fix_comment(T0 + 300))], [again], dry=False)
+    assert lines[0].startswith("escalated ABC-7 (changes requested: waits again after the session started") and runner.fix_waits == {}
+
+
 def test_an_idle_session_that_is_not_woken_in_time_still_gets_a_new_session_and_then_the_escalation(tmp_path: Path) -> None:
     runner, host, _, clock = runner_of(tmp_path)  # `wake` answers False: the host reaches no session
     idle_host(host)

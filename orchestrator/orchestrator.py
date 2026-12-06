@@ -1617,7 +1617,7 @@ OWNER_REASONS = (
 class Event:
     """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
     escalation_failed, no_claim, no_claim_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
-    would_start_decider, decider_line_failed or decider_read_failed. A start carries the run's model and effort level.
+    would_start_decider, decider_line_failed, decider_read_failed or draft_read_failed. A start carries the run's model and effort level.
     `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text."""
 
     kind: str
