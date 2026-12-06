@@ -1417,7 +1417,8 @@ IDLE_SLOT_SECONDS = 600
 class Sessions:
     """What the host's list showed at its last read, for the slots (OWL-134): the keys that have a busy session, and for each
     key with an idle session and no busy one, when this process first saw it idle (the list has no time of its own). A key whose
-    sessions are all done, or that has none, is in neither. Memory only: a restart sees each idle session as new, so it holds
+    sessions are all done, or that has none, is in neither (on herdr a `done` session is an idle one: `done_is_idle`, which follows the
+    host in force, so during a switch from Paseo an old Paseo `done` session counts as idle for at most `IDLE_SLOT_SECONDS`). Memory only: a restart sees each idle session as new, so it holds
     its slot for another `IDLE_SLOT_SECONDS`. A list that failed to read leaves the last read as it was and sets `ok` to False:
     the slots are then not told from it."""
 

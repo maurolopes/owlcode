@@ -237,7 +237,7 @@ A fix round keeps its rule: the wake waits for no slot, and a new session for a 
 (a run in review), as before. The other teams' slots come from the same list, read each round for every endpoint and every team
 (`slots_elsewhere`), never from another team's last plan: a team whose rounds fail keeps an old plan, and it once held every slot of the
 other team for 21 hours (2026-12-04). A key of another team counts while a session of it is busy or idle for less than 10 minutes, unless
-that team's last good round saw its issue in a state other than Todo and In Progress. A host that lists no session (a plain process) and a
+that team's last good round saw its issue in a state other than Todo and In Progress. On herdr a pane at rest shows `done`, and it counts as idle; on Paseo `done` (an agent in error or closed) holds no slot (OWL-146). A late launch that the service confirmed holds the other teams' slot only while the list shows a working session of it, or for `claim_grace_seconds` after the confirmation (OWL-146). A host that lists no session (a plain process) and a
 round whose list could not be read keep the older count: each issue in In Progress holds a slot.
 
 `dry_run` (the default) writes nothing to Linear or GitHub and starts nothing. Each round writes its plan as JSON to

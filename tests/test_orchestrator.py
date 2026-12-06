@@ -2119,9 +2119,15 @@ def test_a_confirmed_late_launch_holds_the_other_team_s_slot_only_while_it_works
     assert count() == 1  # within the grace time
     clock.now += cfg2.claim_grace_seconds
     assert count() == 0  # no session listed, grace over
+    runner2.states = {"XYZ-1": "In Review"}  # its issue holds no slot by itself: only the confirmed key does
     working(host, "XYZ-1")
     runner.sessions_read()
     assert count() == 1  # a working session of the key
+    host.spaces = []
+    runner.sessions_read()
+    assert count() == 0
+    runner.rest.ok = False  # no list to tell it from: the confirmed key counts
+    assert count() == 1
 
 
 def test_a_restart_does_not_start_an_issue_whose_session_still_works(tmp_path: Path) -> None:
