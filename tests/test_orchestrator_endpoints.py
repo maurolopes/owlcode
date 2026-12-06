@@ -281,6 +281,23 @@ def test_a_list_fails_when_one_endpoint_does_not_answer() -> None:
         host.workspaces()
 
 
+def test_the_other_team_s_slots_count_from_the_list_of_every_endpoint(tmp_path: Path) -> None:
+    """OWL-134: `slots_elsewhere` reads the sessions that the round's list shows, at each endpoint, never another team's last plan."""
+    a = Daemon([{**AGENTS[0], "status": "running"}])
+    b = Daemon([{**AGENTS[0], "id": "agent-0101", "name": "XYZ-3 ·", "status": "running"},
+                {**AGENTS[0], "id": "agent-0102", "name": "XYZ-4 ·", "status": "error"}])
+    stops = [("429|rate limit", "the rate or usage limit", True)]
+    host_a = orch.PaseoHost(a, stops, endpoint=orch.Endpoint(HOST_A, "abc-pw"), password=Keychain())
+    host_b = orch.PaseoHost(b, stops, endpoint=orch.Endpoint(HOST_B, "xyz-pw"), password=Keychain())
+    host = orch.PaseoEndpoints({"ABC": host_a, "XYZ": host_b}, host_a)
+    cfg = config(tmp_path, extra=XYZ)
+    teams = [orch.Team(c, orch.Reads(lambda: [], lambda: []), orch.Runner(c, host, None, lambda: 1_000_000.0)) for c in orch.team_configs(cfg)]
+    teams[0].runner.start_decide([], [], dry=True)  # one list read of both endpoints
+    teams[1].runner.start_decide([], [], dry=True)
+    assert orch.slots_elsewhere(teams, teams[0])() == 1  # XYZ-3 works at endpoint B; XYZ-4 ended in error
+    assert orch.slots_elsewhere(teams, teams[1])() == 1  # ABC-7 works at endpoint A
+
+
 def test_make_host_gives_one_host_for_each_endpoint(tmp_path: Path) -> None:
     keychain = Keychain()
     cfg = config(tmp_path, extra=XYZ + f'paseo_host = "{HOST_B}"\npaseo_password_item = "xyz-pw"\n'

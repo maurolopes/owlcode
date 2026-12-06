@@ -23,7 +23,7 @@ Preflight must pass before the next launch attempt, unless the host confirms the
 owner's pause is a halt that neither one ends: the file `orchestrator.paused` beside the config holds the
 starts and the fix escalations (cause `paused by the owner`) until `owlcode resume` removes it. The orchestrator
 starts issues from Todo as sessions in a session host (herdr, Paseo, or a plain process: each developer's own choice),
-within `max_runs` (one number for all teams: one round reads every team of the config, the first from its own
+within `max_runs` (a slot stands for a session that works, OWL-134: see "The slots" below; one number for all teams: one round reads every team of the config, the first from its own
 tables and each later one from a `[[product]]` table with its team, repo and `run_cwd`; `--check`, `--watch` and
 the state file show each team apart, the queue issue holds all; each started session gets `PYTEST_XDIST_AUTO_NUM_WORKERS`, the
 CPU count of its session endpoint's machine (`cpus`, below) divided by `max_runs` and at least 2, so `pytest -n auto` of the runs together does not overload that machine (the share is a floor: the plugin `.workflow/pytest_workers.py` raises a run's count while the load average shows idle CPUs, see `cpus` below), and its run line says `pytest workers N`), none related to an issue that runs and one per Area while
@@ -217,6 +217,28 @@ priority Urgent, no size. The state file keeps the streak and the issue's key (`
 issue. The first passed round adds `Rounds pass again since TIME, after N failed rounds.` and moves the issue to Done. When Linear
 itself fails, the service logs `alert not written (TEAM): ERROR` once for each failed write and tries again in the next round; the
 FAIL line of `owlcode check` still shows the failure. A dry run counts and writes nothing.
+
+**The slots** (OWL-134, the owner's call, 2026-12-06). `max_runs` caps the runs that build at once, so that their tests share the
+machine's CPUs: a slot stands for a session that works, not for an issue in In Progress. An issue in In Progress holds a slot while
+a session of its key is busy, while a session of its key shows idle for less than 10 minutes (`IDLE_SLOT_SECONDS`: a session that
+waits for its own background test run shows idle while its tests use the CPUs; the host's list has no time, so the orchestrator counts
+from the first round that saw the session idle, and a restart counts again from its first round), and for `claim_grace_seconds` after
+this process started or woke the session (the list may not show it yet). An issue in In Progress with no such session holds no slot: a
+session that stopped on an error, one that waits for a wake that will not come, an approved head that `gates-failed` sent back before a
+session took it. The plan lists it in the row `waits` (`ABC-9 (In Progress, no session works)`) and `owlcode watch` shows it in a line
+of its own. The `slots` line of the plan and of `owlcode watch --once` gives the session of each held slot:
+
+```
+slots  2 of 4: ABC-12 (busy), XYZ-7 (idle 3 min)
+waits  ABC-9 (In Progress, no session works)
+```
+
+A fix round keeps its rule: the wake waits for no slot, and a new session for a fix needs a free one. A key in another state holds none
+(a run in review), as before. The other teams' slots come from the same list, read each round for every endpoint and every team
+(`slots_elsewhere`), never from another team's last plan: a team whose rounds fail keeps an old plan, and it once held every slot of the
+other team for 21 hours (2026-12-04). A key of another team counts while a session of it is busy or idle for less than 10 minutes, unless
+that team's last good round saw its issue in a state other than Todo and In Progress. A host that lists no session (a plain process) and a
+round whose list could not be read keep the older count: each issue in In Progress holds a slot.
 
 `dry_run` (the default) writes nothing to Linear or GitHub and starts nothing. Each round writes its plan as JSON to
 `state_file` (default `~/.local/state/orchestrator/state.json`): a GUI, `--check` and `--watch` read that file,
