@@ -2095,6 +2095,35 @@ def test_a_late_launch_holds_its_slot_when_the_teams_plan_read_fails(tmp_path: P
     assert not runner.halt.cause and runner.elsewhere() == 1 and not host.starts
 
 
+def test_a_herdr_session_at_rest_shows_done_and_holds_its_slot_but_a_paseo_one_does_not(tmp_path: Path) -> None:
+    """OWL-146: on herdr a pane at rest shows `done`: it holds its slot for `IDLE_SLOT_SECONDS`. On Paseo `done` is an agent in
+    error or closed: it holds none."""
+    for done_is_idle, held in ((True, {"ABC-7": "idle 0 min"}), (False, {})):
+        runner, host, _, _ = runner_of(tmp_path)
+        host.done_is_idle = done_is_idle  # type: ignore[attr-defined]
+        working(host, "ABC-7", status="done")
+        runner.sessions_read()
+        assert runner.held([issue("ABC-7", state="In Progress")], []) == held
+    assert orch.HerdrHost.done_is_idle and not getattr(orch.PaseoHost, "done_is_idle", False)
+
+
+def test_a_confirmed_late_launch_holds_the_other_team_s_slot_only_while_it_works_or_within_the_grace_time(tmp_path: Path) -> None:
+    """OWL-146: a team whose rounds fail keeps its `confirmed_slot`: it no longer holds a slot once its session ended."""
+    runner, host, _, clock = runner_of(tmp_path, max_runs=1)
+    cfg2 = dataclasses.replace(runner.cfg, team="XYZ")
+    runner2 = orch.Runner(cfg2, host, clock=clock)
+    runner2.confirmed_slot, runner2.confirmed_at = "XYZ-1", clock.now
+    teams = [orch.Team(runner.cfg, orch.Reads(list, list), runner), orch.Team(cfg2, orch.Reads(list, list), runner2)]
+    count = orch.slots_elsewhere(teams, teams[0])
+    runner.sessions_read()
+    assert count() == 1  # within the grace time
+    clock.now += cfg2.claim_grace_seconds
+    assert count() == 0  # no session listed, grace over
+    working(host, "XYZ-1")
+    runner.sessions_read()
+    assert count() == 1  # a working session of the key
+
+
 def test_a_restart_does_not_start_an_issue_whose_session_still_works(tmp_path: Path) -> None:
     host = FakeHost()
     host.spaces = [{"workspace_id": "w1", "label": "ABC-7 ·", "agent_status": "working"}]

@@ -1425,11 +1425,14 @@ class Sessions:
     idle: dict[str, float] = field(default_factory=dict)
     ok: bool = True
 
-    def read(self, spaces: Iterable[tuple[str, str]], now: float) -> None:
-        """Take one read of the list: each (issue key, agent status) of a session that carries the orchestrator's label."""
+    def read(self, spaces: Iterable[tuple[str, str]], now: float, done_is_idle: bool = False) -> None:
+        """Take one read of the list: each (issue key, agent status) of a session that carries the orchestrator's label. With
+        `done_is_idle` (herdr: a pane at rest after a turn shows `done`, OWL-146) a `done` session counts as an idle one; on Paseo
+        `done` is an agent in error or closed, which holds no slot."""
         listed = list(spaces)
+        rest = {"idle", "done"} if done_is_idle else {"idle"}
         self.busy = {k for k, status in listed if status in BUSY}
-        self.idle = {k: self.idle.get(k, now) for k in {k for k, status in listed if status == "idle"} - self.busy}
+        self.idle = {k: self.idle.get(k, now) for k in {k for k, status in listed if status in rest} - self.busy}
         self.ok = True
 
     def working(self, now: float) -> dict[str, str]:
@@ -2449,6 +2452,8 @@ class HerdrHost:
     it as a machine, and the owner answers or takes over the run there. The pane belongs to the herdr server, so a restart
     of the orchestrator does not end it. Checked by hand as the agents' user, 2026-11-10."""
 
+    done_is_idle = True  # a pane at rest after a turn shows `done`: the slots count it as an idle session (OWL-146)
+
     def __init__(self, run: Run = run_quiet) -> None:
         self.run = run
 
@@ -3109,6 +3114,7 @@ class Hosts:
                  clock: Callable[[], float] = time.time, drop_after: float = 12 * HOUR,
                  endpoints: Collection[str] | None = None, make_endpoint: Callable[[Endpoint], Host] | None = None) -> None:
         self.name, self.primary, self.make, self.clock, self.drop_after = name, primary, make, clock, drop_after
+        self.done_is_idle = getattr(primary, "done_is_idle", False)
         self.reports_status = getattr(primary, "reports_status", True)  # the host in force starts the sessions: its list tells the slots
         self.seen: dict[str, list[tuple[str, str, float]]] = {name: []}  # host -> (key, id, first seen) of its sessions
         self.unreached: dict[str, float] = {}  # old host -> when its list first failed
@@ -3816,6 +3822,7 @@ class Runner:
     halt: Halt = field(default_factory=Halt)
     confirm_launch: Callable[[], list[Event]] | None = None
     confirmed_slot: str | None = None  # reserve the slot until the next successful plan read
+    confirmed_at: float = 0.0  # when `confirmed_slot` was confirmed: it holds the other teams' slot only while its session is listed, or within `claim_grace_seconds` (OWL-146)
     woke: dict[str, float] = field(default_factory=dict)  # key -> the wait's start (`waiting_since`) whose session was woken: one wake
     # for each event, in memory only (a restart may wake once more: the draft claim still guards the fix round)
     todo_wake: dict[str, bool] = field(default_factory=dict)  # key in Todo -> True: its idle session was woken, False: the wake found none
@@ -4024,7 +4031,7 @@ class Runner:
         except Exception:
             self.rest.ok = False
             return None
-        self.rest.read(listed, self.clock())
+        self.rest.read(listed, self.clock(), getattr(self.host, "done_is_idle", False))
         shown = {k for k, _ in listed}
         beside = {k for k, status in listed if status in BUSY} | {k for k in self.live if k not in shown}
         return beside, {k for k, status in listed if status in FINISHED} - beside
@@ -4347,7 +4354,7 @@ class Runner:
             for s in listed:
                 if decided := decider_key(s.get("label")):
                     deciders[decided] = deciders.get(decided, False) or str(s.get("agent_status") or "") in BUSY
-            self.rest.read(spaces, now)
+            self.rest.read(spaces, now, getattr(self.host, "done_is_idle", False))
             busy = {k for k, status in spaces if status in BUSY}
             idle = {k for k, status in spaces if status == "idle"} - busy
             recent |= busy
@@ -6055,7 +6062,7 @@ def slots_elsewhere(teams: Sequence[Team], me: Team) -> Callable[[], int]:
     for its own team; its issue holds none when that team's last good round saw it in a state that is neither In Progress nor
     Todo (a run in review). A host that lists no session, or a list that could not be read, keeps the older count: each issue of the
     other team that its last good round saw in In Progress. Also each key that team's runner started less than `claim_grace_seconds` ago and that still runs, and its late
-    launch (`confirmed_slot`). A dry round starts nothing, so a `would_start` or `would_start_fix` of the plan takes a slot as a real
+    launch (`confirmed_slot`), while the list shows a working session of it or for `claim_grace_seconds` after the confirmation (OWL-146). A dry round starts nothing, so a `would_start` or `would_start_fix` of the plan takes a slot as a real
     start does (a key counts once)."""
     def count() -> int:
         runner = me.runner
@@ -6071,7 +6078,7 @@ def slots_elsewhere(teams: Sequence[Team], me: Team) -> Callable[[], int]:
                 held |= {k for k, state in o.states.items() if state == cfg.in_progress}
             held |= {k for k in working if k.rpartition("-")[0] == cfg.team and o.states.get(k, cfg.in_progress) in (cfg.in_progress, cfg.todo)}
             held |= {k for k, at in o.last_start.items() if now - at < cfg.claim_grace_seconds and k in o.live}
-            if o.confirmed_slot:
+            if o.confirmed_slot and (blind or o.confirmed_slot in working or now - o.confirmed_at < cfg.claim_grace_seconds):
                 held.add(o.confirmed_slot)
             held |= {str(e["key"]) for e in (o.last or {}).get("events") or [] if e.get("event") in ("would_start", "would_start_fix")}
         return len(held)
@@ -6140,6 +6147,7 @@ def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: b
                         emit(event.text)
                     if events:
                         team.runner.confirmed_slot = events[0].key
+                        team.runner.confirmed_at = now
                         confirmed = True
         if not confirmed and not any(t.runner.confirm_launch for t in teams):
             resumed = halt.recover(first.cfg, now) or resumed
