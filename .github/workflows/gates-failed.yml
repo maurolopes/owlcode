@@ -44,6 +44,7 @@ jobs:
           client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
           private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
           permission-pull-requests: write
+          permission-contents: read  # the head commit's checks in the GraphQL query (`commits`): a private repository needs it
           permission-checks: read
           permission-statuses: read
 
