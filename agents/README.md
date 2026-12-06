@@ -567,7 +567,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   (the workflow `branch-update` sends a conflict with main back to its session while it waits: "The loop" step 5),
   not the reviewer app's: the owner merges it, or adds the label `owner-approved`. An issue that needs a file under
   `.github/workflows/` goes to Escalated with the run's patch of that file (implementer-cases.md "A workflow patch"). The workflow's prose
-  (`agents/README.md`, `implementer.md`, `planner.md`) and
+  (`agents/README.md`, `implementer.md`, `implementer-cases.md`, `planner.md`) and
   DECISIONS.md check nothing and run nowhere: they merge on the verdict (the owner's call, 2026-10-28: 4 of the
   10 pull requests the owner merged by hand that night changed no guard). `limits.toml` is the owner's only when a change alters or removes the value of a key, or
   adds a key of the owner's list in `.github/verdict.py` (`OWNER_LIMITS` and `OWNER_LIMIT_PREFIXES`: the money, plan and

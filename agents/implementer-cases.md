@@ -18,12 +18,13 @@ starts before the draft mark also resumes.
 
 ## The run line
 
-The 10 minutes of "Before you change a file" step 4 are the orchestrator's `started_elsewhere_seconds`: change both together.
-
-That is each start: the move to In Progress, a `restart` claim, a fix round's claim
+Every run writes one comment on the issue right after its claim, before its first change ("Before you change a file"
+step 4). That is each start: the move to In Progress, a `restart` claim, a fix round's claim
 ("When a review asks for changes"), a draft stack's claim or its resume ("A draft stack"). A fix round can run on
 another model than the first run, so each run writes its own line. The line records which settings ran each issue,
 for the comparison of agents/README.md "What to measure".
+
+The 10 minutes of "Before you change a file" step 4 are the orchestrator's `started_elsewhere_seconds`: change both together.
 
 The orchestrator's line names the local review's model and effort level too (`; review MODEL, effort EFFORT`), then the
 profile that ran the cell (`; profile NAME`), then the run's share of pytest workers (`; pytest workers N`): a
