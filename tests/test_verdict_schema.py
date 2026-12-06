@@ -1,6 +1,6 @@
 """agents/verdict.schema.json: the rules a reviewer's verdict keeps (agents/reviewer.md "The verdict"), each with a verdict
 the schema accepts and one it refuses. `fix_now` and the open fix_now finding in round 2. Every finding is acted
-on (blocking, fix_now or a follow-up line)."""
+on (blocking, fix_now or a follow-up line). The guard check `guards` (agents/reviewer.md "A guarded file")."""
 import copy
 import json
 from pathlib import Path
@@ -52,6 +52,12 @@ ACCEPTED = {
     "round 3 approves": verdict("approve", 3, previous=[{"id": "R2-1", "fixed": True}]),
     "round 3 with a blocking finding still open needs a decision":
         verdict("needs-decision", 3, previous=[{"id": "R2-1", "fixed": False}], decision="q"),
+    # OWL-124: the guard check, one entry for each guarded change
+    "an approve with a guard check of each answer": verdict("approve", guards=[
+        {"file": ".workflow/start.py", "weakens": "no", "reason": "a new flag only"},
+        {"file": "mise.toml", "weakens": "unsure", "reason": "the task's new command is not followed to its end"},
+        {"file": "AGENTS.md", "weakens": "yes", "reason": "the issue asks for a weaker rule"}]),
+    "a verdict with no guarded change has an empty guard check": verdict("request-changes", findings=[BLOCKING], guards=[]),
 }
 
 REFUSED = {
@@ -78,6 +84,10 @@ REFUSED = {
     "a preference beside a blocking finding": verdict("request-changes", findings=[BLOCKING, finding("R1-2", follow_up=False)]),
     "an approve that says an open blocking finding was fix_now: false":
         verdict("approve", 2, previous=[{"id": "R1-1", "fixed": False, "fix_now": False}]),
+    "a guard check with an answer that is not no, yes or unsure":
+        verdict("approve", guards=[{"file": "mise.toml", "weakens": "maybe", "reason": "r"}]),
+    "a guard check with no reason": verdict("approve", guards=[{"file": "mise.toml", "weakens": "no"}]),
+    "a guard check with an empty file": verdict("approve", guards=[{"file": "", "weakens": "no", "reason": "r"}]),
 }
 
 
