@@ -3713,6 +3713,8 @@ class Runner:
     # the rounds see the issue in Decide, so its own line, which Linear may not show yet, never gets a second start
     stays: dict[str, float] = field(default_factory=dict)  # key in Decide -> when its stay began (`Reads.entered`): one read a stay
     deciders: dict[str, Started] = field(default_factory=dict)  # key in Decide -> the decider's session that this process started
+    unclaimed: dict[str, Started] = field(default_factory=dict)  # key -> its newest start from Todo, until the list shows it at rest:
+    # `live` loses a start that is not running (`fix_events`) before `start_decide` reads the list, so the ended start needs its own table
     errors: dict[str, str] = field(default_factory=dict)  # key -> the error line of its last start's agent that ended before its claim
     discounted: dict[str, int] = field(default_factory=dict)  # key -> starts whose run line stays on the issue, but that no try counts (a setup failure)
     todo_entered: dict[str, float | None] = field(default_factory=dict)  # key in Todo -> when its stay began: one read a stay
@@ -3763,7 +3765,7 @@ class Runner:
         def remember(session: str) -> None:
             self.last_start[key] = self.clock()
             self.own_tokens.add(token)
-            self.live[key] = Started(session, self.last_start[key], label)
+            self.live[key] = self.unclaimed[key] = Started(session, self.last_start[key], label)
 
         try:
             remember(self.host.start(label, command, cwd))
@@ -3836,6 +3838,7 @@ class Runner:
             if not failed:
                 continue
             del self.live[key]
+            self.unclaimed.pop(key, None)
             self.tries.pop(key, None)  # no try is counted
             self.discounted[key] = self.discounted.get(key, 0) + 1  # its run line stays on the issue: the line count skips it too
             try:
@@ -4071,7 +4074,7 @@ class Runner:
         todo = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
         slots = {str(i["identifier"]): self.cfg.in_progress for i in issues if i.get("state") == self.cfg.in_progress}
         for key, at in self.last_start.items():
-            if now - at < self.cfg.claim_grace_seconds and key in todo and key in self.live:  # a start that ended holds no slot
+            if now - at < self.cfg.claim_grace_seconds and key in todo and key in self.unclaimed:  # a start that ended holds no slot
                 slots[key] = f"started {max(1, math.ceil((now - at) / 60))} min ago, not claimed yet"
         for key in sorted(todo & set(busy)):
             slots.setdefault(key, "session busy, not claimed yet")
@@ -4155,13 +4158,14 @@ class Runner:
             todo_now = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
             # The start's own workspace, found by its id, else by a label that only it has (a restart numbers the labels again): an
             # older session of the key may stand at rest.
-            ended = {k for k, started in self.live.items() if k in todo_now and k not in busy and started.session
+            ended = {k for k, started in self.unclaimed.items() if k in todo_now and k not in busy and started.session
                      and self.at_rest(started, listed)}
         except Exception as e:
             no_list = True
             lines.append(Event("start_failed", "", f"no start this round: the session list failed: {type(e).__name__}", type(e).__name__))
         for key in ended:  # its start holds no slot and no Area any more: the next start comes in this round
-            started = self.live.pop(key)
+            started = self.unclaimed.pop(key)
+            self.live.pop(key, None)
             try:
                 self.errors[key] = error_line(self.host.tail(started.session))
             except Exception:
@@ -4179,7 +4183,7 @@ class Runner:
             del self.tries[key]  # claimed (or gone): its starts no longer count
             self.discounted.pop(key, None)
         in_todo = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
-        for table in (self.todo_entered, self.errors):
+        for table in (self.todo_entered, self.errors, self.unclaimed):
             for key in [k for k in table if k not in in_todo]:
                 del table[key]
         self.no_claim_said &= in_todo
@@ -4436,13 +4440,17 @@ class Runner:
         """The starts of an issue in Todo that no session claimed: the start lines on the issue since its last move to Todo (as
         `fix_started_at` reads the fix lines, so a restart keeps the count), without the starts of a setup failure, with this
         process's own count as the floor (a run line whose write failed is in `tries`, not on the issue). The history is read only
-        for an issue with two start lines or more: fewer cannot make the count two."""
+        for an issue with two start lines or more: fewer cannot make the count two. When that read fails, only the own count stands."""
         key, starts = str(issue["identifier"]), start_times(issue)
-        if len(starts) >= 2 and (since := self.todo_since(key, entered)) is not None:
-            starts = [at for at in starts if at > since]
-            if since > self.last_start.get(key, -math.inf):  # the owner moved it out of Todo and back: a new stay
-                self.tries.pop(key, None)
-                self.discounted.pop(key, None)
+        if len(starts) >= 2:
+            since = self.todo_since(key, entered)
+            if key not in self.todo_entered:  # no read: the lines may be of earlier stays, so only this process's own count stands
+                return self.tries.get(key, 0)
+            if since is not None:
+                starts = [at for at in starts if at > since]
+                if since > self.last_start.get(key, -math.inf):  # the owner moved it out of Todo and back: a new stay
+                    self.tries.pop(key, None)
+                    self.discounted.pop(key, None)
         return max(len(starts) + (key in self.unwritten) - self.discounted.get(key, 0), self.tries.get(key, 0))
 
     def say_no_claim(self, issue: Mapping[str, Any], starts: int) -> list[Event]:

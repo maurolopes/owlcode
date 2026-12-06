@@ -2780,6 +2780,25 @@ def test_a_restart_keeps_the_count_of_starts_from_the_issue_s_run_lines(tmp_path
     assert [label for label, _, _ in host.starts] == ["ABC-635 ·"]
 
 
+def test_the_round_retries_an_ended_start_and_notes_its_error_line_when_the_host_shows_it_not_alive(tmp_path: Path) -> None:
+    """`Runner.plan` runs `fix_events` first, which drops each start that is not running from `live`: Paseo's `alive` is false for an
+    agent in error, so the ended start must be found in its own table."""
+    runner, host, writes, clock = runner_of(tmp_path)
+    host.tail = lambda session: "[System Error] Not logged in\n"  # type: ignore[method-assign]
+    todo = [issue("ABC-635", area="docs")]
+    kinds = lambda events: [e.kind for e in events]  # noqa: E731
+    assert kinds(runner.plan(todo, [], dry=False)[1]) == ["started"]
+    for n, label in enumerate(("ABC-635 ·", "ABC-635 · #2"), start=1):
+        clock.now += 10
+        host.ended.add(f"s{n}")  # not alive, and the list shows it at rest
+        host.spaces = [ended_space(label)]
+        events = runner.plan(todo, [], dry=False)[1]
+        assert kinds(events) == (["started"] if n == 1 else ["no_claim"])
+    notes = [body for kind, _, body in writes.done if kind == "comment" and body.startswith("No session")]
+    assert notes == ["No session claimed this issue after 2 starts. The last agent's error: [System Error] Not logged in. "
+                     "Run owlcode check, then move the issue to Todo again."] and len(host.starts) == 2
+
+
 def test_the_start_of_a_setup_failure_is_no_try_in_the_count_from_the_run_lines(tmp_path: Path) -> None:
     runner, host, _, clock = runner_of(tmp_path)
     todo = [issue("ABC-635", area="docs")]
@@ -2789,7 +2808,8 @@ def test_the_start_of_a_setup_failure_is_no_try_in_the_count_from_the_run_lines(
     runner.setup_failure_events(todo)
     assert runner.halt.cause and runner.discounted == {"ABC-635": 1}
     lines = [start_comment(clock.now - 600, "20261102T095000Z-mini"), start_comment(clock.now - 300, "20261102T095500Z-mini")]
-    assert runner.start_count(dict(todo[0], comments=lines)) == 1 and runner.start_count(todo[0]) == 0
+    made_in_todo = lambda key, state: None  # noqa: E731  (no move led to Todo: every line counts)
+    assert runner.start_count(dict(todo[0], comments=lines), made_in_todo) == 1 and runner.start_count(todo[0]) == 0
     assert runner.start_count(dict(todo[0], comments=lines[:1])) == 0
 
 
@@ -2805,7 +2825,8 @@ def test_a_failed_history_read_and_a_failed_tail_leave_the_count_and_the_note_st
         reads.append(key)
         raise RuntimeError("Linear did not answer")
 
-    assert runner.start_count(todo, broken) == 2 and runner.start_count(todo, broken) == 2 and reads == ["ABC-635"]  # an hour of backoff
+    # a failed read counts only this process's own starts: the lines may be of earlier stays
+    assert runner.start_count(todo, broken) == 0 and runner.start_count(todo, broken) == 0 and reads == ["ABC-635"]  # an hour of backoff
     clock.now += 3601
     assert runner.start_count(todo, lambda key, state: clock.now - 10) == 0  # read again after the hour
     # a start that the list finds only by its workspace id, and a tail that cannot be read
