@@ -1124,6 +1124,15 @@ line `Local review: N findings, F fixed, L left out` in their text: the count th
 fixed and left out in all, with the findings of each pull request. The owner's prompts and the defects after a merge come
 from no artifact: they are counted by hand.
 
+For the decider (agents/decider.md), `measure` prints five numbers for each team and for all teams, read from the issues'
+comments and labels of the window (a comment's own time counts; the first line of a comment tells its kind): the
+questions that reached the decider (the issues with a `Decider:` line); the answers (the comments that start with
+`Decider's answer`) as a share of those questions; the questions left to the owner (the comments that start with `For the
+owner`); the overturned answers (the issues with `decided` and `overturned`, over the answers); and the time from a
+`Decider:` line to the decider's comment after it, median and p90. The owner's rule, 2026-12-06: the decider's rule is
+checked after 20 answers, and more than 1 overturned answer in 10 narrows it. The skill `queue` lists the answers of the past 7
+days, so the owner reads each one.
+
 The baseline is the analysis of 2026-11-08, on the 272 pull requests created from 2026-10-29 to 2026-11-08 and
 merged: ready mark to merge 16 min median (p90 141 min); ready mark to first verdict 3.3 min; 1.67 verdicts per pull
 request; round 1 approve 51%, request-changes 47% (70% of them `fix_now` only), needs-decision 1.5%; round 2 approve

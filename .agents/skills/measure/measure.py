@@ -395,6 +395,46 @@ def issue_numbers(issues: Sequence[Mapping[str, Any]], since: str, until: str) -
     return rows
 
 
+def first_line(comment: Mapping[str, Any]) -> str:
+    """The first non-empty line of a comment's body."""
+    return next((line.strip() for line in str(comment.get("body") or "").splitlines() if line.strip()), "")
+
+
+def decider_numbers(issues: Sequence[Mapping[str, Any]], since: str, until: str) -> list[tuple[str, str]]:
+    """The decider's five numbers (agents/decider.md, agents/README.md "What to measure"), from the comments of the window
+    (the comment's own time counts, [since, until)) and the issues' labels. A comment's first line tells its kind:
+    `Decider:` is the decider's claim (a question that reached it), `Decider's answer` an answer, `For the owner` a question
+    left to the owner. An issue with two stays in Decide has one `Decider:` line for each stay: it counts once as a question
+    that reached the decider, and each answer counts. The time runs from a `Decider:` line to the next comment of the decider
+    (an answer or a `For the owner`) after it, and stops at the next `Decider:` line (a claim that ended with no comment has no time)."""
+    questions = answers = left = 0
+    overturned = 0
+    waits: list[float | None] = []
+    for issue in issues:
+        comments = sorted(issue.get("comments") or [], key=lambda c: str(c.get("created") or ""))
+        inside = [c for c in comments if since <= str(c.get("created") or "")[:10] < until]
+        lines = [(c, first_line(c)) for c in inside]
+        questions += any(line.startswith("Decider:") for _, line in lines)
+        given = sum(line.startswith("Decider's answer") for _, line in lines)
+        answers += given
+        left += sum(line.startswith("For the owner") for _, line in lines)
+        labels = issue.get("labels") or []
+        overturned += bool(given) and "decided" in labels and "overturned" in labels
+        claim: Mapping[str, Any] | None = None
+        for comment in comments:  # all comments: a claim before the window can be answered inside it
+            line = first_line(comment)
+            if line.startswith("Decider:"):
+                claim = comment if since <= str(comment.get("created") or "")[:10] < until else None
+            elif claim is not None and line.startswith(("Decider's answer", "For the owner")):
+                waits.append(minutes(claim.get("created"), comment.get("created")))
+                claim = None
+    return [("questions that reached the decider", str(questions)),
+            ("answered by the decider", pct(answers, questions)),
+            ("left to the owner", str(left)),
+            ("overturned by the owner", f"{overturned} of {answers}"),
+            ("decider line to its comment", fmt(median_p90(waits)))]
+
+
 def by_run(prs: Sequence[Mapping[str, Any]], issues: Sequence[Mapping[str, Any]], reviewer: str = REVIEWER,
            key: Callable[[Iterable[Mapping[str, Any]]], tuple[str, ...] | None] = first_run) -> dict[tuple[str, ...], dict[str, int]]:
     """The second table: the issues grouped by their first run line, with their pull requests, review rounds,
@@ -460,6 +500,7 @@ def report(title: str, prs: Sequence[Mapping[str, Any]], owner: str, runs: Seque
     rows.append(red_main(runs))
     if issues:
         rows += issue_numbers(issues, since, until)
+        rows += decider_numbers(issues, since, until)
     print(f"{title}, pull requests created {since} to {until} (the last day not included) and merged\n")
     width = max(len(name) for name, _ in rows)
     for name, value in rows:

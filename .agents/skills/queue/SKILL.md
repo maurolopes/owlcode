@@ -35,6 +35,9 @@ command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in
 4. For the lines under the table: `python3 .github/linear.py list TEAM --state Triage --since` and `python3
    .github/linear.py list TEAM --state Todo --since`, the second one read for the labels `fast-lane` and `hands-off`. A fast-lane issue has "no run" while it has
    no comment that starts with `Run:` (agents/implementer.md "The run line").
+5. For the list "Decided for you": the issues of the team that changed in the last 7 days, in any state (`python3
+   .github/linear.py list TEAM --updated-since 7`; the issues' comments and labels come with the list). Keep each one that
+   carries the label `decided` and has a comment whose first line starts with `Decider's answer` and is younger than 7 days.
 
 ## The rows
 
@@ -81,5 +84,22 @@ One line each, per team (the team's key first):
 - `Triage: N issues, the oldest AGE (KEY)`: the owner's `/triage`.
 - `Fast lane with no run: N issues in Todo, the oldest AGE (KEY)`: an Area's session starts them (`/implement`).
 - `hands-off in Todo: N issues (KEY, KEY, ...)`: the owner's own steps.
+
+## Decided for you
+
+After the lines, one list per team, under the heading "Decided for you, past 7 days": the answers that the decider gave in
+place of the owner (agents/decider.md), so the owner reads each one with no search. A list with no row is left out. One
+row for each issue of step 5, the newest answer first:
+
+| Key | Title | The answer | State |
+|---|---|---|---|
+| [ABC-12](https://linear.app/acme/issue/ABC-12) | The page keeps its filter | Decider's answer, 2026-12-06: option 2. | In Review |
+
+- **Key** as a link (AGENTS.md "Links in a reply to the owner").
+- **The answer**: the first line of the newest `Decider's answer` comment, as written.
+- **State**: the issue's state now, with `overturned` after it when the issue carries that label.
+
+Under the list, one line: `To overturn an answer, write a comment on the issue and add the label overturned.` The owner
+checks the decider's rule from these answers: `/measure` counts them (agents/README.md "What to measure").
 
 Then stop. The owner acts on GitHub and in Linear; a second `/queue` shows what is left.
