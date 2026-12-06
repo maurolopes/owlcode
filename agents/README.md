@@ -984,8 +984,8 @@ without `pythonpath` the product's pytest stops at collection and the bump's gat
    loop's team (the row of the product's AGENTS.md "The teams" whose repository is the loop's): a run files the loop
    issue that its work needs (implementer.md "While you work"). The Actions secret and the service's keys keep their
    own teams. A run that finds the loop's team missing sees `linear.py: no team NAME`, and `list` of that team gives
-   `[]`: add the team to that key in Linear's settings (Settings, Account, Security and access, the key's teams). The Actions secret has the permissions Read, Issues and Create comments: no
-   Write (a steered workflow cannot delete or archive issues, edit comments, or change the team's labels, workflow
+   `[]`: add the team to that key in Linear's settings (Settings, Account, Security and access, the key's teams).
+   The Actions secret has the permissions Read, Issues and Create comments: no Write (a steered workflow cannot delete or archive issues, edit comments, or change the team's labels, workflow
    states or projects; an issue's own state and labels are Issues, so it still moves an issue and labels a new one).
    The key in the agents' user's keychain has Read and Write (the owner's call, 2026-12-05, OWL-87): a run there also
    makes blocked-by links (`issueRelationCreate`) and projects (`projectCreate`). README.md "The agents' macOS user"
@@ -1076,7 +1076,7 @@ without `pythonpath` the product's pytest stops at collection and the bump's gat
      stops before any change, so make that user first).
    - As the new user: `sudo -iu NAME /usr/bin/python3 -I agent_user.py user`. It clones the product's repository only,
      and asks only for the product's keys: the implementer app of step 1 (installed on that repository alone), a Linear
-     key limited to the product's team (step 2), and a Claude token of the user's own. Its git credential helper asks
+     key limited to the product's team and the loop's team (step 2), and a Claude token of the user's own. Its git credential helper asks
      GitHub for tokens of that repository only. Then it asks once for the Paseo daemon's own password, at Paseo's hidden
      prompt (`paseo daemon set-password`): Paseo keeps only its hash, so the owner keeps the password in the password
      manager. `paseo-daemon` makes the daemon listen on ADDRESS:PORT at each start.

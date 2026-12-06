@@ -155,7 +155,7 @@ Two kinds of user (the owner's call of 2026-11-26, design b2):
   `/Library/LaunchDaemons/LABEL.boot.plist` that runs once at each start of the Mac and loads the service into the
   user's domain `user/UID` (the row "Bring the loop back after a restart of the Mac").
 
-The Linear keys' permissions (personal API keys of the owner's Linear account, each limited to its team; the owner's
+The Linear keys' permissions (personal API keys of the owner's Linear account, each limited to its teams; the owner's
 call, 2026-12-05, OWL-87):
 
 | Key | Permissions | The calls that need them |
