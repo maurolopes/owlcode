@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from tests.conftest import REAL_REPO
-from tests.test_linear import Fake, linear, listed
+from tests.test_linear import ISSUE, Fake, linear, listed
 
 
 def load() -> ModuleType:
@@ -104,6 +104,80 @@ def test_backlog_untriggered_wants_a_blocker_or_a_trigger_line():
               issue("ABC-3", "Backlog", description="**Take it when:** the owner says so"),
               issue("ABC-4", "Backlog", blocked_by=[{"key": "ABC-9", "state": "Todo"}]), issue("ABC-5", "Todo")]
     assert keys(triage.backlog_untriggered(issues)) == ["ABC-1"]
+
+
+def due(issues: list[dict[str, Any]], states: dict[str, str] | None = None) -> list[dict[str, str]]:
+    return triage.backlog_due(issues, states or {}, CLOSED, ["Canceled"], NOW.date())
+
+
+def test_backlog_due_lists_a_trigger_date_that_is_past_and_not_one_of_today_or_later():
+    issues = [issue("ABC-1", "Backlog", description="From: x\nTake it when: 2026-11-12, the owner is back\n"),
+              issue("ABC-2", "Backlog", description="Take it when: 2026-11-13\n"),
+              issue("ABC-3", "Backlog", description="Take it when: 2026-12-01\n"),
+              issue("ABC-4", "Todo", description="Take it when: 2026-01-01\n"),
+              issue("ABC-5", "Backlog", description="2026-01-01 is in the text, not in a trigger\n"),
+              issue("ABC-6", "Backlog", description="Take it when: 2026-02-30\n")]
+    found = due(issues)
+    assert keys(found) == ["ABC-1"] and found[0]["reason"] == "its trigger names 2026-11-12, which is past"
+
+
+def test_backlog_due_lists_a_trigger_key_that_is_closed_and_asks_about_a_canceled_one():
+    issues = [issue("ABC-1", "Backlog", description="Take it when: ABC-7 is Done\n"),
+              issue("ABC-2", "Backlog", description="**Take it when:** the work of ABC-8 is dropped\n"),
+              issue("ABC-3", "Backlog", description="Take it when: ABC-9 merges\n"),
+              issue("ABC-4", "Backlog", description="Take it when: XYZ-3 merges\n"),
+              issue("ABC-5", "Backlog", description="Take it when: ABC-5 and ABC-12 merge\n"),
+              issue("ABC-6", "Backlog", description="Take it when: https://linear.app/x/issue/ABC-7/ssh-2-the-slug merges\n"),
+              issue("ABC-12", "Todo")]
+    states = {"ABC-7": "Done", "ABC-8": "Canceled", "ABC-9": "In Review"}
+    found = due(issues, states)
+    reasons = {c["key"]: c["reason"] for c in found}
+    assert list(reasons) == ["ABC-1", "ABC-2", "ABC-6"], "an open key, an unread key and the issue's own key give no case"
+    assert reasons["ABC-1"] == "its trigger names ABC-7, which is Done"
+    assert reasons["ABC-2"] == "its trigger names ABC-8, which was canceled: keep, rewrite or cancel this issue"
+    assert reasons["ABC-6"] == "its trigger names ABC-7, which is Done", "a link counts; its slug is no key"
+
+
+def test_backlog_due_joins_a_date_and_a_key_in_one_case():
+    issues = [issue("ABC-1", "Backlog", description="Take it when: ABC-7 is Done or 2026-11-01 comes\n")]
+    assert due(issues, {"ABC-7": "Done"})[0]["reason"] == (
+        "its trigger names 2026-11-01, which is past; its trigger names ABC-7, which is Done")
+
+
+@pytest.mark.parametrize("has_key, read", [(False, ["ABC-3", "ABC-404"]), (True, ["ABC-3", "ABC-404", "XYZ-4"])])
+def test_the_command_reads_the_state_of_a_key_that_a_trigger_names(capsys, has_key, read):
+    """`triage-checks` reads each key that a Backlog trigger names and that is not open, one `Issue` read for each. A key of a
+    team with its own key variable is read only when the environment holds that variable."""
+    class Team(Fake):
+        def __call__(self, query: str, variables: Any) -> dict[str, Any]:
+            if query.startswith("query Issue("):
+                self.calls.append(("Issue", dict(variables)))
+                if variables["id"] == "ABC-404":
+                    return {"issue": None}
+                return {"issue": {**ISSUE, "identifier": variables["id"], "state": {"name": "Done", "type": "completed"}}}
+            if query.startswith("query Team("):
+                states = [{"id": "s-b", "name": "Backlog", "type": "backlog", "position": 0},
+                          {"id": "s-d", "name": "Done", "type": "completed", "position": 1}]
+                return {"teams": {"nodes": [{"id": "team-uuid", "key": "ABC", "states": {"nodes": states}}]}}
+            return super().__call__(query, variables)
+
+    text = "Take it when: ABC-3 is Done, or ABC-404, or XYZ-4, or ABC-9, or 2999-01-01\n"
+    area = {"nodes": [{"name": "workflow"}]}
+    fake = Team()
+    fake.pages = [[listed("ABC-8", "Backlog", priority=3, estimate=1, description=text, labels=area),
+                   listed("ABC-9", "Backlog", priority=3, estimate=1, labels=area)]]
+    environ = {"LINEAR_API_KEY": "k", **({"XYZ_LINEAR_KEY": "k2"} if has_key else {})}
+    linear.TEAM_KEYS["XYZ"] = "XYZ_LINEAR_KEY"
+    try:
+        assert linear.run(["triage-checks", "abc"], post=fake, pulls=lambda: [], environ=environ) == 0
+    finally:
+        del linear.TEAM_KEYS["XYZ"]
+    found = json.loads(capsys.readouterr().out)["checks"]["backlog_due"]
+    assert found["rule"] == triage.CHECKS["backlog_due"]
+    reasons = [c["reason"] for c in found["cases"]]
+    assert [c["key"] for c in found["cases"]] == ["ABC-8"]
+    assert reasons[0].split("; ") == ["its trigger names ABC-3, which is Done"] + (["its trigger names XYZ-4, which is Done"] if has_key else [])
+    assert [v["id"] for n, v in fake.calls if n == "Issue"] == read, "ABC-9 is open: no read"
 
 
 def test_fast_lane_broken_checks_the_rules_that_data_can_check():

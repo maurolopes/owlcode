@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 # The same patterns as linear.py's ORIGIN and TRIGGER (a test keeps them equal): the origin line of an issue an agent filed,
@@ -19,6 +19,10 @@ from typing import Any
 ORIGIN = re.compile(r"(Found in |From:)")
 TRIGGER = "Take it when:"
 KEY = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2,7}-\d{1,6})(?![0-9])")
+DATE = re.compile(r"(?<![\w-])(\d{4}-\d{2}-\d{2})(?![\w-])")
+URL = re.compile(r"https?://\S+")
+# A Linear issue link: the key sits after `/issue/`; the slug after it can look like a key (`ssh-2`), so it is no key
+LINEAR_LINK = re.compile(r"linear\.app/[^/\s]+/issue/([A-Za-z]{2,7}-\d{1,6})(?![0-9])")
 HANDS_OFF = "hands-off"
 FAST_LANE = "fast-lane"
 QUESTION = "Question:"
@@ -218,6 +222,53 @@ def backlog_untriggered(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
             if not issue.get("blocked_by") and not has_trigger(issue)]
 
 
+def trigger_lines(issue: Mapping[str, Any]) -> list[str]:
+    """The text of each `Take it when:` line of the issue, also the bold `**Take it when:**`."""
+    return [line.lstrip().lstrip("*").removeprefix(TRIGGER) for line in lines(issue)
+            if line.lstrip().lstrip("*").startswith(TRIGGER)]
+
+
+def trigger_keys(issue: Mapping[str, Any]) -> list[str]:
+    """The issue keys that the issue's trigger lines name, as a key or as a Linear issue link, each once, in order, with
+    the issue's own key left out. A link's slug is no key."""
+    found: list[str] = []
+    for text in trigger_lines(issue):
+        found += LINEAR_LINK.findall(text)
+        found += [m.group(1) for m in KEY.finditer(URL.sub(" ", text))]
+    own = str(issue["identifier"]).upper()
+    return [k for k in dict.fromkeys(f.upper() for f in found) if k != own]
+
+
+def backlog_due(issues: Iterable[Mapping[str, Any]], states: Mapping[str, str], closed: Collection[str],
+                canceled: Collection[str], today: date) -> list[Case]:
+    """An issue in Backlog whose `Take it when:` line names a date that is past, or an issue (`states`: key to state name,
+    for each key that the read found; a key that is not in it gives no case) in a closed state. A canceled issue can void
+    the premise, so its reason asks a person to check it, as `backlog_unblocked` does. A date of today or later is no
+    case. Triggers of another kind (an event, a number) are the session's check."""
+    found: list[Case] = []
+    for issue in in_state(issues, "Backlog"):
+        reasons = []
+        for text in trigger_lines(issue):
+            reasons += [f"its trigger names {d}, which is past" for d in DATE.findall(text)
+                        if (day := _day(d)) is not None and day < today]
+        for key in trigger_keys(issue):
+            state = states.get(key)
+            if state in canceled:
+                reasons.append(f"its trigger names {key}, which was canceled: keep, rewrite or cancel this issue")
+            elif state in closed:
+                reasons.append(f"its trigger names {key}, which is {state}")
+        if reasons:
+            found.append(case(issue, "; ".join(dict.fromkeys(reasons))))
+    return found
+
+
+def _day(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
 def fast_lane_broken(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
     """An issue in Todo with `fast-lane` that fails a rule of agents/README.md "The fast lane" that data can check: its size
     XS or S (rule 3), no `hands-off` (rule 5), an origin line (rule 1), an empty "Needs the owner" (rule 4). Rule 2 (the
@@ -298,6 +349,7 @@ CHECKS: dict[str, str] = {
     "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours",
     "backlog_unblocked": "an issue in Backlog whose blockers are all closed",
     "backlog_untriggered": "an issue in Backlog with no blocker and no `Take it when:` line",
+    "backlog_due": "an issue in Backlog whose `Take it when:` line names a past date or a closed issue",
     "fast_lane_broken": "an issue in Todo with `fast-lane` that fails a rule of the fast lane that data can check",
     "related_missing": "two issues that can run and name a file in common (no document), with no link between them",
     "wrong_team": "in a product, an issue in Triage or Todo that names a file of the loop (with the team's repository only)",
@@ -307,15 +359,19 @@ CHECKS: dict[str, str] = {
 
 def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], areas: Collection[str],
            closed: Collection[str], now: datetime, canceled: Collection[str] = (),
-           loop_file: Callable[[str], bool] | None = None) -> dict[str, Any]:
+           loop_file: Callable[[str], bool] | None = None,
+           trigger_states: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Every issue in Triage in full, and the cases of each check (an empty list when it found none), with what was read.
-    `loop_file` tells a file of the loop in a product (`wrong_team`)."""
+    `loop_file` tells a file of the loop in a product (`wrong_team`). `trigger_states` is the state of each issue that a
+    Backlog trigger names and that is not open (`backlog_due`)."""
     found: dict[str, list[Case]] = {
         "triage_unset": triage_unset(issues),
         "area_count": area_count(issues, areas),
         "in_progress_idle": in_progress_idle(issues, pulls, now),
         "backlog_unblocked": backlog_unblocked(issues, closed, canceled),
         "backlog_untriggered": backlog_untriggered(issues),
+        "backlog_due": backlog_due(issues, {**{str(i["identifier"]): str(i["state"]) for i in issues}, **(trigger_states or {})},
+                                   closed, canceled, now.date()),
         "fast_lane_broken": fast_lane_broken(issues),
         "related_missing": related_missing(issues),
         "wrong_team": wrong_team(issues, loop_file),
