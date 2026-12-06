@@ -66,6 +66,11 @@ session_host = "herdr"
 #                                          # call gets it as PASEO_PASSWORD in its own environment, never on a command line. Needs paseo_host
 # cpus = 14                                # the CPU count of the endpoint's machine (default: this machine's): a run's pytest
 #                                          # workers are cpus divided by max_runs, at least 2
+# The owner's notice (OWL-141): a command line that the service runs as its own user, with one line of text on its standard
+# input, when an item enters the plan's row `yours`, when a halt of the starts begins and ends, and once a day from 09:00
+# (the service's local time) while something waits. Its environment holds PATH, HOME, USER, LANG and TMPDIR only: no Linear key,
+# no GH_TOKEN. The command reads its own secret from its own keychain item. A path starts with `/`: no `~`. Off when left out.
+# notify_command = "/Users/NAME/bin/notify"
 # The local review (agents/README.md "The local review"): `.workflow/agent_user.py` gives every session its command
 # as LOCAL_REVIEW_COMMAND, whatever starts the session, on the session's inference profile. Its model and effort
 # level are that profile's `review_model` and `review_effort` ([profiles.NAME] below): one model for each profile, so two

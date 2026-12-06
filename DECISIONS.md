@@ -368,3 +368,8 @@ say so and ask the owner first.
   (`CLAUDE_CODE_OAUTH_TOKEN`).
 - **The workflow block in AGENTS.md** (2026-10-16/17): pull requests only, a worktree per change started by
   `mise run start`, merge commits, no agent attribution.
+- **The owner's notice is one generic command** (2026-12-06, the owner's call; OWL-141): the orchestrator runs the optional
+  `notify_command` with one line on its standard input and `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR` as its only
+  environment. The command is the owner's own, outside this repository, so the loop names no notice service (the
+  repository is public). The reason: Linear sends no notice of the owner's own actions, and 33 questions waited a median of
+  about 2 hours from 2026-11-22 to 2026-12-06.

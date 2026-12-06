@@ -107,6 +107,7 @@ owlcode resume                                      end the pause: the service s
 owlcode unlock                                      unlock the agents' keychain in the service's own session, once after each restart of the Mac (sudo, then the keychain's password)
 owlcode up                                          after a restart of the Mac, bring the loop back in order: the service's unlock, each project's daemon, the unlock in your session, then the check; each password is asked on its own line (sudo)
 owlcode watch [--once]                              draw the orchestrator's plan of every team in place, as [service] user, until Ctrl-C; --once prints it one time (sudo)
+owlcode notify-test                                 send one test line to notify_command, as [service] user (sudo)
 owlcode version                                     show the installed commit and the commits of origin/main after it, with no sudo
 owlcode models                                      show the inference catalog's valid combinations and token prices
 owlcode models-check                                compare catalog IDs with the providers' model lists, as the agents' user
@@ -114,7 +115,7 @@ owlcode admin [--project TEAM|--orchestrator NAME]  make the agents' group, user
 owlcode github-setup OWNER/REPO [FLAG ...]          set up a product's GitHub repository as the loop needs it: the merge settings, the ruleset, the Actions policy for `pull_request_target`, the Actions variables and the apps' install pages, with your gh login; --dry-run first, --help for the flags
 ```
 
-Each command runs the script that its `mise` task ran before, through `.workflow/approved_run.py` (`version` runs in the owlcode process, with no script and no sudo; `watch` runs the installed `orchestrator.py` through `sudo` and skips it too; `models-check` runs as the
+Each command runs the script that its `mise` task ran before, through `.workflow/approved_run.py` (`version` runs in the owlcode process, with no script and no sudo; `watch` and `notify-test` run the installed `orchestrator.py` through `sudo` and skip it too; `models-check` runs as the
 agents' user and skips the launcher; `github-setup` skips it too: `.workflow/github_setup.py` is a code owner's file, and it
 runs as you, with your `gh` login, for one repository at a time: agents/README.md "Setting up a product", step 3). `owlcode admin` takes the agents' user from `[service] user` of
 `/usr/local/etc/orchestrator.toml` and stops when the file has none: it never makes a user named after the checkout.

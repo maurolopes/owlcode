@@ -99,6 +99,7 @@ import subprocess
 import sys
 import time
 import tempfile
+import threading
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -251,6 +252,7 @@ class Config:
     halt_check_minutes: int = 5
     halt_notice_area: str = "orchestrator"
     queue_write_minutes: int = 5
+    notify_command: str = ""  # the owner's command that gets one line of text for each event that waits on the owner; "": off (OWL-141)
     close_after_hours: int = 12  # a run's workspace closes this long after its issue became final; 0: never
     canceled: str = "Canceled"  # the state of an issue the owner dropped: its open pull request closes
     cancel_grace_minutes: int = 10  # a cancel younger than this keeps its pull request open: the owner may undo it
@@ -310,6 +312,8 @@ OPTIONAL_SCHEMA: tuple[tuple[str, str, str, int], ...] = (
     # the orchestrator's own GitHub App (OWL-70): its client ID and the keychain item of its private key. The installed
     # `gh` shim reads them from the file that `owlcode install` and `restart` write; `--check` names that app in `apps:`
     ("service", "app_client_id", "str", 0), ("service", "app_key_item", "str", 0),
+    # the owner's own command for a notice (OWL-141): top level only, one command line, off when it is left out or empty
+    ("", "notify_command", "str", 0),
 )
 EXAMPLE = "orchestrator.example.toml"
 ENDPOINT_KEYS = ("paseo_host", "paseo_password_item", "cpus")
@@ -498,6 +502,7 @@ def load_config(path: Path) -> Config:
         install_dir=text("service", "install_dir"), clone=text("service", "clone"),
         app_client_id=service_app(path, data.get("service") or {}),
         queue_issue=queue_issue, queue_write_minutes=whole("", "queue_write_minutes", 0),
+        notify_command=notify_command(path, text("", "notify_command") if "notify_command" in data else ""),
         halt_check_minutes=whole("", "halt_check_minutes", 1), halt_notice_area=text("linear", "halt_notice_area"),
         close_after_hours=whole("", "close_after_hours", 0), canceled=text("linear", "canceled"),
         cancel_grace_minutes=whole("", "cancel_grace_minutes", 0),
@@ -508,6 +513,18 @@ def load_config(path: Path) -> Config:
         cell_profiles=cell_profiles if any(name != profile for name in cell_profiles) else (), cell_runs=cell_runs,
         decide_cell=decide,
     )
+
+
+def notify_command(path: Path, command: str) -> str:
+    """The `notify_command` key: empty (off), or one line that splits into a program and its arguments."""
+    if command:
+        try:
+            ok = bool(shlex.split(command)) and "\n" not in command
+        except ValueError:
+            ok = False
+        if not ok:
+            raise ConfigError(f"{path}: notify_command must be one command line (a program and its arguments)")
+    return command
 
 
 def _harnesses(path: Path, found: object) -> dict[str, Harness]:
@@ -5459,6 +5476,7 @@ def run_check(cfg: Config, probes: Probes, emit: Callable[[str], None] = print) 
         lines.append((OK, f"{cfg.harness} provider: {name} has no custom provider mismatch") if current else
                      (FAIL, f"{cfg.harness} provider: {name} does not match the catalog; run {ADMIN_COMMAND} to copy the current "
                             "catalog, then `agent_user.py user` to update the provider"))
+    lines.append(check_notify(cfg))
     lines.append(check_review(cfg))
     lines.append(check_decider(cfg))
     lines.append(check_permission(cfg))
@@ -5623,6 +5641,150 @@ class Team:
     runner: Runner
 
 
+# The notice for the owner (OWL-141): the service runs the owner's `notify_command` with one line on its standard input. The
+# loop names no notice service: the command is the owner's own, outside this repository.
+NOTIFY_SECONDS = 10  # a command that runs longer is stopped and logged
+DAILY_HOUR = 9  # the daily line goes out at the first round of the service's local time from this hour
+NOTIFY_TEST_LINE = "test: the orchestrator's notify command works"
+
+
+def age_text(seconds: float) -> str:
+    """`3 min`, `5 h` (from 60 min), `2 d` (from 48 h)."""
+    minutes = max(0, int(seconds // 60))
+    return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h" if minutes < 2880 else f"{minutes // 1440} d"
+
+
+def wait_items(plan: Mapping[str, Any], issues: Sequence[Mapping[str, Any]], cfg: Config, now: float) -> list[dict[str, Any]]:
+    """What waits on the owner in this plan: key, pull request, reason, age and link. The age of a pull request counts from
+    its `since`, the age of an issue with no pull request from its last update; the link is the pull request's or the issue's."""
+    by_key = {str(i["identifier"]): i for i in issues}
+    since = {p["key"]: _seconds(p.get("since")) for p in plan.get("prs") or []}
+    found: list[dict[str, Any]] = []
+    yours = plan.get("yours")
+    for item in yours if isinstance(yours, list) else []:
+        issue = by_key.get(item["key"], {})
+        start = since.get(item["key"]) if item.get("pr") else _seconds(issue.get("updated"))
+        found.append({"key": item["key"], "pr": item.get("pr"), "reason": str(item["reason"]), "age": None if start is None else max(0.0, now - start),
+                      "link": f"https://github.com/{cfg.repo}/pull/{item['pr']}" if item.get("pr") else str(issue.get("url") or "")})
+    return found
+
+
+def wait_line(item: Mapping[str, Any]) -> str:
+    """`ABC-7 #70 waits on you, 3 min: code owner's file: merge it. https://github.com/OWNER/REPO/pull/70`"""
+    number = f" #{item['pr']}" if item["pr"] else ""
+    age = f", {age_text(item['age'])}" if item["pr"] and item["age"] is not None else ""
+    link = f". {item['link']}" if item["link"] else ""
+    return f"{item['key']}{number} waits on you{age}: {item['reason'].rstrip('.')}{link}"
+
+
+def notify_run(argv: Sequence[str], text: str, env: Mapping[str, str], timeout: float) -> int:
+    return subprocess.run(list(argv), input=text, capture_output=True, text=True, timeout=timeout, check=False, env=dict(env)).returncode
+
+
+def notify_one(command: str, line: str, run: Callable[[Sequence[str], str, Mapping[str, str], float], int] = notify_run) -> str | None:
+    """Run the command with the line on its standard input and `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR` only (no Linear key, no
+    `GH_TOKEN`). None when it worked; else the text of the failure. Never raises."""
+    try:
+        code = run(shlex.split(command), line + "\n", paseo_env(), NOTIFY_SECONDS)
+    except subprocess.TimeoutExpired:
+        return f"notify failed: timed out after {NOTIFY_SECONDS} s"
+    except (OSError, ValueError) as e:
+        return f"notify failed: {type(e).__name__}"
+    return f"notify failed: exit {code}" if code else None
+
+
+def spawn_thread(work: Callable[[], None]) -> None:
+    threading.Thread(target=work).start()  # not a daemon thread: a `--once` round waits for its lines (10 s at most each)
+
+
+@dataclass
+class Notifier:
+    """The events that the owner gets as lines: an item that enters `yours` (once for each item and cause: the service's first
+    round after a start sends the items that wait then), the begin and the end of a halt of the starts, and the daily line.
+    The command runs in a thread, so it never slows a round; a failure is one log line and nothing more. In a dry run the
+    line is printed and no command runs."""
+
+    command: str
+    emit: Callable[[str], None]
+    dry: bool = False
+    run: Callable[[Sequence[str], str, Mapping[str, str], float], int] = notify_run
+    spawn: Callable[[Callable[[], None]], None] = spawn_thread
+    clock: Callable[[], float] = time.time
+    waiting: dict[str, set[tuple[Any, ...]]] = field(default_factory=dict)  # the items of each team's last good plan
+    items: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    halted_at: float | None = None
+    daily_on: str | None = None  # the day of the last daily line
+
+    def __post_init__(self) -> None:
+        if (start := datetime.fromtimestamp(self.clock()).astimezone()).hour >= DAILY_HOUR:
+            self.daily_on = start.strftime("%Y-%m-%d")  # a start after 09:00 sends no late line for that day
+
+    def deliver(self, lines: Sequence[str]) -> None:
+        if not lines:
+            return
+        if self.dry:
+            for line in lines:
+                self.emit(f"notify (dry run): {line}")
+            return
+
+        def work() -> None:
+            for line in lines:
+                if failed := notify_one(self.command, line, self.run):
+                    self.emit(failed)
+
+        self.spawn(work)
+
+    def plan_step(self, team: str, items: Sequence[dict[str, Any]], now: float) -> None:
+        """A good plan of a team: a line for each item that was not in its last good plan with the same cause."""
+        current = {(w["key"], w["pr"], w["reason"]) for w in items}
+        fresh = [w for w in items if (w["key"], w["pr"], w["reason"]) not in self.waiting.get(team, set())]
+        self.waiting[team], self.items[team] = current, list(items)
+        self.deliver([wait_line(w) for w in fresh])
+
+    def halt_step(self, text: str | None, owner_held: bool, now: float) -> None:
+        """The halt's begin and end. The owner's own pause and a switch of the daemon that the owner asked for are no event."""
+        if owner_held:
+            self.halted_at = None  # the pause replaced the halt: its end is no `resumed` line, and a halt that comes back sends a new one
+            return
+        if text and self.halted_at is None:
+            self.halted_at = now
+            self.deliver([f"halted: {text}"])
+        elif not text and self.halted_at is not None:
+            began, self.halted_at = self.halted_at, None
+            self.deliver([f"resumed: the halt cleared after {age_text(now - began)}"])
+
+    def daily_step(self, plans: Sequence[Mapping[str, Any]], now: float) -> None:
+        """One line a day from 09:00 (the service's local time), when something waits: the counts, and each item with its age."""
+        local = datetime.fromtimestamp(now).astimezone()
+        today = local.strftime("%Y-%m-%d")
+        if local.hour < DAILY_HOUR or self.daily_on == today:
+            return
+        self.daily_on = today
+        mine = [w for items in self.items.values() for w in items]
+        hands_off = sum(int(p.get("hands_off") or 0) for p in plans)
+        if not mine and not hands_off:
+            return
+        listed = f" ({', '.join(f'{w['key']} {age_text(w['age'])}' if w['age'] is not None else str(w['key']) for w in mine)})" if mine else ""
+        building = sum(int(p.get("building") or 0) for p in plans)
+        self.deliver([f"daily: {len(mine)} wait on you{listed}, {hands_off} hands-off, {building} runs building"])
+
+
+def notify_test(cfg: Config, emit: Callable[[str], None] = print, run: Callable[[Sequence[str], str, Mapping[str, str], float], int] = notify_run) -> int:
+    """`owlcode notify-test`: one test line through the same command and environment. 0 when the command exited 0."""
+    if not cfg.notify_command:
+        emit("notify: off (no notify_command)")
+        return 1
+    if failed := notify_one(cfg.notify_command, NOTIFY_TEST_LINE, run):
+        emit(failed)
+        return 1
+    emit("notify: the command took the test line")
+    return 0
+
+
+def check_notify(cfg: Config) -> Line:
+    return (OK, "notify: the command is set") if cfg.notify_command else (OK, "notify: off (no notify_command)")
+
+
 ERROR_TEXT = 200  # characters of a failed round's error in the state file and in `owlcode check`
 
 
@@ -5714,7 +5876,7 @@ def restore_alerts(path: Path, teams: Sequence[Team]) -> None:
 
 
 def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes: bool, header: bool,
-               token: object | None = None) -> tuple[dict[str, Any], bool]:
+               token: object | None = None, notify: Notifier | None = None) -> tuple[dict[str, Any], bool]:
     """One team's read, decisions and actions, then its plan printed. Returns the team's entry for the state file (a failed round
     gives the last plan again, with the failure) and whether the round worked. It never raises. `header`: a line with the team's
     key before its lines, when the round serves several teams."""
@@ -5734,6 +5896,8 @@ def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes:
                 **alert_entry(runner)}, False
     alert_step(team, True, "", stamp, dry, emit)
     runner.last = plan
+    if notify is not None:
+        notify.plan_step(cfg.team, wait_items(plan, issues, cfg, now), now)
     runner.confirmed_slot = None
     state = shown_state(plan)
     if not only_changes or state != runner.shown or any(e.kind not in QUIET for e in events):
@@ -5782,7 +5946,7 @@ def combined_queue(teams: Sequence[Team]) -> list[str]:
 
 
 def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: bool = True, state_file: Path | None = None,
-              only_changes: bool = False, daemon: PaseoDaemon | None = None) -> bool:
+              only_changes: bool = False, daemon: PaseoDaemon | None = None, notify: Notifier | None = None) -> bool:
     """One round over every team, one after the other: read, decide, act (or print), then print each plan, keep the one
     queue and write the state file. At its start it writes the round's start into the state file beside the last plan
     (`mark_round_start`). With `only_changes` (the loop), a team prints only when it has an event that is
@@ -5840,7 +6004,7 @@ def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: b
     if state_file is not None:
         restore_alerts(state_file, teams)
     token = object()  # one round of every team: the shared stop is read once
-    results = [team_round(t, emit, dry, only_changes, len(teams) > 1, token) for t in teams]
+    results = [team_round(t, emit, dry, only_changes, len(teams) > 1, token, notify) for t in teams]
     halt.retry_fix = None
     if confirmed:
         # Count the confirmed session in its team's plan before any other team can start.
@@ -5853,6 +6017,10 @@ def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: b
     if (shown := halt.text()) and halt.shown != shown:
         emit(f"halted: {shown}")
         halt.shown = shown
+    if notify is not None:
+        # the owner's pause and the switch of the daemon that the owner asked for send no line; a failed start of the daemon does
+        notify.halt_step(halt.text() or None, halt.owner_hold or (halt.daemon_hold and (halt.cause or "").startswith("switching to ")), now)
+        notify.daily_step([t.runner.last or {} for t in teams], now)
     ok = all(good for _, good in results)
     if not dry and halt.pending and first.runner.writes and (notice := first.runner.writes.notice):
         try:
@@ -5895,6 +6063,7 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
     parser.add_argument("--dry-run", action="store_true",
                         help="print the decisions and write nothing to Linear or GitHub, whatever the config says")
     parser.add_argument("--check", action="store_true", help="check the service's health, one line each; exit 1 on a FAIL")
+    parser.add_argument("--notify-test", action="store_true", help="send one test line to notify_command (owlcode notify-test)")
     parser.add_argument("--preflight", action="store_true", help="check the selected profile without starting any sessions")
     parser.add_argument("--watch", action="store_true", help="draw the plan of state_file in place each time it changes; Ctrl-C ends it (owlcode watch)")
     parser.add_argument("--log", type=Path, metavar="FILE",
@@ -5907,6 +6076,8 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
         return 2
     if args.check:
         return run_check(cfg, probes or real_probes(cfg))
+    if args.notify_test:
+        return notify_test(cfg)
     if args.watch:
         def terminal_size() -> tuple[int, int]:
             size = shutil.get_terminal_size()
@@ -5973,9 +6144,10 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
     if daemon is None and host is None and not dry and (local := local_paseo(primary)) is not None:  # a test's own host gets no real daemon
         daemon = PaseoDaemon(cfg.inference_profile, daemon_profiles(cfg), local, hide={c.linear_key_env for c in cfgs},
                              review_file=Path(__file__).resolve().parent / "local-review.json")
+    notifier = Notifier(cfg.notify_command, emit, dry) if cfg.notify_command else None
     try:
         while True:
-            ok = round_all(teams, emit, dry=dry, state_file=state_file, only_changes=not args.once, daemon=daemon)
+            ok = round_all(teams, emit, dry=dry, state_file=state_file, only_changes=not args.once, daemon=daemon, notify=notifier)
             if args.once:
                 return 0 if ok else 1
             sleep(cfg.poll_seconds)

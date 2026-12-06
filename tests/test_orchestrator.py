@@ -9,13 +9,14 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tempfile
 import time
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import pytest
@@ -7757,6 +7758,178 @@ def test_a_failed_close_of_a_decider_s_session_says_so_once_and_waits_an_hour(tm
     assert runner.close_events([issue("ABC-5")], False, None) == [] and host.closed == []  # no new try within the hour
     clock.now += HOUR
     assert [e.kind for e in runner.close_events([issue("ABC-5")], False, None)] == ["closed"] and host.closed == ["w9"]
+
+
+# The owner's notice (OWL-141): `notify_command`, with fakes for the command and for the thread that runs it.
+
+
+def notifier_of(commands: list[tuple[list[str], str, dict[str, str]]], code: int = 0, dry: bool = False, at: float = T0 - 3600) -> orch.Notifier:
+    def run(argv: Sequence[str], text: str, env: Mapping[str, str], timeout: float) -> int:
+        commands.append((list(argv), text, dict(env)))
+        return code
+
+    log: list[str] = []
+    notifier = orch.Notifier("/Users/me/bin/notify --quiet", log.append, dry, run=run, spawn=lambda work: work(), clock=lambda: at)
+    notifier.log = log  # type: ignore[attr-defined]
+    notifier.daily_on = datetime.fromtimestamp(T0).astimezone().strftime("%Y-%m-%d")  # the daily step has its own test
+    return notifier
+
+
+def owner_round(tmp_path: Path, notifier: orch.Notifier | None, issues: list[dict[str, Any]], prs: list[dict[str, Any]], clock_at: float = T0,
+                dry: bool = False) -> list[str]:
+    runner, _, _, clock = runner_of(tmp_path)
+    clock.now = clock_at
+    out: list[str] = []
+    orch.round_all([orch.Team(runner.cfg, orch.Reads(lambda: issues, lambda: prs), runner)], out.append, dry=dry, notify=notifier)
+    return out
+
+
+def escalated_issue() -> dict[str, Any]:
+    return dict(issue("ABC-9", state="Escalated", area="docs"), url="https://linear.app/acme/issue/ABC-9", updated="2026-11-02T09:20:00Z")
+
+
+def test_an_item_that_enters_yours_sends_one_line_and_the_same_item_sends_no_second_line(tmp_path: Path) -> None:
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands)
+    owner_round(tmp_path, notifier, [escalated_issue()], [])
+    assert [(argv, text) for argv, text, _ in commands] == [
+        (["/Users/me/bin/notify", "--quiet"], "ABC-9 waits on you: a question on the issue. https://linear.app/acme/issue/ABC-9\n")]
+    owner_round(tmp_path, notifier, [escalated_issue()], [], T0 + 60)
+    assert len(commands) == 1, "the same item and cause: no second line"
+    owner_round(tmp_path, notifier, [], [], T0 + 120)  # it leaves ...
+    owner_round(tmp_path, notifier, [escalated_issue()], [], T0 + 180)  # ... and comes back
+    assert len(commands) == 2
+
+
+def test_a_pull_request_that_waits_on_the_owner_has_its_age_and_its_link() -> None:
+    cfg = EXAMPLE
+    plan = {"yours": [{"key": "ABC-7", "pr": 70, "reason": "code owner's file: merge it."}],
+            "prs": [{"key": "ABC-7", "number": 70, "state": "owner", "reason": "x", "since": "2026-11-02T09:57:00Z"}]}
+    [item] = orch.wait_items(plan, [issue("ABC-7")], cfg, T0)
+    assert orch.wait_line(item) == f"ABC-7 #70 waits on you, 3 min: code owner's file: merge it. https://github.com/{cfg.repo}/pull/70"
+    assert [orch.age_text(s) for s in (0, 59 * 60, 3 * 3600, 47 * 3600, 49 * 3600)] == ["0 min", "59 min", "3 h", "47 h", "2 d"]
+
+
+@pytest.mark.parametrize(("code", "timeout", "failure"), [(1, False, "notify failed: exit 1"), (0, True, "notify failed: timed out after 10 s")])
+def test_a_command_that_fails_or_runs_too_long_is_logged_and_stops_nothing(tmp_path: Path, code: int, timeout: bool, failure: str) -> None:
+    def run(argv: Sequence[str], text: str, env: Mapping[str, str], limit: float) -> int:
+        if timeout:
+            raise subprocess.TimeoutExpired(argv, limit)
+        return code
+
+    seen: list[str] = []
+    notifier = orch.Notifier("notify", seen.append, run=run, spawn=lambda work: work(), clock=lambda: T0 - 3600)
+    out = owner_round(tmp_path, notifier, [escalated_issue()], [])
+    assert seen == [failure] and any("plan" in line or "ABC-9" in line for line in out), "the round went on and printed its plan"
+    assert orch.notify_one("notify", "x", lambda *_: (_ for _ in ()).throw(FileNotFoundError())) == "notify failed: FileNotFoundError"
+
+
+def test_a_halt_sends_its_begin_and_its_end_and_the_owners_pause_sends_none() -> None:
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands)
+    notifier.halt_step("the keychain of acme-orch is locked: run owlcode check", False, T0)
+    notifier.halt_step("the keychain of acme-orch is locked: run owlcode check", False, T0 + 60)
+    notifier.halt_step(None, False, T0 + 12 * 60)
+    notifier.halt_step("paused by the owner", True, T0 + 13 * 60)
+    notifier.halt_step(None, True, T0 + 14 * 60)
+    assert [text for _, text, _ in commands] == ["halted: the keychain of acme-orch is locked: run owlcode check\n",
+                                                 "resumed: the halt cleared after 12 min\n"]
+    notifier.halt_step("the host is down", False, T0 + 20 * 60)  # a halt, then the owner's pause that replaces it, then the pause ends
+    notifier.halt_step("paused by the owner", True, T0 + 21 * 60)
+    notifier.halt_step(None, False, T0 + 22 * 60)
+    assert [text for _, text, _ in commands][2:] == ["halted: the host is down\n"], "no false `resumed` after the pause"
+
+
+def test_a_failed_start_of_the_daemon_sends_its_halt_line_and_the_switch_sends_none(tmp_path: Path) -> None:
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands)
+    runner, _, _, _ = runner_of(tmp_path)
+    teams = [orch.Team(runner.cfg, orch.Reads(list, list), runner)]
+    broken = FakeDaemon(("claude",), (), agents=0)
+    broken.start_error = "a key is not in the Keychain"
+    orch.round_all(teams, lambda _: None, dry=False, daemon=broken, notify=notifier)
+    assert [text for _, text, _ in commands] == ["halted: Paseo daemon not started on claude: a key is not in the Keychain\n"]
+    commands.clear()
+    other = notifier_of(commands)
+    runner2, _, _, _ = runner_of(tmp_path)
+    switching = FakeDaemon(("claude",), ("pi-lithosai",), agents=2)  # the owner's switch waits for its agents: no line
+    orch.round_all([orch.Team(runner2.cfg, orch.Reads(list, list), runner2)], lambda _: None, dry=False, daemon=switching, notify=other)
+    assert runner2.halt.cause and runner2.halt.cause.startswith("switching to ") and commands == []
+
+
+def test_main_wires_the_notice_the_check_line_and_the_test_command(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    path = config_with(tmp_path)
+    path.write_text(path.read_text().replace("\nsession_host", '\nnotify_command = "/Users/me/bin/notify"\nsession_host', 1))
+    log = tmp_path / "log"
+    assert orch.main(["--config", str(path), "--once", "--dry-run", "--log", str(log)], reads_of([escalated_issue()], []), host=FakeHost()) == 0
+    assert "notify (dry run): ABC-9 waits on you: a question on the issue" in log.read_text()
+    said: list[str] = []
+    cfg = orch.load_config(path)
+    probes = orch.Probes(environ={"LINEAR_API_KEY": "x"}, linear=lambda: None, github=lambda: None, log=lambda: "", sessions=list,
+                         installed=lambda: (None, []), state=lambda: None, run_started=lambda key: None)
+    orch.run_check(cfg, probes, said.append)
+    assert "ok   notify: the command is set" in said
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(orch, "notify_one", lambda command, line, run: sent.append((command, line)))
+    assert orch.main(["--config", str(path), "--notify-test"]) == 0
+    assert sent == [("/Users/me/bin/notify", orch.NOTIFY_TEST_LINE)] and "notify: the command took the test line" in capsys.readouterr().out
+
+
+def test_the_daily_line_goes_out_once_a_day_from_nine_and_only_when_something_waits() -> None:
+    def local(day: int, hour: int) -> float:  # the process's own time zone: the test never changes it
+        return datetime(2026, 11, day, hour, 0).astimezone().timestamp()
+
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands, at=local(2, 8))  # started at 08:00
+    notifier.daily_on = None
+    plans = [{"hands_off": 1, "building": 3}]
+    notifier.daily_step(plans, local(2, 8))  # before 09:00: nothing
+    assert commands == []
+    notifier.daily_step(plans, local(2, 9))  # nothing waits but one hands-off: sends
+    assert [text for _, text, _ in commands] == ["daily: 0 wait on you, 1 hands-off, 3 runs building\n"]
+    notifier.daily_step(plans, local(2, 15))
+    assert len(commands) == 1, "once a day"
+    notifier.items["ABC"] = [{"key": "ABC-7", "age": 3 * 3600}, {"key": "ABC-9", "age": 40 * 60}]
+    notifier.daily_step(plans, local(3, 9))
+    assert commands[-1][1] == "daily: 2 wait on you (ABC-7 3 h, ABC-9 40 min), 1 hands-off, 3 runs building\n"
+    notifier.items.clear()
+    notifier.daily_step([{"hands_off": 0}], local(4, 9))
+    assert len(commands) == 2, "nothing waits: no line"
+    late = orch.Notifier("n", lambda _: None, clock=lambda: local(6, 10))  # started at 10:00: no late line for that day
+    assert late.daily_on == "2026-11-06"
+
+
+def test_a_dry_run_prints_the_line_and_runs_nothing(tmp_path: Path) -> None:
+    commands: list[tuple[list[str], str, dict[str, str]]] = []
+    notifier = notifier_of(commands, dry=True)
+    owner_round(tmp_path, notifier, [escalated_issue()], [], dry=True)
+    assert commands == []
+    assert notifier.log == ["notify (dry run): ABC-9 waits on you: a question on the issue. https://linear.app/acme/issue/ABC-9"]  # type: ignore[attr-defined]
+
+
+def test_the_command_gets_an_environment_with_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in {"LINEAR_API_KEY": "k", "GH_TOKEN": "t", "PATH": "/bin", "HOME": "/h", "USER": "u", "LANG": "C", "TMPDIR": "/t"}.items():
+        monkeypatch.setenv(name, value)
+    seen: list[Mapping[str, str]] = []
+    assert orch.notify_one("notify", "x", lambda argv, text, env, limit: seen.append(env) or 0) is None
+    assert seen == [{"PATH": "/bin", "HOME": "/h", "USER": "u", "LANG": "C", "TMPDIR": "/t"}]
+
+
+def test_the_key_is_optional_one_line_and_checked_and_tested(tmp_path: Path) -> None:
+    assert orch.load_config(config_with(tmp_path)).notify_command == ""
+    assert orch.check_notify(EXAMPLE) == (orch.OK, "notify: off (no notify_command)")
+    path = config_with(tmp_path)
+    path.write_text(path.read_text().replace("\nsession_host", '\nnotify_command = "/Users/me/bin/notify"\nsession_host', 1))
+    cfg = orch.load_config(path)
+    assert cfg.notify_command == "/Users/me/bin/notify" and orch.check_notify(cfg) == (orch.OK, "notify: the command is set")
+    path.write_text(path.read_text().replace('"/Users/me/bin/notify"', '"/Users/me/bin/notify \\"x"'))
+    with pytest.raises(orch.ConfigError, match="notify_command must be one command line"):
+        orch.load_config(path)
+    lines: list[str] = []
+    assert orch.notify_test(EXAMPLE, lines.append) == 1 and lines == ["notify: off (no notify_command)"]
+    sent: list[str] = []
+    assert orch.notify_test(cfg, lines.append, lambda argv, text, env, limit: sent.append(text) or 0) == 0 and sent == [orch.NOTIFY_TEST_LINE + "\n"]
 
 
 def test_the_halt_banner_names_owlcode_up_for_a_cause_that_a_restart_of_the_mac_leaves() -> None:
