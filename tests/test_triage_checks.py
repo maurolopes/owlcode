@@ -373,3 +373,23 @@ def test_the_command_sends_another_teams_key_for_its_trigger_key_and_stops_on_a_
     assert sent == ["k-abc", "k-xyz"], "the team's key, then the other team's key for XYZ-4"
     trigger = "XYZ-5 is Done"
     assert linear.run(["triage-checks", "abc"], pulls=lambda: []) == 1
+
+
+def test_a_trigger_word_that_is_no_issue_gives_no_case_and_does_not_stop_the_command(capsys):
+    """Linear's real answer for a key that names no issue (`GPT-5`, `UTF-8`, `OWL-99999`, measured 2026-12-06 with
+    `linear.py issue GPT-5`) is the GraphQL error `Entity not found: Issue`, which `http_post` raises as Failed."""
+    class Team(Fake):
+        def __call__(self, query: str, variables: Any) -> dict[str, Any]:
+            if query.startswith("query Issue("):
+                self.calls.append(("Issue", dict(variables)))
+                raise linear.Failed("Linear refused: Entity not found: Issue")
+            if query.startswith("query Team("):
+                return {"teams": {"nodes": [{"id": "t", "key": "ABC", "states": {"nodes": [
+                    {"id": "s", "name": "Done", "type": "completed", "position": 0}]}}]}}
+            return super().__call__(query, variables)
+
+    fake = Team()
+    fake.pages = [[listed("ABC-8", "Backlog", description="Take it when: GPT-5 is out, or the encoding is UTF-8\n")]]
+    assert linear.run(["triage-checks", "abc"], post=fake, pulls=lambda: [], environ={"LINEAR_API_KEY": "k"}) == 0
+    assert json.loads(capsys.readouterr().out)["checks"]["backlog_due"]["cases"] == []
+    assert [v["id"] for n, v in fake.calls if n == "Issue"] == ["GPT-5", "UTF-8"]
