@@ -636,7 +636,14 @@ What keeps an agent from merging its own work, or from changing the rules that w
   failed in attempt 1 and `report` is its only failed job, GitHub Actions' token reruns the failed jobs of that run, once
   per head, with a comment: the job `review` passed and does not run again, so there is no second review and no new
   round. Otherwise (attempt 2, no such run, another job failed too, or a rerun that did not start within 10 minutes) it
-  writes one comment for the owner, once per head.
+  writes one comment for the owner, once per head. A review can also fail in its job `review` with no verdict (a usage
+  limit of the model: two reviews on 2026-12-06), and then the job `report` writes a failed check `verdict`, which the
+  rules above do not read, and a rerun of the failed jobs does not run `report`. So a ready pull request without `escalated`
+  or `decide`, whose head has a failed check `verdict`, has no review of the reviewer app with a verdict, and whose latest
+  review run failed in its job `review`, gets its review started again by `workflow_dispatch`: at most once in 30 minutes
+  and at most 10 times per head (5 hours: one usage-limit window). The round count does not change. The tries have one
+  comment that the watchdog edits, so its marker is the count. After the 10th failed try it writes one comment for the
+  owner, once per head, and starts no more.
 - **No agent attribution line** (AGENTS.md "Rules"). A commit with one is refused: by the commit-msg hook
   before the push, and by the gates' job `changes`, which fails `python` and `web`, since a pushed commit cannot change. In the loop's own repository (owlcode) that job's step runs `.github/gates-attribution.sh`, which a product does not copy: there the job turns red and fails `python` in its first step (a gate job never skips as a whole), and the ruleset holds the red gate.
   A pull request's text with one is cleaned: the workflow `attribution` runs at the opening and at each edit (a push keeps the text), reads the text again
