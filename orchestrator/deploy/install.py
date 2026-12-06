@@ -1012,7 +1012,7 @@ def disabled_in(run: Run, uid: str, label: str) -> bool:
     return found is not None and found.group(1) in ("disabled", "true")
 
 
-def own_properties(svc: Service, run: Run) -> list[tuple[bool, str]]:
+def own_properties(svc: Service, run: Run, locked: bool = False) -> list[tuple[bool, str]]:
     """The install's own properties, each one `(passed, line)`: who runs the service and in which launchd domain, that the job is not in the owner's own domain or root's
     `user/0`, who may
     change its files, that launchd restarts it, that its gh shim is root's and found first, and that its keychain check holds
@@ -1086,11 +1086,12 @@ def own_properties(svc: Service, run: Run) -> list[tuple[bool, str]]:
     meta = run(["stat", "-f", "%Su %Lp", str(shim)])
     rows.append(_line(meta.returncode == 0 and meta.stdout.strip() == "root 755",
                       f"{shim} is root's, mode 755 (found: {meta.stdout.strip() or meta.stderr.strip()[:100] or 'nothing'})"))
-    inner = shlex.join(["/usr/bin/python3", "-I", str(svc.install_dir / "agent_user.py"), "run", "--no-unlock", "--", "/usr/bin/which", "gh"])
-    first = run(["sudo", "-u", svc.user, "-H", "/bin/sh", "-c", f"cd {shlex.quote(str(svc.install_dir))} && exec {inner}"],
-                cwd=AGENT_CWD)
-    rows.append(_line(first.returncode == 0 and first.stdout.strip() == str(shim),
-                      f"the service's PATH finds {shim} before any other gh (found: {first.stdout.strip() or first.stderr.strip()[:200] or 'nothing'})"))
+    if not locked:  # this step runs `agent_user.py run`, which needs the keychain (OWL-118)
+        inner = shlex.join(["/usr/bin/python3", "-I", str(svc.install_dir / "agent_user.py"), "run", "--no-unlock", "--", "/usr/bin/which", "gh"])
+        first = run(["sudo", "-u", svc.user, "-H", "/bin/sh", "-c", f"cd {shlex.quote(str(svc.install_dir))} && exec {inner}"],
+                    cwd=AGENT_CWD)
+        rows.append(_line(first.returncode == 0 and first.stdout.strip() == str(shim),
+                          f"the service's PATH finds {shim} before any other gh (found: {first.stdout.strip() or first.stderr.strip()[:200] or 'nothing'})"))
     # the check that the running service waits on is the plist's `--check` argument, not the config's line
     waits = shlex.split(prog[prog.index("--check") + 1]) if "--check" in prog[:-1] else []
     rows.append(_line("-w" in waits or ("find-generic-password" not in waits and bool(waits)),
@@ -1422,18 +1423,22 @@ def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
     require_owner(svc, run)
     # `agent_user.py run` unlocks a locked keychain, which asks for a password on a terminal that the check has captured:
     # the owner types blind and the password shows (OWL-118). The probe never asks, and `--no-unlock` is the second guard.
-    _, code = locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)])
-    if code == LOCKED:
-        out(f"wait the keychain of {svc.user} is locked in this session: run owlcode unlock, then owlcode check")
-        return 1
-    done = run(as_agent(svc, svc.install_dir, "--check", no_unlock=True), cwd=AGENT_CWD)
-    for text in (done.stdout, done.stderr):
+    # The probe runs in the owner's own security session, which `owlcode unlock` does not reach (it unlocks the service's
+    # session): the line names the step of `restart` and `install`. On a locked keychain the install's own lines still
+    # print; the service's `--check`, the `which gh` step and the app check, which read that keychain, do not run.
+    keychain, code = locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)])
+    locked = code == LOCKED
+    if locked:
+        out(f"wait the keychain of {svc.user} is locked in this session: run sudo -u {svc.user} -H security "
+            f"unlock-keychain {keychain}, then owlcode check")
+    done = None if locked else run(as_agent(svc, svc.install_dir, "--check", no_unlock=True), cwd=AGENT_CWD)
+    for text in (done.stdout, done.stderr) if done else ():
         if text.strip():
             out(text.rstrip())
-    rows = (own_properties(svc, run) + project_lines(svc, run) + key_lines(svc, run) + app_lines(svc, run)
-            + boot_lines(svc, run) + service_user_lines(svc, run))
+    rows = (own_properties(svc, run, locked) + project_lines(svc, run) + key_lines(svc, run)
+            + ([] if locked else app_lines(svc, run)) + boot_lines(svc, run) + service_user_lines(svc, run))
     out("\n".join(line for _, line in rows))
-    return 1 if done.returncode != 0 or not all(ok for ok, _ in rows) else 0
+    return 1 if done is None or done.returncode != 0 or not all(ok for ok, _ in rows) else 0
 
 
 def restart(svc: Service, run: Run, out: Callable[[str], None]) -> int:

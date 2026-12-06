@@ -660,13 +660,24 @@ def test_the_check_action_runs_the_installed_check_as_the_agents_user_and_passes
     assert cmd[-1].endswith("--check")
 
 
-def test_check_on_a_locked_service_keychain_prints_one_wait_line_and_runs_no_agent_user(tmp_path: Path) -> None:
-    """OWL-118: `agent_user.py run` would unlock, and the password prompt would run on a captured terminal."""
+def test_check_on_a_locked_service_keychain_names_the_unlock_of_the_owner_s_session_and_exits_1(tmp_path: Path) -> None:
+    """OWL-118: `owlcode unlock` unlocks the service's session, not the one that the probe reads: the line names
+    the step that `restart` and `install` name."""
     fake = CheckFake(locked=("agents",))
     code, said = _check(tmp_path, fake)
     assert code == 1
-    assert said == ["wait the keychain of agents is locked in this session: run owlcode unlock, then owlcode check"]
-    assert not [c for c in fake.calls if any("agent_user.py" in word for word in c)], "no as_agent call"
+    assert said[0] == ("wait the keychain of agents is locked in this session: run sudo -u agents -H security "
+                       "unlock-keychain /Users/agents/Library/Keychains/agent.keychain-db, then owlcode check")
+    assert "owlcode unlock" not in said[0]
+
+
+def test_check_on_a_locked_service_keychain_still_prints_the_install_s_lines_but_runs_no_agent_user(tmp_path: Path) -> None:
+    fake = CheckFake(locked=("agents",))
+    _, said = _check(tmp_path, fake)
+    assert not [c for c in fake.calls if any("agent_user.py" in word for word in c)], "no installed --check, no which gh, no app-check"
+    rows = said[-1].splitlines()
+    assert any("process 4242 runs as agents" in r for r in rows) and any("the boot job" in r or "the plist has KeepAlive" in r for r in rows)
+    assert not any("the service's PATH finds" in r for r in rows) and not any(r.startswith("ok   keys: ABC") for r in rows + said)
 
 
 def test_check_on_an_unlocked_service_keychain_runs_the_installed_check_with_no_unlock(tmp_path: Path) -> None:
