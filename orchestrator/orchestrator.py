@@ -1191,11 +1191,15 @@ def run_line(model: str, effort: str, review: tuple[str, str] = ("", ""), token:
     return f"{line} (start {token})" if token else line
 
 
+def token_host(host_name: str) -> str:
+    """The host's name as a start token holds it: characters outside the token's set become `-`, then a cut."""
+    return re.sub(r"[^A-Za-z0-9.-]+", "-", host_name).strip(".-")[:63] or "host"
+
+
 def start_token(at: float, host_name: str) -> str:
     """The token of one start: its UTC time to the second and the host's name, so two starts of one key never
     share it. The orchestrator writes it in its run line and gives it to the session in its start prompt (`{token}`)."""
-    name = re.sub(r"[^A-Za-z0-9.-]+", "-", host_name).strip(".-")[:63] or "host"
-    return f"{datetime.fromtimestamp(at, UTC):%Y%m%dT%H%M%SZ}-{name}"
+    return f"{datetime.fromtimestamp(at, UTC):%Y%m%dT%H%M%SZ}-{token_host(host_name)}"
 
 
 RUN_TOKEN = re.compile(r"^Run: [^\n]*\(start ([0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]{1,63})\)")
@@ -1212,6 +1216,33 @@ def pending_start(issue: Mapping[str, Any], now: float, window: int) -> tuple[st
     made, body = max(runs, key=lambda run: run[0])
     found = RUN_TOKEN.match(body)
     return (found.group(1), made) if found and now - made < window else None
+
+
+NO_CLAIM = "No session claimed this issue after "  # the first words of the note on an issue whose starts all failed
+UNCLAIMED_REASON = "no session claimed it after 2 starts"  # the plan's row `yours`
+
+
+def start_times(issue: Mapping[str, Any]) -> list[float]:
+    """When each start from Todo was written on the issue, oldest first: the run lines that carry a start token. A restart of
+    the service keeps them, as `fix_started_at` keeps the fix lines."""
+    return sorted(made for c in issue.get("comments") or [] if RUN_TOKEN.match(str(c.get("body") or ""))
+                  and (made := _seconds(c.get("created"))) is not None)
+
+
+def error_line(tail: str) -> str:
+    """The last line of an agent's output that names an error, cut to 200 characters. A line with a long token in it (a key) and
+    any other line give nothing: the note on the issue holds no key and no prompt."""
+    for line in reversed(tail.splitlines()):
+        line = line.strip()
+        if "error" in line.lower():
+            return "" if re.search(r"[A-Za-z0-9_-]{32,}", line) else line[:200]
+    return ""
+
+
+def no_claim_note(starts: int, error: str) -> str:
+    """The comment on an issue that `starts` sessions did not claim: what the owner reads, with the last agent's error line."""
+    why = f"The last agent's error: {error.rstrip('.')}." if error else "The last agent left no error line."
+    return f"{NO_CLAIM}{starts} starts. {why} Run owlcode check, then move the issue to Todo again."
 
 
 DECIDER = "Decider:"  # the first word of a decider's claim line (agents/decider.md "Before you read" step 3)
@@ -1375,7 +1406,8 @@ def pytest_workers(max_runs: int, cpus: int | None = None) -> int:
     for all products, so the products of one endpoint can hold every slot of it: the products on one machine share its CPUs,
     and a product on another machine uses that machine's count. A count of the slots that the endpoint holds now would give
     the first run all CPUs, and the runs that start after it would overload the machine. Without the share each run starts one
-    worker per CPU, and `max_runs` runs overload the Mac (OWL-34: a load average of 21 on 14 cores)."""
+    worker per CPU, and `max_runs` runs overload the Mac (OWL-34: a load average of 21 on 14 cores). The share is a floor:
+    the plugin `.workflow/pytest_workers.py` raises a run's count while the machine's load average shows idle CPUs."""
     return max(2, (cpus or os.cpu_count() or 1) // max(1, max_runs))
 
 
@@ -1583,7 +1615,7 @@ OWNER_REASONS = (
 @dataclass(frozen=True)
 class Event:
     """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
-    escalation_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
+    escalation_failed, no_claim, no_claim_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
     would_start_decider, decider_line_failed or decider_read_failed. A start carries the run's model and effort level.
     `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text."""
 
@@ -1713,7 +1745,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
                slots: Mapping[str, str], running: Sequence[str], areas: Mapping[str, str | None], events: Sequence[Event],
                waits: Sequence[Wait], stacks: Sequence[tuple[str, str]], by_hand: Sequence[Dropped] = (),
                busy: Collection[str] | None = None, pause: Sequence[Mapping[str, Any]] = (),
-               deciding: Collection[str] = ()) -> dict[str, Any]:
+               deciding: Collection[str] = (), unclaimed: Collection[str] = ()) -> dict[str, Any]:
     """The round as data: the counts, `pause` (a row for each profile with a stop: its retry's wait or its pause, with the key, cause and phase), one queue per Area (the issues that hold it, then its issues in Todo in the order they
     start: those that wait for the Area or for a slot, and the blocked ones), the slots in use with why each counts
     (`Runner.held`), the other waits, the count of the issues in Todo that a skip label holds back (`hands_off`), the events, the draft stacks, and the open pull requests of canceled issues
@@ -1721,6 +1753,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     `pr_status`; `busy` as it takes it), and what waits on the owner (`yours`: each key, its pull request and the reason).
     `deciding`: the issues in Decide whose decider session is at work; such an issue is not in `yours` (the decider may answer
     it), and every other issue in Decide is: a `For the owner` comment, a decider that ended with no comment, or no decider.
+    `unclaimed`: the issues in Todo that two starts did not get claimed; each is in `yours` too.
     Keys, Area names, states and reasons only: no issue text."""
     by_key = {str(i["identifier"]): i for i in issues}
     now = _seconds(stamp) or 0.0
@@ -1735,6 +1768,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
                 yours.append({"key": key, "pr": states[-1]["number"], "reason": reason})
         elif waits_on_owner(i, cfg) and key not in deciding and (owner := owner_wait(i, None, cfg)):
             yours.append({"key": key, "pr": None, "reason": owner[0]})
+    yours += [{"key": key, "pr": None, "reason": UNCLAIMED_REASON} for key in sorted(unclaimed) if key in by_key]
     with_pr = open_pr_keys(issues, prs)
     started = [e.key for e in events if e.kind in STARTS]
     holders = [k for k in running if k in by_key] + [k for k in started if k not in running]
@@ -1893,8 +1927,18 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     return lines
 
 
+# A halt whose cause an unlock or a daemon start clears: after a restart of the Mac the step is `owlcode up`. A key that is
+# missing from the keychain is no such cause.
+HALT_AFTER_RESTART = re.compile(r"keychain is locked|Tailscale is not connected", re.IGNORECASE)
+
+
 def halt_banner(plan: Mapping[str, Any]) -> list[str]:
-    return [f"halted: {plan['halted']}"] if plan.get("halted") else []
+    """The banner line of a halt. A cause that a restart of the Mac leaves (a locked keychain, a daemon not started) names
+    `owlcode up` as the step (OWL-139)."""
+    if not plan.get("halted"):
+        return []
+    cause = str(plan["halted"])
+    return [f"halted: {cause}" + (": run owlcode up" if HALT_AFTER_RESTART.search(cause) else "")]
 
 
 def event_json(plan: Mapping[str, Any]) -> list[str]:
@@ -3469,6 +3513,7 @@ class Halt:
 class Started:
     session: str
     at: float
+    label: str = ""  # the label of the start's workspace: the list shows its state (`ended`)
 
 
 @dataclass(frozen=True)
@@ -3481,6 +3526,7 @@ class StartRound:
     busy: frozenset[str] = frozenset()  # the keys of the busy sessions of the one list read
     listed: bool = True  # False: the list read failed, so `busy` knows nothing (then no pull request is stale for want of a session)
     deciders: Mapping[str, bool] = field(default_factory=dict)  # key -> True when a decider's session of the key is busy in the list
+    unclaimed: tuple[str, ...] = ()  # the keys in Todo that two starts did not get claimed: they wait for the owner
 
 
 @dataclass
@@ -3678,6 +3724,12 @@ class Runner:
     # the rounds see the issue in Decide, so its own line, which Linear may not show yet, never gets a second start
     stays: dict[str, float] = field(default_factory=dict)  # key in Decide -> when its stay began (`Reads.entered`): one read a stay
     deciders: dict[str, Started] = field(default_factory=dict)  # key in Decide -> the decider's session that this process started
+    unclaimed: dict[str, Started] = field(default_factory=dict)  # key -> its newest start from Todo, until the list shows it at rest:
+    # `live` loses a start that is not running (`fix_events`) before `start_decide` reads the list, so the ended start needs its own table
+    errors: dict[str, str] = field(default_factory=dict)  # key -> the error line of its last start's agent that ended before its claim
+    discounted: dict[str, int] = field(default_factory=dict)  # key -> starts whose run line stays on the issue, but that no try counts (a setup failure)
+    todo_entered: dict[str, float | None] = field(default_factory=dict)  # key in Todo -> when its stay began: one read a stay
+    no_claim_said: set[str] = field(default_factory=set)  # keys whose note of a start that no session claimed is on the issue
 
     @property
     def resumed_at(self) -> float | None:
@@ -3724,7 +3776,7 @@ class Runner:
         def remember(session: str) -> None:
             self.last_start[key] = self.clock()
             self.own_tokens.add(token)
-            self.live[key] = Started(session, self.last_start[key])
+            self.live[key] = self.unclaimed[key] = Started(session, self.last_start[key], label)
 
         try:
             remember(self.host.start(label, command, cwd))
@@ -3797,7 +3849,9 @@ class Runner:
             if not failed:
                 continue
             del self.live[key]
+            self.unclaimed.pop(key, None)
             self.tries.pop(key, None)  # no try is counted
+            self.discounted[key] = self.discounted.get(key, 0) + 1  # its run line stays on the issue: the line count skips it too
             try:
                 self.host.close(started.session)  # an archive keeps the agent's history for the owner to read
             except Exception:
@@ -4031,7 +4085,7 @@ class Runner:
         todo = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
         slots = {str(i["identifier"]): self.cfg.in_progress for i in issues if i.get("state") == self.cfg.in_progress}
         for key, at in self.last_start.items():
-            if now - at < self.cfg.claim_grace_seconds and key in todo:
+            if now - at < self.cfg.claim_grace_seconds and key in todo and key in self.unclaimed:  # a start that ended holds no slot
                 slots[key] = f"started {max(1, math.ceil((now - at) / 60))} min ago, not claimed yet"
         for key in sorted(todo & set(busy)):
             slots.setdefault(key, "session busy, not claimed yet")
@@ -4068,7 +4122,8 @@ class Runner:
         return [item.text for item in self.start_decide(issues, prs, dry, labels, branch).items]
 
     def start_decide(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
-                     labels: Callable[[str], list[str]] | None = None, branch: Callable[[int], str] | None = None) -> StartRound:
+                     labels: Callable[[str], list[str]] | None = None, branch: Callable[[int], str] | None = None,
+                     entered: Callable[[str, str], float | None] | None = None) -> StartRound:
         """Start the issues that `pick_starts` picks, within `max_runs`. An issue runs when it is In Progress, or in
         review with its pull request open (agents/README.md "What can start now"), or when this process started it, unless
         it is in Escalated or Decide: an interactive session stays alive after its run ends, and an issue that waits for the owner holds
@@ -4082,11 +4137,17 @@ class Runner:
         With cells on one profile only, or after a stop with no profile label or a halt of every start, nothing starts and no
         issue gets a line, as before. The third guard is the run line of another starter: an issue
         in Todo whose newest run line carries a start token that this process did not make, younger than
-        `started_elsewhere_seconds`, waits (`started elsewhere`). After a restart this process's own tokens are lost, so its
-        own unclaimed start waits too, for that time at most. Just before the round's real starts, the setup preflight runs
+        `started_elsewhere_seconds`, waits (`started elsewhere`). A token that ends with this host's name is this service's own,
+        after a restart too (`own_token`): its unclaimed start is retried as before. Just before the round's real starts, the setup preflight runs
         once (`prestart`): a FAIL enters the halt, so a setup that changed under the running service costs no start, and a
         round with no start to make calls no preflight. A failed check of one profile halts only its cells
-        (`setup_halt`).""" 
+        (`setup_halt`).
+
+        A start whose session the list shows at rest (`FINISHED`, an agent in error or closed) while its issue is still in Todo
+        ended before its claim: its key leaves `recent` at once and the next start comes in this round, with no
+        `claim_grace_seconds` wait. A session that the list does not show as at rest keeps the wait. The tries of a key are the
+        starts on its issue since its last move to Todo (`start_count`), so a restart keeps them. After the second one
+        the key is `unclaimed`: it gets one note on its issue with the last agent's error line and shows in the plan's `yours`.""" 
         lines: list[Event | Wait] = [] if dry else self.write_again(issues)
         now = self.clock()
         alive = {k for k, started in self.live.items() if self.host.alive(started.session)}
@@ -4095,6 +4156,7 @@ class Runner:
         idle: set[str] = set()
         no_list = False
         deciders: dict[str, bool] = {}
+        ended: set[str] = set()
         try:
             listed = self.host.workspaces()
             spaces = [(k, str(s.get("agent_status") or "")) for s in listed if (k := own_key(s.get("label")))]
@@ -4104,9 +4166,22 @@ class Runner:
             busy = {k for k, status in spaces if status in BUSY}
             idle = {k for k, status in spaces if status == "idle"} - busy
             recent |= busy
+            todo_now = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
+            # The start's own workspace, found by its id, else by a label that only it has (a restart numbers the labels again): an
+            # older session of the key may stand at rest.
+            ended = {k for k, started in self.unclaimed.items() if k in todo_now and k not in busy and started.session
+                     and self.at_rest(started, listed)}
         except Exception as e:
             no_list = True
             lines.append(Event("start_failed", "", f"no start this round: the session list failed: {type(e).__name__}", type(e).__name__))
+        for key in ended:  # its start holds no slot and no Area any more: the next start comes in this round
+            started = self.unclaimed.pop(key)
+            self.live.pop(key, None)
+            try:
+                self.errors[key] = error_line(self.host.tail(started.session))
+            except Exception:
+                self.errors[key] = ""  # no line: the note says so
+        recent -= ended
         running = [i for i in issues if i.get("state") == self.cfg.in_progress
                    or (str(i["identifier"]) in recent and not waits_on_owner(i, self.cfg))
                    or (i.get("state") in self.cfg.review_states and pr_for(str(i["identifier"]), prs) is not None)]
@@ -4117,13 +4192,21 @@ class Runner:
         for key in [k for k in self.tries if all(str(i["identifier"]) != k or i.get("state") != self.cfg.todo
                                                  or self.claimed_since_start(i) for i in issues)]:
             del self.tries[key]  # claimed (or gone): its starts no longer count
-        # A start whose session ended before its claim (a locked keychain, a wrong command) is tried once more, then the
-        # key waits for the owner: each start opens a new workspace, and the owner reads the last one.
-        stuck = sorted(k for k, n in self.tries.items() if n >= 2 and k not in recent)
-        lines += [Wait(k, "started twice and never claimed: read its last session; to start it again, run "
-                          "`owlcode restart` or move it out of Todo and back") for k in stuck]
-        candidates = [i for i in issues if can_start(i, self.cfg) and str(i["identifier"]) not in recent | set(stuck)]
+            self.discounted.pop(key, None)
         in_todo = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
+        for table in (self.todo_entered, self.errors, self.unclaimed):
+            for key in [k for k in table if k not in in_todo]:
+                del table[key]
+        self.no_claim_said &= in_todo
+        # A start whose session ended before its claim (a locked keychain, a wrong command) is tried again in the next round,
+        # and once more; after two starts the key waits for the owner, who reads one note on the issue.
+        counts = {str(i["identifier"]): self.start_count(i, entered) for i in issues
+                  if i.get("state") == self.cfg.todo and can_start(i, self.cfg)}
+        stuck = sorted(k for k, n in counts.items() if n >= 2 and k not in recent)
+        if not dry:
+            for key in stuck:
+                lines += self.say_no_claim(next(i for i in issues if str(i["identifier"]) == key), counts[key])
+        candidates = [i for i in issues if can_start(i, self.cfg) and str(i["identifier"]) not in recent | set(stuck)]
         for key in [k for k in self.todo_wake if k not in in_todo]:
             del self.todo_wake[key]
         # A follow-up waits for the merge of its pull request: main does not hold the change before it.
@@ -4136,7 +4219,7 @@ class Runner:
         elsewhere: dict[str, float] = {}
         for issue in candidates:
             found = pending_start(issue, now, self.cfg.started_elsewhere_seconds)
-            if found is not None and found[0] not in self.own_tokens:
+            if found is not None and not self.own_token(found[0]):
                 elsewhere[str(issue["identifier"])] = found[1]
         # The start's time, not its age: the reason stays the same from round to round, so the loop prints no new plan for it.
         lines += [Wait(k, f"started elsewhere at {datetime.fromtimestamp(at, UTC):%H:%M} UTC, not claimed yet") for k, at in elsewhere.items()]
@@ -4195,7 +4278,7 @@ class Runner:
                     break
                 lines += self.record_start(key, model, effort, token, profile=profile)
         return StartRound(lines, [str(i["identifier"]) for i in running], {str(i["identifier"]): area(i) for i in issues},
-                          frozenset(busy), not no_list, deciders)
+                          frozenset(busy), not no_list, deciders, tuple(stuck))
 
     def decide_events(self, issues: Sequence[Mapping[str, Any]], dry: bool,
                       entered: Callable[[str, str], float | None] | None) -> list[Event]:
@@ -4336,6 +4419,68 @@ class Runner:
             self.failed.pop(("run_line", key), None)
             lines.append(Event("run_line_written", key, f"run line of {key} written on a second try"))
         return lines
+
+    @staticmethod
+    def at_rest(started: Started, listed: Sequence[Mapping[str, Any]]) -> bool:
+        """The list shows the start's own workspace at rest: the one whose id is the session, else the only one with its label."""
+        mine = [s for s in listed if s.get("workspace_id") == started.session]
+        mine = mine or ([s for s in listed if s.get("label") == started.label] if started.label else [])
+        return len(mine) == 1 and mine[0].get("agent_status") in FINISHED
+
+    def own_token(self, token: str) -> bool:
+        """A start token that this process made, or that an earlier process of this host made (it ends with `-HOST`: `start_token`,
+        so a restart of the service keeps its own start from waiting on itself)."""
+        return token in self.own_tokens or token.partition("Z-")[2] == token_host(self.host_name)
+
+    def todo_since(self, key: str, entered: Callable[[str, str], float | None] | None) -> float | None:
+        """When the issue's stay in Todo began, read once for each stay (`entered`, the issue's history). None for an issue made in
+        Todo, with no reader, or after a failed read, which is tried again after an hour (`backing_off`)."""
+        if key in self.todo_entered:
+            return self.todo_entered[key]
+        if entered is None or self.backing_off("todo_entered", key):
+            return None
+        try:
+            self.todo_entered[key] = entered(key, self.cfg.todo)
+        except Exception as e:
+            self.failed[("todo_entered", key)] = (self.clock(), type(e).__name__)
+            return None
+        self.failed.pop(("todo_entered", key), None)
+        return self.todo_entered[key]
+
+    def start_count(self, issue: Mapping[str, Any], entered: Callable[[str, str], float | None] | None = None) -> int:
+        """The starts of an issue in Todo that no session claimed: the start lines on the issue since its last move to Todo (as
+        `fix_started_at` reads the fix lines, so a restart keeps the count), without the starts of a setup failure, with this
+        process's own count as the floor (a run line whose write failed is in `tries`, not on the issue). The history is read only
+        for an issue with two start lines or more: fewer cannot make the count two. When that read fails, only the own count stands."""
+        key, starts = str(issue["identifier"]), start_times(issue)
+        if len(starts) >= 2:
+            since = self.todo_since(key, entered)
+            if key not in self.todo_entered:  # no read: the lines may be of earlier stays, so only this process's own count stands
+                return self.tries.get(key, 0)
+            if since is not None:
+                starts = [at for at in starts if at > since]
+                if since > self.last_start.get(key, -math.inf):  # the owner moved it out of Todo and back: a new stay
+                    self.tries.pop(key, None)
+                    self.discounted.pop(key, None)
+        return max(len(starts) + (key in self.unwritten) - self.discounted.get(key, 0), self.tries.get(key, 0))
+
+    def say_no_claim(self, issue: Mapping[str, Any], starts: int) -> list[Event]:
+        """One note on an issue that its starts did not get claimed (`no_claim_note`): none when a note newer than its last start is
+        on it (a restart keeps that), and none without a writer. A failed write is tried again in the next round."""
+        key = str(issue["identifier"])
+        last = max(start_times(issue), default=-math.inf)
+        if self.writes is None or key in self.no_claim_said or any(
+                str(c.get("body") or "").startswith(NO_CLAIM) and (made := _seconds(c.get("created"))) is not None and made >= last
+                for c in issue.get("comments") or []):
+            self.no_claim_said.add(key)
+            return []
+        try:
+            self.writes.comment(key, no_claim_note(starts, self.errors.get(key, "")))
+        except Exception as e:
+            return self.failure("no_claim", key, e, Event("no_claim_failed", key, f"the note on {key} failed: {type(e).__name__}", type(e).__name__))
+        self.failed.pop(("no_claim", key), None)
+        self.no_claim_said.add(key)
+        return [Event("no_claim", key, f"{key}: no session claimed it after {starts} starts: noted on the issue")]
 
     def claimed_since_start(self, issue: Mapping[str, Any]) -> bool:
         """A run claimed the issue and gave it back between two rounds, so no round read it In Progress. The sign:
@@ -4537,7 +4682,7 @@ class Runner:
         events += self.pause_events(dry, token)
         events += self.fix_events(issues, prs, dry)
         events += self.decide_events(issues, dry, entered)
-        decided = self.start_decide(issues, prs, dry, labels, branch)
+        decided = self.start_decide(issues, prs, dry, labels, branch, entered)
         events += [e for e in decided.items if isinstance(e, Event)]
         events += self.close_events(issues, dry, final)
         events += self.drop_events(issues, prs, dry, final)
@@ -4547,7 +4692,7 @@ class Runner:
         plan = build_plan(issues, prs, self.cfg, stamp=stamp, slots=self.held(issues, prs, decided.busy), running=decided.running,
                           areas=decided.areas, events=events, waits=[w for w in decided.items if isinstance(w, Wait)],
                           stacks=stack_pairs(issues, prs, self.cfg), by_hand=self.by_hand, busy=busy, pause=self.pause_plan(),
-                          deciding=self.deciding(issues, decided.deciders if decided.listed else None))
+                          deciding=self.deciding(issues, decided.deciders if decided.listed else None), unclaimed=decided.unclaimed)
         return plan, events
 
 
@@ -4662,7 +4807,7 @@ def round_time(state: str | None) -> float | None:
 # agents' user domain. A pane has a session of its own after a restart, so the unlock goes through `launchctl asuser`
 # (`owlcode unlock`); the install's own lines below name an older LaunchDaemon, whose session no unlock reaches.
 KEYCHAIN_LOCKED = ("the service: the agent's keychain is locked in the service's session: from your account, run "
-                   "`owlcode unlock` (an unlock in a pane does not reach the service); when the "
+                   "`owlcode up` (an unlock in a pane does not reach the service); when the "
                    "waiting lines go on, read the line on an older LaunchDaemon below")
 
 

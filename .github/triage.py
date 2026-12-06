@@ -174,7 +174,7 @@ def last_push(pull: Mapping[str, Any]) -> datetime | None:
 
 
 def draft_stack(issue: Mapping[str, Any]) -> bool:
-    """The newest comment that starts with "Draft stack" says "Draft stack on" (agents/implementer.md "A draft stack"): such an
+    """The newest comment that starts with "Draft stack" says "Draft stack on" (agents/implementer-cases.md "A draft stack"): such an
     issue has a branch and, on purpose, no pull request yet."""
     marks = [str(c.get("body") or "") for c in issue.get("comments", []) if str(c.get("body") or "").startswith("Draft stack")]
     return bool(marks) and marks[-1].startswith("Draft stack on")
@@ -331,7 +331,7 @@ def wrong_team(issues: Iterable[Mapping[str, Any]], loop_file: Callable[[str], b
     """In a product, an issue in Triage or Todo whose text names a file of the loop (`loop_file`: the product's
     `.workflow/loop-files.txt` names it; a document counts, as a brief or a skill): a change there is a pull request in the
     loop's repository, so the issue goes to
-    the loop's team (agents/implementer.md "While you work"). Only those two states: a wrong team comes in at the filing,
+    the loop's team (agents/implementer-cases.md "The loop's files"). Only those two states: a wrong team comes in at the filing,
     and an older issue that names such a file only to put it out of scope would come back at each triage. Whether the
     issue changes the file is the session's judgment. None: the team is the loop's, or its repository is not known."""
     if loop_file is None:

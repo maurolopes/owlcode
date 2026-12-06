@@ -4,8 +4,8 @@
 # turns on no auto-merge for these files, since the code owner review let the reviewer app's approve alone through.
 # The implementer's app has no Workflows permission, so it cannot push a change under .github/workflows/ at all: that
 # refusal is on purpose (agents/README.md "The guards"). The workflow's prose (agents/README.md, implementer.md,
-# planner.md) and DECISIONS.md check nothing and run nowhere, so they merge on the reviewer's verdict: the lines with no
-# owner below take them out of their folder. A skill's other files check nothing either, so they merge too. A skill's
+# implementer-cases.md, planner.md) and DECISIONS.md check nothing and run nowhere, so they merge on the reviewer's
+# verdict: the lines with no owner below take them out of their folder. A skill's other files check nothing either, so they merge too. A skill's
 # SKILL.md stays the owner's: its frontmatter can grant tools or declare hooks in the owner's session. The review reads
 # main's copies of its rules, never the branch's, so a pull request cannot change the rules of its own review. A new
 # file in agents/ is the owner's until a line here says otherwise. `orchestrator/deploy/` and `.workflow/agent_user.py`
@@ -25,6 +25,7 @@
 /agents/               @maurolopes
 /agents/README.md
 /agents/implementer.md
+/agents/implementer-cases.md
 /agents/planner.md
 /mise.toml             @maurolopes
 /bin/                  @maurolopes

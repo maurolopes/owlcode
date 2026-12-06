@@ -17,7 +17,7 @@ starts issues from Todo as sessions in a session host (herdr, Paseo, or a plain 
 within `max_runs` (one number for all teams: one round reads every team of the config, the first from its own
 tables and each later one from a `[[product]]` table with its team, repo and `run_cwd`; `--check`, `--watch` and
 the state file show each team apart, the queue issue holds all; each started session gets `PYTEST_XDIST_AUTO_NUM_WORKERS`, the
-CPU count of its session endpoint's machine (`cpus`, below) divided by `max_runs` and at least 2, so `pytest -n auto` of the runs together does not overload that machine, and its run line says `pytest workers N`), none related to an issue that runs and one per Area while
+CPU count of its session endpoint's machine (`cpus`, below) divided by `max_runs` and at least 2, so `pytest -n auto` of the runs together does not overload that machine (the share is a floor: the plugin `.workflow/pytest_workers.py` raises a run's count while the load average shows idle CPUs, see `cpus` below), and its run line says `pytest workers N`), none related to an issue that runs and one per Area while
 `distinct_areas` is on, a follow-up only when its pull request is no longer open, each on the model and
 effort level that the issue's difficulty labels map to (the cells of the inference profile in force, `inference_profile`
 and `[profiles.NAME]`; each profile names its harness, whose `[harnesses.NAME]` table holds the prompt
@@ -73,7 +73,7 @@ Paseo daemon of the service's user, as before.
   endpoint, gets only `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR` of the service's environment (with `PASEO_PASSWORD`
   for an endpoint): never a team's Linear key or `GH_TOKEN`. A run's own variables go only in `paseo run --env`.
 - `cpus`: the CPU count of the endpoint's machine (default: the CPU count of the machine of the service). A run's
-  share of pytest workers is `cpus` divided by `max_runs`, at least 2. `max_runs` stays one cap for all products, so the
+  share of pytest workers is `cpus` divided by `max_runs`, at least 2. It is the floor: the plugin `.workflow/pytest_workers.py` raises the count of `pytest -n auto` to half the CPUs when the machine's 1-minute load average leaves that many idle (OWL-137). `max_runs` stays one cap for all products, so the
   products of one endpoint can hold all of its slots: two products on one machine share its CPUs, and a product on
   another machine uses that machine's count.
 
@@ -145,7 +145,7 @@ fact. An expired or revoked key passes it, and shows at the first start (the pro
   (an uncaught exception or sudo's own error exits 1; OWL-80). The user's lines are then one line, and no key check runs:
 
   ```
-  wait ABC: acme-abc's keychain is locked: start its daemon (sudo -iu acme-abc /usr/bin/python3 -I agent_user.py paseo-daemon), which unlocks it
+  wait ABC: acme-abc's keychain is locked: run `owlcode up`, which starts the daemon of acme-abc and so unlocks it
   FAIL ABC: the lock probe of acme-abc's keychain failed (exit 1): no key check runs there, so no password is asked
   ```
 
@@ -160,8 +160,7 @@ fact. An expired or revoked key passes it, and shows at the first start (the pro
   FAIL ABC: sudo -u acme-abc failed (sudo: a password is required): run owlcode check again
   ```
 
-  After a restart of the Mac, the order is in README.md's restart row (`owlcode unlock`, each project's daemon, then
-  `owlcode check`).
+  After a restart of the Mac, run `owlcode up`; its steps are in "After a restart of the Mac" below.
 
 `linear_api` is the one place that builds a Linear client: it hands the Linear module the key of the team that it serves and
 no other, so every read, move, comment and run line of a team carries that team's key. The queue comment and the setup notice stay in the first
@@ -242,6 +241,23 @@ file, `--watch`, the queue comment) lists the issues in Decide with a decider at
 starts nothing: it prints `would start a decider for KEY (MODEL, EFFORT)`. A stay that ends and starts again between two
 rounds is not seen: that issue waits for the owner.
 
+**A start that no session claims** (OWL-135). An issue in Todo whose start has no claim is tried again, at most once. When the
+host's list shows the start's own workspace at rest (`idle` or `done`: on Paseo an agent in error or closed), found by its id,
+else by a label that it alone has, the next round starts again, with no `claim_grace_seconds` wait, and the ended start holds no slot. An agent that the list shows
+working, or does not show, keeps today's wait. The count of starts is the `(start TOKEN)` run lines on the issue since its last
+move to Todo (`Runner.start_count`; the history is read once a stay, only for an issue with two such lines), so a restart of the
+service keeps it. A start token with this host's name (as `token_host` writes it) is the service's own, also after a restart (`Runner.own_token`).
+After the second start the service starts no third. It writes one comment on the issue, with the last error line of the last
+agent's output (a line that names an error, no key and no prompt; none when the service never read one):
+
+```
+No session claimed this issue after 2 starts. The last agent's error: [System Error] Not logged in. Run owlcode check, then move the issue to Todo again.
+```
+
+and the plan's row `yours` lists the key with `no session claimed it after 2 starts`. A note newer than the last start is not written
+again. The owner moves the issue out of Todo and back, which starts the count again. A setup failure is no try: its start line
+stays on the issue, and the count skips it (a restart of the service forgets that skip).
+
 **Retired config keys.** A change that retires a config key (the code refuses it, or the example drops it) adds it to `RETIRED` in
 `deploy/install.py` (a key or a whole table; a retired value goes into `RENAMED`), and the refusal's message names
 `owlcode install` as the fix. The install then removes the key from root's config, shows the edit with the new keys as one diff and
@@ -252,3 +268,24 @@ applies it on the same yes. No README line asks the owner to edit the config by 
 reaches an installed config only through the install; and its `decide_prompt`, the text that starts the skill `decide`). When the installed value differs, the install puts the example's
 value in the same diff and applies it on the same yes; the line "Values that differ" no longer lists it. A key that is an
 owner's choice (the user, the paths, the models, `session_host`) never goes on that list.
+
+**After a restart of the Mac.** `owlcode up` (sudo, from the owner's account) does the steps below in order, and `owlcode check` then
+shows no `wait` line. Before each password it prints one line that names the keychain (`The keychain of acme-abc:`). A step
+that is done already prints one `ok` line and asks nothing: each probe reads the lock state and never asks (`LOCK_PROBE`).
+A step that fails stops the command with its own line, and the next `owlcode up` starts at the step that is not done.
+Until the last step the service halts the starts, and `owlcode check` and the halt's banner name `owlcode up` as the step.
+
+1. The service's session: `owlcode unlock` (`launchctl asuser UID`, then `security unlock-keychain`). It is skipped when the
+   lock probe, run in that session, finds the keychain unlocked.
+2. For each product whose `agent_user` is its own user: `sudo -iu USER /usr/bin/python3 -I agent_user.py paseo-daemon`, which
+   asks for that user's keychain at a hidden prompt. It is skipped when the lock probe finds that keychain unlocked.
+3. The service user's keychain in the owner's own session: `sudo -u USER -H security unlock-keychain KEYCHAIN`. It is skipped
+   when the lock probe finds it unlocked.
+4. `owlcode check`. `owlcode up` prints only its FAIL and `wait` lines, or `ok   the loop is up: N products, M runs can start`
+   (N: the products of the config, M: `max_runs`), and exits 1 on a FAIL or a `wait` line.
+
+The owner still types each password: one for sudo (asked once), and one for each keychain. The commands also run alone: `owlcode
+unlock` is step 1, and the other steps are the commands above. The reasons for each step, from the row that this section replaces
+in README.md:
+
+The steps after each restart of the Mac depend on `[service] user`. **The agents' user of an older setup** (it has an SSH login): open the first SSH login of `agents` (a pane on the machine `agents`), then, from your account, `owlcode unlock` (sudo, then the agent keychain's password). launchd loads the service at that login, in that login's audit session, and each pane has a session of its own, so the password typed in a pane does not reach the service (measured 2026-11-19). **The orchestrator's own user** (`owlcode admin --orchestrator NAME`; no SSH login): no login is needed. The boot job `/Library/LaunchDaemons/LABEL.boot.plist` (root's, written by `owlcode install` and `owlcode restart`) runs once at the start of the Mac and runs `launchctl bootstrap user/UID /Library/LaunchAgents/LABEL.plist` (or `launchctl kickstart` when the job is loaded already): the domain exists with no login, and root's bootstrap starts the job there (measured 2026-11-27, macOS 27.2.1). From your account, run `owlcode check`: a recent round means that the service read its keys, and then `owlcode unlock` is not needed (a job that root bootstrapped read its keychain with no unlock, measured 2026-11-27; not measured yet after a restart). When the check shows a `waiting:` line instead, run `owlcode up` (its first step is `owlcode unlock`). For both: `owlcode unlock` runs `security unlock-keychain` through `launchctl asuser UID`, in the service's session. A minute later `owlcode check` shows `ok` for the service. With Paseo, the service then starts the agents' Paseo daemon itself, in the same session, so the daemon's agents reach the unlocked keychain too. After a restart of the Mac, `owlcode install`, `owlcode restart`, `owlcode set` and `owlcode profile` need the service user's keychain unlocked in your own session first: `owlcode unlock` unlocks it in the service's session only, so run the `sudo -u USER -H security unlock-keychain KEYCHAIN` that they print (OWL-81, OWL-82). **With a user for each project** (`[[product]] agent_user`): nothing starts a project's Paseo daemon after a restart, and that user's keychain stays locked until the daemon's start unlocks it. The order, which `owlcode up` follows: `owlcode unlock`, then for each project `sudo -iu USER /usr/bin/python3 -I agent_user.py paseo-daemon` (it asks for that keychain's password at a hidden prompt), the unlock in your session, then `owlcode check`. Before a project's daemon starts, the check gives `wait KEY: USER's keychain is locked: run `owlcode up`, which starts the daemon of USER and so unlocks it` for that user and runs no key check there: `owlcode check` never asks for a password (OWL-79). The same holds for the service user's keychain (OWL-118): when it is locked in your session, the check prints `wait the keychain of USER is locked in this session: run `owlcode up`` (`owlcode unlock` unlocks the service's session, not yours, so it does not clear this line), still prints the install's own lines, and exits 1
