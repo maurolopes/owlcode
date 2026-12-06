@@ -7225,9 +7225,8 @@ def test_a_new_stay_in_decide_gets_one_decider_with_its_line_first_and_no_second
     assert host.starts == [("ABC-5 · decide", f"run-it ABC-5 '/decide ABC-5 start {token}'", str(tmp_path))]
     clock.now += 30  # Linear does not show the line yet (the claim's grace time): no second start
     assert runner.decide_events([in_decide()], False, stay) == [] and len(host.starts) == 1
-    clock.now += 3600  # nor later in the same stay, with the line shown
-    said = {"created": stamp(T0), "body": line[2]}
-    assert runner.decide_events([in_decide("ABC-5", said)], False, stay) == [] and len(host.starts) == 1
+    clock.now += 3600  # nor later in the same stay: the memory of the start holds for the whole stay
+    assert runner.decide_events([in_decide()], False, stay) == [] and len(host.starts) == 1
 
 
 @pytest.mark.parametrize("body", ["Decider: claude-opus-5-5, effort high (start 20261102T095000Z-mini)",  # this service before a restart
@@ -7404,3 +7403,32 @@ def test_a_decide_cell_on_another_profile_runs_there_with_that_harness_s_prompt(
     command = orch.format_run(cfg, "ABC-5", "start", *cfg.decide_cell[:2], "ABC-5 · decide", str(tmp_path), "20261102T100000Z-mini",
                               "pi-ollama", decide=True)
     assert "'/skill:decide ABC-5 start 20261102T100000Z-mini'" in command and "--workers" not in command
+
+
+def test_a_stay_that_cannot_be_read_starts_no_decider_and_the_other_issues_go_on(tmp_path: Path) -> None:
+    runner, host, writes, clock = decider_runner(tmp_path)
+    said = {"created": stamp(DECIDE_AT - 60), "body": "Decider: claude-opus-5-5, effort high"}
+
+    def broken(key: str, state: str) -> float:
+        raise RuntimeError("Linear did not answer")
+    issues = [in_decide("ABC-5", said), in_decide("ABC-6")]
+    events = runner.decide_events(issues, False, broken)
+    assert [(e.kind, e.key) for e in events] == [("decider_read_failed", "ABC-5"), ("started_decider", "ABC-6")]
+    assert [label for label, _, _ in host.starts] == ["ABC-6 · decide"] and [d[1] for d in writes.done] == ["ABC-6"]
+    clock.now += 60
+    assert runner.decide_events(issues, False, broken) == []  # the same error again prints nothing
+    fresh, host2, _, _ = decider_runner(tmp_path)  # no reader of the history: a line cannot be dated, so no start
+    assert fresh.decide_events([in_decide("ABC-5", said)], False, None) == [] and host2.starts == []
+
+
+def test_a_failed_close_of_a_decider_s_session_says_so_once_and_waits_an_hour(tmp_path: Path) -> None:
+    runner, host, _, clock = decider_runner(tmp_path, close_after_hours=0)
+    host.spaces = [{"workspace_id": "w9", "label": "ABC-5 · decide", "agent_status": "idle"}]
+    host.refuse = {"w9"}
+    events = runner.close_events([issue("ABC-5")], False, None)
+    assert [(e.kind, e.text) for e in events] == [("close_failed", "close of the decider's session of ABC-5 failed: RuntimeError")]
+    clock.now += 60
+    host.refuse = set()
+    assert runner.close_events([issue("ABC-5")], False, None) == [] and host.closed == []  # no new try within the hour
+    clock.now += HOUR
+    assert [e.kind for e in runner.close_events([issue("ABC-5")], False, None)] == ["closed"] and host.closed == ["w9"]
