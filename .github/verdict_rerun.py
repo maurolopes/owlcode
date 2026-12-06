@@ -11,8 +11,9 @@ the reviewer approved gives the check `verdict` back, with no new review and no 
         read or the write of the check fails
     python3 .github/verdict_rerun.py merge
         the step "Auto-merge, or Escalated for a code owner's file; the issue back to Approved": auto-merge on (or the owner's
-        files wait in Escalated), and the issue to Approved. It reads GITHUB_REPOSITORY, GH_TOKEN (the implementer app's),
-        PR, HEAD, BRANCH, LINEAR_API_KEY, OWNER, RUN_CREATED (the creation of the gates run), TRIES (5) and WAIT (seconds
+        files, and the guarded files whose guard check did not pass, wait in Escalated), and the issue to Approved. It
+        reads GITHUB_REPOSITORY, GH_TOKEN (the implementer app's), PR, HEAD, BRANCH, REVIEWER (none: no verdict, so each
+        guarded change waits), LINEAR_API_KEY, OWNER, RUN_CREATED (the creation of the gates run), TRIES (5) and WAIT (seconds
         between two tries, 10), and calls `gh`, verdict.py and linear.py. Exit 0; 1 when GitHub refused auto-merge on every
         try or for a reason that a new try cannot fix (the label `escalated` and the issue in Escalated, as `report` does)
 
@@ -20,8 +21,9 @@ The decision is main's verdict.py `rerun`: same head, the reviewer's last verdic
 the rounds again the implementer app's FAILED_GATES, the gates' conclusion success. The issue waits in Escalated with the
 label `escalated` (implementer.md): the rerun is the owner's answer, so `merge` takes the label off and moves the issue to
 Approved. Main's code only: the workflow runs this script from main's checkout, since its steps hold the tokens that write a
-check and turn on auto-merge. A code owner's file gets no auto-merge here, unless the owner's label `owner-approved` stands
-(as in `report`): GitHub's issue events show that the label's last event is `labeled` by the repository
+check and turn on auto-merge. A code owner's file, and a guarded file whose guard check in the approve did not pass
+(main's verdict.py `merges`, the decision of `report` too), get no auto-merge here, unless the owner's label `owner-approved`
+stands (as in `report`): GitHub's issue events show that the label's last event is `labeled` by the repository
 owner, and newer than the first gates run of this head (a label older than that was put on an older head). A review's or a
 comment's text proves nothing: the reviewer app posts the model's words. Else the issue goes to Escalated
 and the owner merges. Only a rerun (attempt 2 or later) can pass on a head whose gates failed, so a first run starts no job
@@ -167,9 +169,10 @@ def label_escalated(repo: str, pr: str) -> None:
         say("::warning::the label escalated could not be added: add it by hand")
 
 
-def owners_wait(env: Mapping[str, str], issue: Issue, owned: list[str]) -> int:
-    """A pull request that changes a code owner's file gets no auto-merge: the label escalated, one comment, and the issue
-    in Escalated. Auto-merge goes off first, when it is on."""
+def owners_wait(env: Mapping[str, str], issue: Issue, owned: list[str], waits: str = "") -> int:
+    """A pull request that changes a code owner's file, or a guarded file whose guard check did not pass (`waits`, verdict.py
+    `merges`' text), gets no auto-merge: the label escalated, one comment, and the issue in Escalated. Auto-merge goes off
+    first, when it is on."""
     repo, pr, head = env["GITHUB_REPOSITORY"], env["PR"], env["HEAD"]
     if issue.state() == "MERGED":
         say("::notice::the pull request changes a code owner's file and merged already: the issue keeps Linear's Done")
@@ -181,8 +184,14 @@ def owners_wait(env: Mapping[str, str], issue: Issue, owned: list[str]) -> int:
             return fail(off)
     label_escalated(repo, pr)
     files = "\n".join(f"- {name}" for name in owned)
-    issue.say(f"The gates passed on a rerun at {head[:7]}, so the check verdict passes again with the same approve. PR #{pr} "
-              f"changes a file of CODEOWNERS, so it gets no auto-merge: the owner merges it on GitHub. Files:\n{files}", "Escalated")
+    start = f"The gates passed on a rerun at {head[:7]}, so the check verdict passes again with the same approve."
+    guards = f"Its guard check did not pass for these files: {waits}." if waits else ""
+    if owned:
+        text = (f"{start} PR #{pr} changes a file of CODEOWNERS, so it gets no auto-merge: the owner merges it on GitHub. "
+                f"Files:\n{files}" + (f"\n\n{guards}" if guards else ""))
+    else:
+        text = f"{start} {guards} The owner merges it, or adds the label owner-approved."
+    issue.say(text, "Escalated")
     return 0
 
 
@@ -257,13 +266,21 @@ def merge(env: Mapping[str, str]) -> int:
     if listed.returncode:
         return fail(listed)
     files = files_of(listed.stdout)
-    owners = script("verdict.py", "owned", str(HERE / "CODEOWNERS"), stdin=listed.stdout)
-    if owners.returncode:
-        return fail(owners)
-    owned = owners.stdout.split()
+    reviews = gh("api", f"repos/{repo}/pulls/{pr}/reviews?per_page=100", "--paginate", "--jq", ".[]")
+    if reviews.returncode:
+        return fail(reviews)
+    with tempfile.TemporaryDirectory() as folder:
+        reviews_file = Path(folder, "reviews.jsonl")
+        reviews_file.write_text(reviews.stdout)
+        decided = script("verdict.py", "merges", str(HERE / "CODEOWNERS"), str(reviews_file), "--reviewer",
+                         env.get("REVIEWER", ""), stdin=listed.stdout)
+    if decided.returncode:
+        return fail(decided)
+    data = json.loads(decided.stdout)
+    held = [*data["owned"], *(wait["file"] for wait in data["waits"])]  # the owner's files, and the guard check's waits
     # The owner's label lifts the guard on GitHub's facts only: see the docstring
     lift = False
-    if owned:
+    if held:
         events = gh("api", f"repos/{repo}/issues/{pr}/events?per_page=100", "--paginate", "--jq", ".[]")
         if events.returncode:
             return fail(events)
@@ -273,10 +290,10 @@ def merge(env: Mapping[str, str]) -> int:
             labeled = script("verdict.py", "labeled", str(events_file), "--owner", env["OWNER"], "--since", env["RUN_CREATED"])
         print(labeled.stderr, file=sys.stderr, end="")
         lift = not labeled.returncode and labeled.stdout.strip() == "true"
-    if owned and lift:
-        say(f"::notice::the owner's label owner-approved: auto-merge also for the owner's files ({','.join(owned)})")
-    if owned and not lift:
-        return owners_wait(env, issue, owned)
+    if held and lift:
+        say(f"::notice::the owner's label owner-approved: auto-merge also for the owner's files ({','.join(held)})")
+    if held and not lift:
+        return owners_wait(env, issue, data["owned"], data["text"])
     # The issue goes to Approved before auto-merge, as `report` does: a pull request that can merge at once merges
     # within seconds, and Linear's Done must come after the move, never before it. A merged pull request keeps Done.
     if issue.state() != "MERGED":

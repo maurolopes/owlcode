@@ -50,12 +50,23 @@
         facts count, never the text of a review or a comment
     python3 .github/verdict.py owned CODEOWNERS < FILES
         the files of FILES (the pull request's files API objects, one a line) that are the owner's: CODEOWNERS gives them
-        an owner, by the name or the name before a move, or they are
-        limits.toml and the change is more than new keys that are not on OWNER_LIMITS, or they are AGENTS.md and
+        an owner, by the name or the name before a move. With no list `guarded` beside CODEOWNERS, also
+        limits.toml when the change is more than new keys that are not on OWNER_LIMITS, and AGENTS.md when
         the change touches its section "Autonomous runs" or a `## ` heading, read against the AGENTS.md of the current
         folder, main's. A pull
         request that changes one gets no auto-merge on the reviewer app's approve, the owner merges it, and its issue
         goes to Escalated; the owner's label `owner-approved` turns on auto-merge for the head the owner labeled
+    python3 .github/verdict.py guarded CODEOWNERS [--agents PATH] < FILES
+        the guarded changes of FILES that are not the owner's (the owner's call, 2026-12-06): the list `guarded` beside
+        CODEOWNERS gives them, in CODEOWNERS' syntax, or they are the changes of limits.toml and AGENTS.md above (PATH:
+        main's AGENTS.md, default the current folder's). Nothing with no list: CODEOWNERS then works as before. The
+        reviewer answers for each one whether the change weakens a guard (agents/reviewer.md "A guarded file")
+    python3 .github/verdict.py merges CODEOWNERS REVIEWS --reviewer LOGIN [--since TIME] < FILES
+        what an approve waits for, as JSON: `owned` (the owner's files), `guarded` (the guarded changes) and `waits`
+        (each guarded change whose guard check in the reviewer's last verdict posted at TIME or later is not
+        `weakens: no`, with the reviewer's answer and reason; no entry, or no verdict, waits too). Auto-merge goes on only
+        when `owned` and `waits` are empty, or when the owner's label lifts them. `text` names each wait for the
+        issue's comment (`path (unsure: reason); ...`). A missing REVIEWS file is no verdict
     python3 .github/verdict.py ended STATE --pr N [--key KEY]
         exit 0 and a notice line `PR #N is merged: KEY stays as it is` when STATE (`gh pr view N --json state --jq .state`)
         is MERGED or CLOSED, else exit 1: a step that moves an issue from a review runs this first, and moves nothing when the
@@ -113,6 +124,10 @@ OWNER_LIMIT_PREFIXES = tuple(os.environ.get("OWNER_LIMIT_PREFIXES", "").split() 
 # "## Autonomous runs" (the merge bar, the rounds, the guards: up to the next `## ` heading) or a `## ` heading line; any other
 # change merges on the verdict. The section's place comes from main's copy, which the workflows check out and run in
 SECTION_FILE = "AGENTS.md"
+# The guarded files (the owner's call, 2026-12-06): the list beside CODEOWNERS. A guarded change merges on the reviewer's
+# approve when its guard check says it weakens no guard (`merge_waits`); the owner's files stay in CODEOWNERS
+GUARDED = "guarded"
+WEAKENS = ("no", "yes", "unsure")  # agents/verdict.schema.json `guards`
 SECTION = "## Autonomous runs"
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 # The first words of the comments that start the review rounds again on an approved pull request (`rounds_since`): the
@@ -175,7 +190,8 @@ def last_verdict(reviews: Iterable[Mapping[str, Any]], reviewer: str, since: str
     data = verdict_of(str(review.get("body") or ""))
     return {"state": review["state"], "verdict": data.get("verdict", ""), "round": data.get("round"),
             "commit": str(data.get("commit") or review.get("commit_id") or ""), "url": str(review.get("html_url") or ""),
-            "owner": str(data.get("approved_by") or ""), "at": str(review.get("submitted_at") or "")}
+            "owner": str(data.get("approved_by") or ""), "at": str(review.get("submitted_at") or ""),
+            "guards": data.get("guards")}
 
 
 def approves(verdict: Mapping[str, Any] | None) -> bool:
@@ -510,16 +526,68 @@ def section_owned(change: Mapping[str, Any], main_text: str | None) -> bool:
     return False
 
 
-def owned_changes(rules: list[tuple[str, bool]], changes: Iterable[Mapping[str, Any]], main_text: str | None = None) -> list[str]:
-    """The names in the changes (the files API's `filename` and `previous_filename`) that are the owner's: CODEOWNERS gives
-    them an owner, they are limits.toml and `limits_owned`, or they
-    are AGENTS.md and `section_owned` with main's copy `main_text` (None: the change is the owner's)."""
+def names_of(change: Mapping[str, Any]) -> list[str]:
+    """The change's names: the files API's `filename`, and `previous_filename` for a move."""
+    return [n for n in (change.get("filename"), change.get("previous_filename")) if isinstance(n, str) and n]
+
+
+def special(change: Mapping[str, Any], name: str, main_text: str | None) -> bool:
+    """Whether the name is limits.toml and `limits_owned`, or AGENTS.md and `section_owned` with main's copy `main_text`
+    (None: the change counts)."""
+    return (name == LIMITS_FILE and limits_owned(change)) or (name == SECTION_FILE and section_owned(change, main_text))
+
+
+def owned_changes(rules: list[tuple[str, bool]], changes: Iterable[Mapping[str, Any]], main_text: str | None = None,
+                  listed: bool = False) -> list[str]:
+    """The names in the changes that are the owner's: CODEOWNERS gives them an owner, or, when the repository has no list
+    of guarded files (`listed` False), `special` holds."""
     found = []
     for change in changes:
-        names = [n for n in (change.get("filename"), change.get("previous_filename")) if isinstance(n, str) and n]
-        found += [n for n in names if owned(rules, [n])
-                  or (n == LIMITS_FILE and limits_owned(change)) or (n == SECTION_FILE and section_owned(change, main_text))]
+        found += [n for n in names_of(change) if owned(rules, [n]) or (not listed and special(change, n, main_text))]
     return list(dict.fromkeys(found))
+
+
+def guarded_changes(owners: list[tuple[str, bool]], guards: list[tuple[str, bool]] | None,
+                    changes: Iterable[Mapping[str, Any]], main_text: str | None = None) -> list[str]:
+    """The names in the changes that are guarded and not the owner's: the list `guards` (CODEOWNERS' syntax, the last
+    match wins) gives them, or `special` holds. None for `guards`: the repository has no list, so nothing is guarded."""
+    if guards is None:
+        return []
+    changes = list(changes)
+    mine = set(owned_changes(owners, changes, main_text, listed=True))
+    found = []
+    for change in changes:
+        found += [n for n in names_of(change) if n not in mine and (owned(guards, [n]) or special(change, n, main_text))]
+    return list(dict.fromkeys(found))
+
+
+def merge_waits(owned_names: list[str], guarded_names: list[str], verdict: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What an approve waits for (the one decision of `report` and `verdict-rerun`): the owner's files, and each guarded
+    change whose entry in the verdict's `guards` is not `weakens: no`. Every entry for a name must say `no`; a name with no
+    entry, a verdict with no `guards` and no verdict at all wait too, with `weakens` empty: a missing entry never merges."""
+    entries = (verdict or {}).get("guards")
+    entries = [e for e in entries if isinstance(e, Mapping)] if isinstance(entries, list) else []
+    waits = []
+    for name in guarded_names:
+        mine = [e for e in entries if e.get("file") == name]
+        bad = [e for e in mine if e.get("weakens") != "no"]
+        if not mine:
+            waits.append({"file": name, "weakens": "", "reason": "the verdict has no guard check for it"})
+        elif bad:
+            waits.append({"file": name, "weakens": str(bad[0].get("weakens") or ""), "reason": str(bad[0].get("reason") or "")})
+    return {"owned": list(owned_names), "guarded": list(guarded_names), "waits": waits, "text": waits_text(waits)}
+
+
+def waits_text(waits: Iterable[Mapping[str, Any]]) -> str:
+    """The files whose guard check did not pass, for the issue's comment: `path (unsure: reason); path (no entry: ...)`."""
+    return "; ".join(f"{w['file']} ({w.get('weakens') or 'no entry'}: {str(w.get('reason') or 'no reason').rstrip('. ')})"
+                     for w in waits)
+
+
+def read_list(codeowners: Path) -> list[tuple[str, bool]] | None:
+    """The rules of the list `guarded` beside CODEOWNERS, or None when the repository has none."""
+    path = codeowners.parent / GUARDED
+    return read_owners(path.read_text()) if path.is_file() else None
 
 
 def read_changes(text: str) -> list[dict[str, Any]]:
@@ -627,6 +695,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("owned").add_argument("codeowners", type=Path)
+    one = sub.add_parser("guarded")
+    one.add_argument("codeowners", type=Path)
+    one.add_argument("--agents", type=Path, default=Path(SECTION_FILE), help="main's AGENTS.md")
+    one = sub.add_parser("merges")
+    one.add_argument("codeowners", type=Path)
+    one.add_argument("reviews", type=Path)
+    one.add_argument("--reviewer", required=True)
+    one.add_argument("--since", default="")
     one = sub.add_parser("owner")
     for flag in ("--label", "--sender", "--actor", "--owner", "--draft", "--head"):
         one.add_argument(flag, required=True)
@@ -670,10 +746,17 @@ def main() -> int:
     for name in ("carry", "rereview"):
         sub.choices[name].add_argument("--main", default="origin/main")
     args = parser.parse_args()
-    if args.command == "owned":
-        main_copy = Path(SECTION_FILE)  # the workflows run in a checkout of main
+    if args.command in ("owned", "guarded", "merges"):
+        main_copy = getattr(args, "agents", None) or Path(SECTION_FILE)  # the workflows run in a checkout of main
         main_text = main_copy.read_text() if main_copy.is_file() else None
-        for path in owned_changes(read_owners(args.codeowners.read_text()), read_changes(sys.stdin.read()), main_text):
+        owners, guards, changes = read_owners(args.codeowners.read_text()), read_list(args.codeowners), read_changes(sys.stdin.read())
+        mine = owned_changes(owners, changes, main_text, listed=guards is not None)
+        guarded = guarded_changes(owners, guards, changes, main_text)
+        if args.command == "merges":
+            verdict = last_verdict(read_reviews(args.reviews), args.reviewer, args.since) if args.reviews.is_file() else None
+            print(json.dumps(merge_waits(mine, guarded, verdict)))
+            return 0
+        for path in mine if args.command == "owned" else guarded:
             print(path)
         return 0
     if args.command == "owner":

@@ -4,7 +4,7 @@
 
     python3 .github/review_report.py early
         before the check: turn off an auto-merge that an earlier approve turned on, when the pull request now changes a
-        code owner's file and the owner's label does not stand for the head
+        code owner's file or a guarded file and the owner's label does not stand for the head
     python3 .github/review_report.py check
         the check `verdict` from the verdict the review posted (main's verdict.py `check`), and the approve's check carried
         to a head pushed while the review ran. It writes the step's output `conclusion`. The check holds only the review:
@@ -19,7 +19,8 @@
     python3 .github/review_report.py merge
         an approve: GitHub's auto-merge with the implementer app's token (tried again on "Base branch was modified", on
         "is in clean (unstable, has_hooks) status" and on a 5xx; any other refusal escalates), or, for a code owner's file
-        without the owner's label, no auto-merge, the label `escalated` and the issue to Escalated
+        or a guarded file whose guard check did not pass (main's verdict.py `merges`), without the owner's label, no
+        auto-merge, the label `escalated` and the issue to Escalated
 
 Each command reads the job's environment: PR, HEAD (the head the review read), SINCE (the verdicts from that time on),
 CHECK (the check run's id), REVIEWER (the reviewer app's login), GH_TOKEN, GITHUB_REPOSITORY, and its step's own variables
@@ -27,7 +28,7 @@ CHECK (the check run's id), REVIEWER (the reviewer app's login), GH_TOKEN, GITHU
 value that verdict.py reads. It runs `gh`, and main's verdict.py and linear.py from the current folder, which is a checkout of
 main: the job holds the implementer app's token and the Linear key, so it never runs a file of the branch. The
 file reviews.jsonl that `check` writes is read by the later commands `pushed` and `escalated`; the other files that a
-command writes (files.txt, owned.txt, check.json, carry.json, the comments' bodies) are its own, as the shell's were. A
+command writes (files.txt, owned.txt, waits.json, check.json, carry.json, the comments' bodies) are its own, as the shell's were. A
 failed call to gh stops the command with gh's status where the shell step stopped (`set -e`), and only warns where the
 shell warned. The reasons for each rule are in the workflow's comments and in DECISIONS.md "Delivery". Standard library
 only (DECISIONS.md "Tooling"); the runner's python3 is 3.12 (agents/README.md).
@@ -146,23 +147,29 @@ def linear_move(key: str, state: str, body: str = "", body_file: str = "") -> No
         say(f"::warning::{what} failed: move it by hand")
 
 
-def owned_files() -> list[str]:
-    """The pull request's files (the files API's objects, files.txt) that only the owner merges, by main's verdict.py
-    (owned.txt). A failed read stops the command, before any merge."""
+def merge_waits(reviews: str) -> dict[str, Any]:
+    """What the approve waits for, by main's verdict.py `merges` (the one decision, also of verdict_rerun.py): `owned`, the
+    pull request's files (the files API's objects, files.txt) that only the owner merges (owned.txt), `guarded`, and
+    `waits`, each guarded change whose guard check in the verdict posted since SINCE did not pass (waits.json). REVIEWS is
+    the reviews file; a missing one is no verdict, so every guarded change waits. A failed read stops the command, before
+    any merge."""
     files = must(gh("api", f"repos/{env('GITHUB_REPOSITORY')}/pulls/{env('PR')}/files?per_page=100", "--paginate", "--jq", ".[]"))
     Path("files.txt").write_text(files)
-    owned = must(script("verdict.py", "owned", str(GITHUB / "CODEOWNERS"), stdin=files))
-    Path("owned.txt").write_text(owned)
-    return owned.splitlines()
+    data: dict[str, Any] = json.loads(must(script("verdict.py", "merges", str(GITHUB / "CODEOWNERS"), reviews, "--reviewer",
+                                                  env("REVIEWER"), "--since", env("SINCE"), stdin=files)))
+    Path("owned.txt").write_text("".join(f"{path}\n" for path in data["owned"]))
+    Path("waits.json").write_text(json.dumps(data["waits"]) + "\n")
+    return data
 
 
 def early() -> int:
-    """The owner's label lifts the guard only while the head is the one the owner labeled; a failed read
-    lifts nothing."""
-    owned = owned_files()
+    """Before the check, with no verdict read: an owner's file or any guarded change turns off an earlier auto-merge, and
+    `merge` turns it on again when the guard check passed. The owner's label lifts the guard only while the head is the one
+    the owner labeled; a failed read lifts nothing."""
+    data = merge_waits("no-reviews.jsonl")  # no file: every guarded change waits
     auto = auto_merge_on()
     lift = env("OWNER_APPROVED") == "true" and view("headRefOid", "") == env("HEAD")
-    if owned and auto == "true" and not lift:
+    if (data["owned"] or data["waits"]) and auto == "true" and not lift:
         disable_auto_merge()
     return 0
 
@@ -428,9 +435,26 @@ def auto_merge(tries: int, wait: float, sleep: Callable[[float], None] = time.sl
         return 1
 
 
-def owners_merge(owned: list[str]) -> int:
-    """A code owner's file without the owner's label: no auto-merge (an earlier one goes off), the label escalated,
-    and the issue to Escalated with the files. A merged pull request keeps Linear's Done."""
+def wait_text(pr: str, owned: list[str], waits: str) -> str:
+    """The issue's comment for an approve that waits for the owner: the owner's files, and `waits`, each guarded file whose
+    guard check did not pass with the reviewer's answer and reason (verdict.py `merges`' `text`)."""
+    guards = f"Its guard check did not pass for these files: {waits}." if waits else ""
+    if not owned:
+        return f"The reviewer approved PR #{pr}. {guards} The owner merges it, or adds the label owner-approved.\n"
+    files = "".join(f"- {path}\n" for path in owned)
+    limits = env("OWNER_LIMITS_FILE") or "limits.toml"  # as verdict.py reads it
+    return (f"The reviewer approved PR #{pr}. It changes files that only the owner merges (.github/CODEOWNERS, an "
+            f"owner's key of {limits}, or AGENTS.md's section Autonomous runs):\n\n"
+            f"{files}\n" + (f"{guards}\n\n" if guards else "") +
+            "Read the change and merge the pull request on GitHub (no auto-merge for these files): the issue goes to "
+            "Done. Or move the issue to Todo with an answer, or to Canceled to drop it (and close the pull request on "
+            "GitHub).\n")
+
+
+def owners_merge(owned: list[str], waits: str = "") -> int:
+    """A code owner's file, or a guarded file whose guard check did not pass, without the owner's label: no auto-merge (an
+    earlier one goes off), the label escalated, and the issue to Escalated with the files. A merged pull request keeps
+    Linear's Done."""
     state = view("state")
     if state == "MERGED":
         say("::notice::the pull request changes a code owner's file and merged already: the issue keeps Linear's Done")
@@ -442,30 +466,27 @@ def owners_merge(owned: list[str]) -> int:
     if ended(state, key):
         return 0  # closed while the review ran: it moves no issue
     if key and env("LINEAR_API_KEY"):
-        files = "".join(f"- {path}\n" for path in owned)
-        limits = env("OWNER_LIMITS_FILE") or "limits.toml"  # as verdict.py reads it
-        text = (f"The reviewer approved PR #{env('PR')}. It changes files that only the owner merges (.github/CODEOWNERS, an "
-                f"owner's key of {limits}, or AGENTS.md's section Autonomous runs):\n\n"
-                f"{files}\n"
-                "Read the change and merge the pull request on GitHub (no auto-merge for these files): the issue goes to "
-                "Done. Or move the issue to Todo with an answer, or to Canceled to drop it (and close the pull request on "
-                "GitHub).\n")
-        linear_move(key, "Escalated", text, "owner.md")
+        linear_move(key, "Escalated", wait_text(env("PR"), owned, waits), "owner.md")
     else:
-        say("::notice::the pull request changes a code owner's file and has no Linear issue: the owner merges it on GitHub")
+        say("::notice::the pull request waits for the owner's merge and has no Linear issue: the owner merges it on GitHub")
     return 0
 
 
 def merge() -> int:
-    """An approve: auto-merge, unless the pull request changes a code owner's file and the owner's label does not stand.
-    The files are read first, so a failed read stops the command before any merge."""
-    owned = owned_files()
+    """An approve: auto-merge, unless the pull request changes a code owner's file, or a guarded file whose guard check
+    did not pass, and the owner's label does not stand. The files and the verdict are read first, so a failed read stops
+    the command before any merge."""
+    data = merge_waits("reviews.jsonl")  # the check step wrote it
+    owned, waits = data["owned"], data["waits"]
+    held = [*owned, *(w["file"] for w in waits)]
     lift = lifted()
-    if owned and lift:
-        say(f"::notice::the owner's label owner-approved: auto-merge also for the owner's files ({','.join(owned)})")
-    if not owned or lift:
+    if held and lift:
+        say(f"::notice::the owner's label owner-approved: auto-merge also for these files ({','.join(held)})")
+    elif data["guarded"] and not waits:
+        say(f"::notice::the guard check passed for each guarded file ({','.join(data['guarded'])}): auto-merge")
+    if not held or lift:
         return auto_merge(int(env("TRIES") or 5), float(env("WAIT") or 10))
-    return owners_merge(owned)
+    return owners_merge(owned, data["text"])
 
 
 COMMANDS: dict[str, Callable[[], int]] = {"early": early, "check": check, "pushed": pushed,
