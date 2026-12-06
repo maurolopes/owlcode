@@ -4538,6 +4538,14 @@ def test_the_plan_lists_the_pull_requests_and_what_waits_on_the_owner(tmp_path: 
     text = orch.plan_text(plan, events)
     assert "you 2" in text[0] and any(line.startswith("#7 ") and line.endswith("ABC-7 stale: no review run 20 min after the last commit") for line in text)
     assert not any(line.startswith("#9 ") for line in text)  # it waits on the owner: the row `yours` has it
+    # Decide waits on the owner as Escalated does (DECISIONS.md "Two states wait on the owner"): with no pull request (a
+    # run's question before its first push) and with one, and neither is under review
+    decide = [dict(i, state="Decide") if i["identifier"] in ("ABC-8", "ABC-9") else i for i in issues]
+    plan, _ = runner.plan(decide, prs, dry=True)
+    assert plan["yours"] == [{"key": "ABC-8", "pr": None, "reason": "a question on the issue"},
+                             {"key": "ABC-9", "pr": 9, "reason": "not clear: read the issue"}]
+    assert ("ABC-9", 9, "waits on the owner") in [(p["key"], p["number"], p["state"]) for p in plan["prs"]]
+    assert plan["reviewing"] == 1, "only ABC-7 is under review"
     assert text[-1].startswith("yours") and text[-1].endswith("ABC-8 a question on the issue · ABC-9 #9 not clear: read the issue")
     assert orch.queue_lines(plan)[-1] == text[-1] and orch.queue_lines(plan)[0] == "build 1/2 · review 1 · you 2"
     assert orch.shown_state(plan)["prs"][0] == {"key": "ABC-7", "number": 7, "state": "stale", "reason": "no review run 20 min after the last commit"}

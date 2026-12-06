@@ -352,7 +352,7 @@ reviewer's verdict `needs-decision` and the planner's question in the session wi
    orchestrator exists").
    After an approve no message comes unless a required check fails or the branch update finds a conflict (the
    check `web` ends about 8 minutes after the ready mark, later than the first verdict). The merge needs nothing from
-   the session. A pull request with the label `escalated` waits for the owner's step, which can take a night.
+   the session. A pull request with the label `escalated` or `decide` waits for the owner's step, which can take a night.
    **A handoff that starts a review.** When the run hands the owner a step that starts a review (a workflow patch to apply
    and a ready mark, "Before you change a file" step 6, where the label's workflow makes the mark; a review that no ready mark started, step 6 above), it ends its
    turn at its comment too. The review that the owner's step starts writes a verdict, and a verdict that asks for
