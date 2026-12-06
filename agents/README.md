@@ -1031,7 +1031,10 @@ without `pythonpath` the product's pytest stops at collection and the bump's gat
    `LINEAR_TEAM` (the team of the flake issues; it has no default: with no value, `flakes.py` takes the team whose
    row in the product's AGENTS.md "The teams" names the repository, and with no such row it stops with exit 1),
    `GATES_SUITE_JOB` and `GATES_SUITE_STEP` (the job and the step of the
-   browser suite), `GATES_CHECKS` (the gates' checks, separated by spaces: `gates_failed.py` reads it), `GATES_WORKFLOW` (the gates' workflow file),
+   browser suite; a product that splits its suite names each shard job `GATES_SUITE_JOB …` and each shard's suite step
+   `GATES_SUITE_STEP …`; the merge job keeps the name `GATES_SUITE_JOB`, runs when a shard failed
+   (`if: ${{ !cancelled() }}`), writes the counts of the merged report and names its own failing step with
+   `GATES_SUITE_STEP` too), `GATES_CHECKS` (the gates' checks, separated by spaces: `gates_failed.py` reads it), `GATES_WORKFLOW` (the gates' workflow file),
    `OWNER_LIMITS_FILE` (the owner's limits file), `OWNER_LIMITS`
    (the owner's keys, separated by spaces) and `OWNER_LIMIT_PREFIXES` (their prefixes).
 5. **A test pull request** that checks the reviewer's review posts, its check `verdict` satisfies the ruleset, and the Linear
