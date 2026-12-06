@@ -227,6 +227,12 @@ harness's own Linear connection: the steps below name the action, not the tool. 
      and the cancel of this one, with a comment that names the new issue. In the loop's team, an issue that names a
      product (yours);
    - an issue in Todo of size L (`triage-checks`): no run starts it, so propose the split;
+   - an open `hands-off` issue whose text or comments name `mise run TASK` with a TASK that the repository's `mise.toml`
+     lacks, or `owlcode WORD` with a WORD that `bin/owlcode` lacks (`triage-checks`: `hands_off_stale`): the owner cannot
+     do that step as written. The check reads only the `mise.toml` and `bin/owlcode` of the checkout that runs it: a team
+     of another repository gets no case, and a checkout with no `bin/owlcode` (a product) gets no `owlcode` case, so an
+     empty list is no proof that the issues are clean there. The owner closes, rewrites or keeps each case; the check
+     moves nothing;
    - an issue whose named files contradict its size (more than about ten files, under a size
      below L; files of two areas alone are no finding): list it with the split that the session proposes;
    - probable duplicates (the same files or the same result), as pairs;

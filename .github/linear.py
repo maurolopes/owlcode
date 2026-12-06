@@ -82,6 +82,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
@@ -328,6 +329,30 @@ def loop_files(root: Path, repo: str | None) -> Callable[[str], bool] | None:
     spec.loader.exec_module(module)
     text = listing.read_text()
     return lambda path: bool(module.listed_path(path, text))
+
+
+def mise_task_names(root: Path) -> set[str] | None:
+    """The task names of `root/mise.toml`; None when the file is missing or cannot be read."""
+    try:
+        tasks = tomllib.loads((root / "mise.toml").read_text()).get("tasks", {})
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return {str(name) for name in tasks}
+
+
+def owlcode_command_names(root: Path) -> set[str] | None:
+    """The command names of `root/bin/owlcode` (the keys of its `COMMANDS`); None when it has no such file or no keys."""
+    try:
+        text = (root / "bin" / "owlcode").read_text()
+    except OSError:
+        return None
+    return set(re.findall(r'^    "([\w-]+)": \(', text, re.MULTILINE)) or None
+
+
+def own_root(root: Path, repo: str | None) -> Path | None:
+    """`root` when `repo` is the checkout's repository (or none is given: `gh` takes the checkout's), else None: the tasks and
+    commands of this checkout say nothing about another repository's."""
+    return root if not repo or repo.casefold() == (checkout_repo(root) or "").casefold() else None
 
 
 def load_triage() -> ModuleType:
@@ -840,18 +865,21 @@ class Linear:
 
     def triage_checks(self, team_key: str, pulls: Sequence[Mapping[str, Any]],
                       loop_file: Callable[[str], bool] | None = None,
-                      other: Callable[[str], Linear | None] | None = None) -> dict[str, Any]:
+                      other: Callable[[str], Linear | None] | None = None,
+                      root: Path | None = None) -> dict[str, Any]:
         """The report of .github/triage.py over every open issue of the team, each read in full (`issues`); `closed` is the
         team's completed, canceled and duplicate states (a state Duplicate has the type `duplicate`, which `issues` reads
         as open), so a blocker in any of them is closed, and an issue in one of them is not checked; `canceled` is the
-        states of type `canceled`; `loop_file` is `loop_files`'s. Reads only."""
+        states of type `canceled`; `loop_file` is `loop_files`'s; `root` is the checkout whose `mise.toml` and `bin/owlcode`
+        name the tasks and commands that `hands_off_stale` accepts. Reads only."""
         triage = load_triage()
         states = self.team(team_key)["states"]
         closed = [str(s["name"]) for s in states if s.get("type") in ("completed", "canceled", "duplicate")]
         canceled = [str(s["name"]) for s in states if s.get("type") == "canceled"]
         issues = [issue for issue in self.issues(team_key, []) if issue["state"] not in closed]
         read = self.trigger_states(team_key, issues, other)
-        found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file, read)
+        found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file, read,
+                                                  mise_task_names(root) if root else None, owlcode_command_names(root) if root else None)
         return found
 
     def triage_set(self, key: str, priority: str | None, size: str | None) -> None:
@@ -1110,7 +1138,8 @@ def run(argv: list[str], post: Post | None = None, environ: Mapping[str, str] | 
                     return None
                 return api if post_given else Linear(http_post(key))
 
-            print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo), loop_file, other), indent=2))
+            root = own_root(Path(__file__).resolve().parents[1], args.repo)
+            print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo), loop_file, other, root), indent=2))
         elif args.command == "triage-set":
             api.triage_set(args.key, args.priority, args.size)
             print("set")
