@@ -73,7 +73,7 @@ Paseo daemon of the service's user, as before.
   endpoint, gets only `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR` of the service's environment (with `PASEO_PASSWORD`
   for an endpoint): never a team's Linear key or `GH_TOKEN`. A run's own variables go only in `paseo run --env`.
 - `cpus`: the CPU count of the endpoint's machine (default: the CPU count of the machine of the service). A run's
-  share of pytest workers is `cpus` divided by `max_runs`, at least 2. `max_runs` stays one cap for all products, so the
+  share of pytest workers is `cpus` divided by `max_runs`, at least 2. It is the floor: the plugin `.workflow/pytest_workers.py` raises the count of `pytest -n auto` to half the CPUs when the machine's 1-minute load average leaves that many idle (OWL-137). `max_runs` stays one cap for all products, so the
   products of one endpoint can hold all of its slots: two products on one machine share its CPUs, and a product on
   another machine uses that machine's count.
 

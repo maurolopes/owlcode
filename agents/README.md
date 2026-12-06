@@ -923,6 +923,11 @@ The Mac's tools (`orchestrator/`, `.workflow/agent_user.py`, `.workflow/approved
 and their tests) are not in the copy: the machine's commands run from the loop's checkout only, and a product's
 `mise.toml` needs no task for the `owlcode` commands (OWL-46, OWL-54: `bin/owlcode` is this repository's own).
 
+A product's Python tests load the plugin `.workflow/pytest_workers.py` (OWL-137): a run's pytest workers follow the machine's
+load, with the orchestrator's share (`pytest workers N` in the run line) as the floor. The product adds `pythonpath =
+[".workflow"]` to its `[tool.pytest.ini_options]` and one line to its `tests/conftest.py`: `pytest_plugins =
+["pytest_workers"]`.
+
 1. **Two GitHub Apps** under the owner's account, implementer and reviewer, with the permissions in "The guards",
    installed on the repository. An app's private key can mint a token for each repository that the app is installed on.
    So **a public repository gets its own app pair**, installed on that repository only: its keys then reach nothing

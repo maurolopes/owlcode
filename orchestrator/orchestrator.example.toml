@@ -13,7 +13,7 @@ max_runs = 3            # how many runs may build at once (`building`): every is
                         # whose claim may not show yet (claim_grace_seconds). A run in review holds no slot. A fix round is woken with no
                         # wait for a slot, so a review that sends a pull request back can take the count past this number. 3: the
                         # owner's call, 2026-11-16; 2 before. Each session gets its session endpoint's CPU count (`cpus` below)
-                        # divided by this number as its pytest workers (PYTEST_XDIST_AUTO_NUM_WORKERS, at least 2)
+                        # divided by this number as its pytest workers (PYTEST_XDIST_AUTO_NUM_WORKERS, at least 2: the floor, see .workflow/pytest_workers.py)
 dry_run = true          # true: print each decision, write nothing to Linear or GitHub (the state file still gets the plan). --dry-run forces it whatever this says.
 distinct_areas = false  # true: one run per Area at a time. Off since the owner's call of 2026-11-16: the Area
                         # says which part an issue changes most, and the related link is the only lock between two issues.
