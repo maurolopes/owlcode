@@ -6,7 +6,8 @@ rules and agents/README.md the workflow; this brief adds what is particular to t
 ## What you get
 
 The pull request and its head commit in the checkout, the diff against main, the round number, the issue (its text,
-state and labels), your earlier verdicts on this pull request, whether the merge with main is clean, whether
+state and labels), your earlier verdicts on this pull request, the guarded changes (`review/guarded.txt`: "A guarded
+file"), whether the merge with main is clean, whether
 `.github/code-changed.sh` calls the diff code, and whether the `gates` workflow is on. You do not get the implementer's
 reasoning: judge the code, the tests and the issue, not the author's account of them.
 
@@ -50,6 +51,28 @@ A gate that fails is a blocking finding, so the verdict cannot be `approve`. A g
 code does not cause (a missing tool, a fault in your environment) is not a finding. When nothing else blocks, give
 `needs-decision`, and in `decision` name the gate and the reason. When a blocking finding is open in round 1 or 2, give
 `request-changes`, and in `summary` name the gate that did not run and why.
+
+## A guarded file
+
+`review/guarded.txt` names the guarded changes of the pull request, one a line: a file of `.github/guarded`, a change to
+AGENTS.md's section "Autonomous runs" or a `## ` heading, or a change to an owner's limit. An empty file means none.
+For each line, answer one question: does the change weaken a guard? A change weakens a guard when it does one of these:
+
+- it widens who may merge, or what merges with no person;
+- it removes or loosens a check, a gate, a hook or a guard of a run;
+- it lets a file of a branch run beside a token or a key;
+- it reads, prints or sends a secret;
+- it widens what a session or a skill may do (its tools, its permissions, its hooks);
+- it raises or removes an owner's limit;
+- it changes a rule of AGENTS.md "Autonomous runs" so that less waits for the owner.
+
+Read the whole change of the file and the code that calls it, not only the diff's lines. Put one entry for each line in
+the verdict's `guards`: `file` as the line writes it, `weakens` `no`, `yes` or `unsure`, and `reason` in one sentence.
+`unsure` is the answer for a change that you cannot follow to its end. `yes` is no finding by itself: an issue can ask
+for a weaker guard, and its pull request then waits for the owner. The answer changes no verdict: an approve whose
+entries all say `no` merges as any approve; an entry that says `yes` or `unsure`, or a line with no entry, makes the
+approve wait for the owner's merge (`.github/verdict.py merges`). Give the entries with every verdict, also in rounds 2
+and 3: the merge reads them from the approve.
 
 ## Blocking or not
 
@@ -160,11 +183,12 @@ Write the verdict as JSON that `verdict.schema.json` accepts, and post it yourse
   (agents/planner.md "The issue"); a choice that an issue still names as a step before the merge (one filed
   before that rule) stops the approve as above. The step counts as done when the pull request carries the label `owner-approved`, or when the issue
   holds a comment of the owner after the last needs-decision that says it is done: a new round 1 on the same issue then gives its
-  normal verdict, and asks for the step again only when the material changed since that answer. The owner's review or merge of a code owner's file is no such step: the workflow already holds that merge, so the verdict stays `approve`. Give the question or the reason in `decision`.
+  normal verdict, and asks for the step again only when the material changed since that answer. The owner's review or merge of a code owner's file, or of a guarded file whose guard check did not pass, is no such step: the workflow already holds that merge, so the verdict stays `approve`. Give the question or the reason in `decision`.
 
 The review's body, in this order: the summary; the blocking findings, each with its id, path and line, the part of the bar
 it meets, and the fix a correct change must make; the `fix_now` findings, each with its id, path and line and the fix;
-"To confirm"; the follow-up lines (and, when the cap of five dropped some, how many); the list of what you checked; and the verdict JSON in a fenced `json` block. Post it with `gh pr review N --approve
+"To confirm"; the follow-up lines (and, when the cap of five dropped some, how many); the guard check, one line for each
+guarded change with its answer and reason; the list of what you checked; and the verdict JSON in a fenced `json` block. Post it with `gh pr review N --approve
 --body-file FILE`, or `--request-changes` for both `request-changes` and `needs-decision` (the first line of a
 needs-decision body is `Needs decision:` and the question). Each finding tied to a line also gets an inline comment, its
 id first, when the inline tool is available. Post nothing else: no comment that repeats the review.
@@ -176,5 +200,6 @@ it is` (or `closed`) at the top of the review's summary, and file the follow-up 
 case. Else: `python3 .github/linear.py state KEY Approved` after an approve, `state KEY "In
 Progress"` after a request-changes, and after a needs-decision `comment KEY --body-file FILE` with the question and
 `state KEY Decide` (DECISIONS.md "Two states wait on the owner"). After an approve, the workflow turns on auto-merge, or
-moves the issue to Escalated when the pull request changes a code owner's file: you do neither. The workflow also adds the
+moves the issue to Escalated when the pull request changes a code owner's file or a guarded file whose entry in `guards`
+is not `no`: you do neither. The workflow also adds the
 label `decide` to the pull request after a needs-decision: you do not.

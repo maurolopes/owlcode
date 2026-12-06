@@ -41,6 +41,20 @@
         }
       }
     },
+    "guards": {
+      "type": "array",
+      "description": "The guard check (agents/reviewer.md 'A guarded file'): one entry for each line of review/guarded.txt. An approve merges a guarded change only when its entry says `no`: `yes`, `unsure` or no entry waits for the owner.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "weakens", "reason"],
+        "properties": {
+          "file": {"type": "string", "minLength": 1, "description": "The line of review/guarded.txt, as it is written there."},
+          "weakens": {"type": "string", "enum": ["no", "yes", "unsure"], "description": "Whether the change weakens a guard; `unsure` for a change that the reviewer cannot follow to its end."},
+          "reason": {"type": "string", "minLength": 1, "description": "One sentence: why."}
+        }
+      }
+    },
     "findings": {
       "type": "array",
       "items": {
