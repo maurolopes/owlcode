@@ -31,7 +31,7 @@ At each start of the Mac it runs one `launchctl bootstrap user/UID /Library/Laun
 kickstart` when the job is loaded already. It never runs the orchestrator in the system domain. For the agents' user of an
 older setup, which has an SSH login, there is no boot job: `install` removes one that is left.
 
-The steps: (0) show the changes to the installed config as one diff: the retired keys that go (`RETIRED`), the values that the example owns (`EXAMPLE_VALUES`: `stop_patterns` of each harness) and the keys that
+The steps: (0) show the changes to the installed config as one diff: the retired keys that go (`RETIRED`), the values that the example owns (`EXAMPLE_VALUES`: `stop_patterns` and `decide_prompt` of each harness) and the keys that
 the example has and the config lacks, (1) print the commits under
 the installed files since the installed version (when that version is no commit of the checkout: the diff of each
 installed file against the checkout's), (2) check the Python, (3) copy the new files to a staging folder and run
@@ -484,7 +484,7 @@ def _section(data: dict[str, Any], table: str) -> dict[str, Any]:
 
 def missing_keys(example: str, installed: str) -> dict[str, dict[str, list[str]]]:
     """The keys that the example has and the installed config lacks, by table, with their lines. A key that the installed
-    config has is never in it, whatever its value."""
+    config has is never in it, whatever its value, and nor is a key of `OWNER_ADDS`."""
     try:
         have = tomllib.loads(installed)
     except tomllib.TOMLDecodeError as e:
@@ -492,7 +492,7 @@ def missing_keys(example: str, installed: str) -> dict[str, dict[str, list[str]]
     found: dict[str, dict[str, list[str]]] = {}
     for table, keys in example_blocks(example).items():
         for key, lines in keys.items():
-            if key not in _section(have, table):
+            if key not in _section(have, table) and not any(table.startswith(t) and key == k for t, k in OWNER_ADDS):
                 found.setdefault(table, {})[key] = lines
     return found
 
@@ -667,7 +667,10 @@ def retire_keys(installed: str) -> tuple[str, list[str], int]:
 # paths, the models, `session_host`) never goes here: it stays as the owner set it (`different_values` lists it).
 EXAMPLE_VALUES = (
     ("harnesses.", "stop_patterns", "the measured error texts of a harness, no choice: a new pair needs the install"),
+    ("harnesses.", "decide_prompt", "the text that starts the skill decide in the harness, no choice"),
 )
+# The keys of the example that the install never adds to an installed config: the owner's choice, a hand edit. (table prefix, key)
+OWNER_ADDS = (("profiles.", "decide"),)  # the decider's cell: with none, no decider starts
 
 
 def sync_example_values(example: str, text: str) -> tuple[str, list[str], int]:
@@ -749,9 +752,10 @@ def plan_config(svc: Service, checkout: Path, out: Callable[[str], None]) -> tup
 
 def cell_profiles(name: str, table: dict[str, object], tables: dict[str, object]) -> list[str]:
     """The profile `name` first, then each other profile that its cells name (a cell is [model, effort, PROFILE], or
-    [model, PROFILE] when the harness takes no effort level), in the order of the cells."""
+    [model, PROFILE] when the harness takes no effort level), in the order of the cells, the decider's cell (`decide`) last:
+    Paseo's daemon holds the key of each."""
     found = [name]
-    for cell in CELLS:
+    for cell in (*CELLS, "decide"):
         value = table.get(cell)
         other = name
         if isinstance(value, list) and len(value) == 3:
@@ -1706,7 +1710,7 @@ def price_text(catalog: dict[str, Any], provider: object, model: str) -> str:
 def profile_menu(config_text: str, catalog: dict[str, Any], credential: Callable[[str], list[str]]) -> tuple[list[str], list[str]]:
     """The profile names of the config, in its order, and the numbered list that the owner picks from: for each profile its
     harness, its provider, whether `credential(NAME)` passes (it lists the users where it fails), the model, effort and price of each of its four cells (and the
-    profile that runs a cell, when it is another one), and its local review. The profile in force is marked."""
+    profile that runs a cell, when it is another one), its decider's cell (`decide`) when it has one, and its local review. The profile in force is marked."""
     try:
         data = tomllib.loads(config_text)
     except tomllib.TOMLDecodeError as e:
@@ -1731,6 +1735,10 @@ def profile_menu(config_text: str, catalog: dict[str, Any], credential: Callable
             model, effort, other = cell_parts(name, table, tables, cell)
             on = f" on {other}" if other != name else ""
             rows.append((cell, model, effort or "-", price_text(catalog, tables[other].get("provider"), model) + on))
+        if "decide" in table:
+            model, effort, other = cell_parts(name, table, tables, "decide")
+            on = f" on {other}" if other != name else ""
+            rows.append(("decide", model, effort or "-", price_text(catalog, tables[other].get("provider"), model) + on))
         rows.append(("review", str(table.get("review_model")), str(table.get("review_effort")),
                      price_text(catalog, provider, str(table.get("review_model")))))
         widths = [max(len(row[i]) for row in rows) for i in range(3)]

@@ -472,7 +472,9 @@ def test_the_example_loads_with_no_error_and_its_keys_are_the_ones_the_code_read
     assert {k for table in profiles.values() for k in table if k in orch.PROFILE_OPTIONAL} == set(orch.PROFILE_OPTIONAL), \
         "the example shows each optional key"
     assert {n for n, t in profiles.items() if "permission_mode" not in t} == {"pi-ollama", "pi-chatgpt", "pi-lithosai"}
-    assert {(t, k) for t, k in lines if t.startswith("harnesses.")} == {(f"harnesses.{n}", k) for n in harnesses for k in orch.HARNESS_KEYS}
+    # each harness of the example shows its optional `decide_prompt` too: the install sets it from here
+    assert {(t, k) for t, k in lines if t.startswith("harnesses.")} == {(f"harnesses.{n}", k) for n in harnesses
+                                                                        for k in (*orch.HARNESS_KEYS, *orch.HARNESS_OPTIONAL)}
 
 
 def test_a_missing_key_stops_the_start_with_its_line_and_every_missing_key_shows_at_once(tmp_path: Path) -> None:
@@ -7191,3 +7193,247 @@ def test_render_shows_the_installed_commit_and_drops_it_first_in_a_narrow_pane(t
     assert orch.installed_commit_short(tmp_path) == ""
     (tmp_path / "COMMIT").write_text("482e0f2aaaaaaaaaaaaaaaa\n")
     assert orch.installed_commit_short(tmp_path) == "482e0f2"
+
+
+# -- The decider (OWL-122): one session for each stay of an issue in Decide ----------------------------------------------
+
+DECIDE_AT = T0 - 600  # when the issue of these tests entered Decide (its history)
+
+
+def in_decide(key: str = "ABC-5", *comments: dict[str, str], labels: tuple[str, ...] = ()) -> dict[str, Any]:
+    return dict(issue(key, state="Decide", labels=labels), comments=list(comments), created=stamp(T0 - 3600))
+
+
+def decider_runner(tmp_path: Path, **changes: Any) -> tuple[Any, FakeHost, FakeWrites, Clock]:
+    return runner_of(tmp_path, run_command="run-it {key}{workers_flag} {prompt}", **changes)
+
+
+def stay(key: str, state: str) -> float:
+    assert state == "Decide"
+    return DECIDE_AT
+
+
+def test_a_new_stay_in_decide_gets_one_decider_with_its_line_first_and_no_second_start(tmp_path: Path) -> None:
+    runner, host, writes, clock = decider_runner(tmp_path)
+    seen: list[list[tuple[str, ...]]] = []
+    start = host.start
+
+    def watched(label: str, command: str, cwd: str) -> str:
+        seen.append(list(writes.done))
+        return start(label, command, cwd)
+    host.start = watched  # type: ignore[method-assign]
+    events = runner.decide_events([in_decide()], False, stay)
+    token = orch.start_token(T0, runner.host_name)
+    line = ("comment", "ABC-5", f"Decider: claude-opus-5-5, effort high (start {token})")
+    assert [e.kind for e in events] == ["started_decider"] and seen == [[line]]  # the line, then the session
+    # its own label, the skill decide with the start's token, and no pytest workers
+    assert host.starts == [("ABC-5 · decide", f"run-it ABC-5 '/decide ABC-5 start {token}'", str(tmp_path))]
+    clock.now += 30  # Linear does not show the line yet (the claim's grace time): no second start
+    assert runner.decide_events([in_decide()], False, stay) == [] and len(host.starts) == 1
+    clock.now += 3600  # nor later in the same stay: the memory of the start holds for the whole stay
+    assert runner.decide_events([in_decide()], False, stay) == [] and len(host.starts) == 1
+
+
+@pytest.mark.parametrize("body", ["Decider: claude-opus-5-5, effort high (start 20261102T095000Z-mini)",  # this service before a restart
+                                  "Decider: gpt-6.1-sol, effort high (start 20261102T095900Z-other)",  # another orchestrator
+                                  "Decider: claude-opus-5-5, effort high"])  # a session that the owner started by hand
+def test_a_decider_line_of_the_stay_whoever_wrote_it_starts_no_second_session(tmp_path: Path, body: str) -> None:
+    runner, host, writes, clock = decider_runner(tmp_path)  # a new process: no memory of a start
+    clock.now = T0 + 24 * HOUR  # the line's age plays no part: a decider that ended with no answer gets no second start
+    assert runner.decide_events([in_decide("ABC-5", {"created": stamp(DECIDE_AT + 60), "body": body})], False, stay) == []
+    assert host.starts == [] and writes.done == []
+
+
+def test_a_later_stay_gets_its_own_decider_and_its_start_is_read_once_a_stay(tmp_path: Path) -> None:
+    runner, _, _, _ = decider_runner(tmp_path)
+    reads: list[str] = []
+
+    def entered(key: str, state: str) -> float:
+        reads.append(key)
+        return DECIDE_AT
+    old = {"created": stamp(DECIDE_AT - 60), "body": "Decider: claude-opus-5-5, effort high (start 20261102T094000Z-mini)"}
+    assert [e.kind for e in runner.decide_events([in_decide("ABC-5", old)], False, entered)] == ["started_decider"]
+    assert runner.decide_events([in_decide("ABC-5", old)], False, entered) == [] and reads == ["ABC-5"]
+    # an issue made in Decide has no move into it: its stay counts from its creation
+    runner2, _, _, _ = decider_runner(tmp_path)
+    made = {"created": stamp(T0 - 3700), "body": old["body"]}
+    assert [e.kind for e in runner2.decide_events([in_decide("ABC-5", made)], False, lambda k, s: None)] == ["started_decider"]
+
+
+@pytest.mark.parametrize("why", ["hands-off", "no cell", "halt", "owner's pause", "pause"])
+def test_no_decider_for_hands_off_a_profile_with_no_cell_a_halt_or_a_pause(tmp_path: Path, why: str) -> None:
+    runner, host, writes, _ = decider_runner(tmp_path, **({"decide_cell": ()} if why == "no cell" else {}))
+    if why == "halt":
+        runner.halt.enter(runner.cfg, T0, "Linear did not answer")
+    elif why == "owner's pause":
+        runner.halt.hold = lambda: True
+        runner.halt.pause_step(runner.cfg, T0)
+    elif why == "pause":
+        runner.stops.pause["claude"] = ("ABC-9", "the usage limit")
+    labels = ("hands-off",) if why == "hands-off" else ()
+    assert runner.decide_events([in_decide(labels=labels)], False, stay) == []
+    assert host.starts == [] and writes.done == []
+    if why != "hands-off" and why != "no cell":  # the start waits, and goes on when the hold ends
+        runner.halt = orch.Halt()
+        runner.stops.pause.clear()
+        assert [e.kind for e in runner.decide_events([in_decide()], False, stay)] == ["started_decider"]
+
+
+def test_a_failed_setup_preflight_holds_the_decider_and_writes_nothing(tmp_path: Path) -> None:
+    runner, host, writes, _ = decider_runner(tmp_path)
+    runner.prestart = lambda: [(orch.FAIL, "Linear: no answer")]
+    events = runner.decide_events([in_decide()], False, stay)
+    assert [(e.kind, e.reason) for e in events] == [("halted", "Linear: no answer")] and host.starts == [] and writes.done == []
+
+
+def test_a_dry_run_writes_no_decider_line_and_starts_nothing(tmp_path: Path) -> None:
+    runner, host, writes, _ = decider_runner(tmp_path)
+    events = runner.decide_events([in_decide()], True, stay)
+    assert [(e.kind, e.text) for e in events] == [("would_start_decider", "would start a decider for ABC-5 (claude-opus-5-5, high)")]
+    assert host.starts == [] and writes.done == [] and "would_start_decider" in orch.QUIET
+    assert runner.decide_events([in_decide()], True, stay) != []  # a dry run keeps no start: it says it again
+
+
+def test_a_failed_line_starts_no_session_and_a_failed_start_keeps_the_stay_s_line(tmp_path: Path) -> None:
+    runner, host, writes, clock = decider_runner(tmp_path)
+    writes.fail = True
+    assert [e.kind for e in runner.decide_events([in_decide()], False, stay)] == ["decider_line_failed"] and host.starts == []
+    writes.fail = False
+    clock.now += 60
+    host.start = lambda *a: (_ for _ in ()).throw(RuntimeError("daemon down"))  # type: ignore[method-assign]
+    events = runner.decide_events([in_decide()], False, stay)
+    assert [e.kind for e in events] == ["halted"] and runner.halt.cause is not None and len(writes.done) == 1
+    runner.halt = orch.Halt()
+    assert runner.decide_events([in_decide()], False, stay) == []  # the line holds the stay: the issue waits for the owner
+
+
+def test_a_decider_takes_no_slot_so_full_slots_still_start_it_and_the_plan_shows_it_deciding(tmp_path: Path) -> None:
+    runner, host, _, _ = decider_runner(tmp_path)  # max_runs 2
+    issues = [issue("ABC-1", state="In Progress"), issue("ABC-2", state="In Progress"), in_decide()]
+    plan, events = runner.plan(issues, [], False, entered=stay)
+    assert "started_decider" in [e.kind for e in events] and plan["building"] == 2 and plan["max_runs"] == 2
+    assert plan["deciding"] == ["ABC-5"] and plan["yours"] == []
+    assert "deciding  ABC-5" in orch.plan_text(plan, [])
+    assert "deciding" in orch.render(plan, T0, 60, 40, False) and "  ABC-5" in orch.render(plan, T0, 60, 40, False)
+    host.ended.add("s1")  # the decider ended with no answer: the issue is the owner's
+    plan, _ = runner.plan(issues, [], False, entered=stay)
+    assert plan["deciding"] == [] and plan["yours"] == [{"key": "ABC-5", "pr": None, "reason": "a question on the issue"}]
+
+
+def test_the_listed_status_of_a_decider_decides_deciding_and_only_for_an_issue_in_decide(tmp_path: Path) -> None:
+    runner, host, _, _ = decider_runner(tmp_path)
+    host.spaces = [{"workspace_id": "w9", "label": "ABC-5 · decide", "agent_status": "working"},
+                   {"workspace_id": "w8", "label": "ABC-6 · decide", "agent_status": "idle"},
+                   {"workspace_id": "w7", "label": "ABC-4 · decide", "agent_status": "working"}]
+    plan, _ = runner.plan([in_decide("ABC-5"), in_decide("ABC-6"), issue("ABC-4")], [], True, entered=stay)
+    assert plan["deciding"] == ["ABC-5"] and [y["key"] for y in plan["yours"]] == ["ABC-6"]
+    assert plan["slots"] == []  # a busy decider of an issue in Todo holds no slot either
+
+
+def test_a_todo_issue_whose_only_idle_session_is_its_decider_starts_a_run_and_wakes_nothing(tmp_path: Path) -> None:
+    runner, host, _, _ = decider_runner(tmp_path)
+    host.wakeable = True
+    host.spaces = [{"workspace_id": "w9", "label": "ABC-5 · decide", "agent_status": "idle"}]
+    runner.start_round([issue("ABC-5", area="backend")], [], dry=False)
+    assert host.wakes == [] and [label for label, _, _ in host.starts] == ["ABC-5 ·"]
+
+
+def test_a_wake_for_the_key_reaches_the_run_s_session_never_the_decider_s() -> None:
+    fake = FakePaseo()
+    fake.replies["ls"] = paseo_agents(("a1b2c3d4-0001", "ABC-7 ·", "idle", "2026-11-09T22:00:00Z"),
+                                      ("a1b2c3d4-0002", "ABC-7 · decide", "idle", "2026-11-09T23:00:00Z"))
+    fake.replies["send"] = ""
+    assert orch.PaseoHost(fake).wake("ABC-7", WAKE_TEXT)
+    assert [c[2] for c in paseo_send_calls(fake)] == ["a1b2c3d4-0001"]
+    herdr = FakeHerdr(labels=(("w2", "ABC-7 ·"), ("w3", "ABC-7 · decide")))
+    assert orch.HerdrHost(herdr).wake("ABC-7", WAKE_TEXT) and herdr.calls[-1] == ["herdr", "pane", "run", "w2:p1", WAKE_TEXT]
+    only = FakePaseo()
+    only.replies["ls"] = paseo_agents(("a1b2c3d4-0002", "ABC-7 · decide", "idle", "2026-11-09T23:00:00Z"))
+    assert not orch.PaseoHost(only).wake("ABC-7", WAKE_TEXT) and paseo_send_calls(only) == []
+    assert orch.own_key("ABC-7 · decide") is None and orch.decider_key("ABC-7 · decide") == "ABC-7"
+
+
+def test_a_decider_s_paseo_agent_has_a_workspace_of_its_own_title_and_its_close_archives_that_one(tmp_path: Path) -> None:
+    fake = FakePaseo()
+    command = orch.command_for(PASEO_COMMAND, "ABC-7", "start", "opus", "high", "ABC-7 · decide", "/clone", "20261119T230614Z-mini",
+                               "claude", permission="auto", prompt="/decide {key} start {token}")
+    orch.PaseoHost(fake).start("ABC-7 · decide", command, "/clone")
+    assert fake.calls[0][-3:] == ["--title", "ABC-7 decide", "-q"]
+    fake.replies["ls"] = paseo_agents(("a1b2c3d4-0002", "ABC-7 · decide", "idle", "2026-11-09T23:00:00Z"))
+    fake.replies["workspace-ls"] = ('[{"workspaceId": "wks_2", "name": "ABC-7", "isolation": "local"},'
+                                    ' {"workspaceId": "wks_9", "name": "ABC-7 decide", "isolation": "local"}]')
+    orch.PaseoHost(fake).close("a1b2c3d4-0002")
+    assert [c for c in fake.calls if c[1:3] == ["workspace", "archive"]] == [["paseo", "workspace", "archive", "wks_9"]]
+
+
+def test_a_decider_s_session_closes_when_its_issue_left_decide_and_it_is_at_rest(tmp_path: Path) -> None:
+    runner, host, _, _ = decider_runner(tmp_path, close_after_hours=0)  # the runs' closes are off: the decider's still close
+    host.spaces = [{"workspace_id": "w9", "label": "ABC-5 · decide", "agent_status": "idle"},
+                   {"workspace_id": "w8", "label": "ABC-6 · decide", "agent_status": "idle"},
+                   {"workspace_id": "w7", "label": "ABC-7 · decide", "agent_status": "working"},
+                   {"workspace_id": "w6", "label": "XYZ-1 · decide", "agent_status": "idle"}]
+    issues = [issue("ABC-5"), in_decide("ABC-6"), issue("ABC-7")]
+    assert [e.text for e in runner.close_events(issues, True, None)] == ["would close the decider's session of ABC-5 (left Decide)"]
+    events = runner.close_events(issues, False, None)
+    assert host.closed == ["w9"] and [e.kind for e in events] == ["closed"]
+
+
+def test_the_check_names_the_decider_s_cell_or_says_it_is_off() -> None:
+    assert orch.check_decider(EXAMPLE) == (orch.OK, "decider: claude-opus-5-5, effort high (profile claude)")
+    assert orch.check_decider(dataclasses.replace(EXAMPLE, decide_cell=())) == (
+        orch.OK, "decider: off (the profile claude has no decide cell)")
+
+
+def test_the_example_s_decider_loads_and_an_old_config_with_no_decider_loads_as_before(tmp_path: Path) -> None:
+    assert (CFG.decide_cell, CFG.decide_prompt) == (("claude-opus-5-5", "high", "claude"), "/decide {key} start {token}")
+    path = tmp_path / "c.toml"
+    path.write_text(re.sub(r"(?m)^(decide|decide_prompt) = .*\n", "", TEST_TOML))
+    old = orch.load_config(path)
+    assert (old.decide_cell, old.decide_prompt) == ((), "")
+    path.write_text(re.sub(r"(?m)^decide_prompt = \"/decide.*\n", "", TEST_TOML))  # the cell's harness has no decide_prompt
+    with pytest.raises(orch.ConfigError, match=r"decide runs on the harness claude, whose \[harnesses.claude\] has no decide_prompt"):
+        orch.load_config(path)
+    for prompt in ('"/decide {key}"', '"/decide {key} {token} {model}"', "7"):
+        path.write_text(re.sub(r"(?m)^decide_prompt = \"/decide.*$", lambda m, p=prompt: f"decide_prompt = {p}", TEST_TOML))
+        with pytest.raises(orch.ConfigError, match=r"\[harnesses.claude\] decide_prompt must be one line"):
+            orch.load_config(path)
+
+
+def test_a_decide_cell_on_another_profile_runs_there_with_that_harness_s_prompt(tmp_path: Path) -> None:
+    path = tmp_path / "c.toml"
+    path.write_text(TEST_TOML.replace('decide = ["claude-opus-5-5", "high"]', 'decide = ["glm-5.3", "high", "pi-ollama"]'))
+    cfg = dataclasses.replace(orch.load_config(path), run_cwd=str(tmp_path))
+    assert cfg.decide_cell == ("pi-ollama/glm-5.3", "high", "pi-ollama")
+    assert orch.cell_groups(cfg) == [("pi-ollama", ["decide"])] and "pi-ollama" in orch.daemon_profiles(cfg)
+    command = orch.format_run(cfg, "ABC-5", "start", *cfg.decide_cell[:2], "ABC-5 · decide", str(tmp_path), "20261102T100000Z-mini",
+                              "pi-ollama", decide=True)
+    assert "'/skill:decide ABC-5 start 20261102T100000Z-mini'" in command and "--workers" not in command
+
+
+def test_a_stay_that_cannot_be_read_starts_no_decider_and_the_other_issues_go_on(tmp_path: Path) -> None:
+    runner, host, writes, clock = decider_runner(tmp_path)
+    said = {"created": stamp(DECIDE_AT - 60), "body": "Decider: claude-opus-5-5, effort high"}
+
+    def broken(key: str, state: str) -> float:
+        raise RuntimeError("Linear did not answer")
+    issues = [in_decide("ABC-5", said), in_decide("ABC-6")]
+    events = runner.decide_events(issues, False, broken)
+    assert [(e.kind, e.key) for e in events] == [("decider_read_failed", "ABC-5"), ("started_decider", "ABC-6")]
+    assert [label for label, _, _ in host.starts] == ["ABC-6 · decide"] and [d[1] for d in writes.done] == ["ABC-6"]
+    clock.now += 60
+    assert runner.decide_events(issues, False, broken) == []  # the same error again prints nothing
+    fresh, host2, _, _ = decider_runner(tmp_path)  # no reader of the history: a line cannot be dated, so no start
+    assert fresh.decide_events([in_decide("ABC-5", said)], False, None) == [] and host2.starts == []
+
+
+def test_a_failed_close_of_a_decider_s_session_says_so_once_and_waits_an_hour(tmp_path: Path) -> None:
+    runner, host, _, clock = decider_runner(tmp_path, close_after_hours=0)
+    host.spaces = [{"workspace_id": "w9", "label": "ABC-5 · decide", "agent_status": "idle"}]
+    host.refuse = {"w9"}
+    events = runner.close_events([issue("ABC-5")], False, None)
+    assert [(e.kind, e.text) for e in events] == [("close_failed", "close of the decider's session of ABC-5 failed: RuntimeError")]
+    clock.now += 60
+    host.refuse = set()
+    assert runner.close_events([issue("ABC-5")], False, None) == [] and host.closed == []  # no new try within the hour
+    clock.now += HOUR
+    assert [e.kind for e in runner.close_events([issue("ABC-5")], False, None)] == ["closed"] and host.closed == ["w9"]

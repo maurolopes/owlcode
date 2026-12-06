@@ -32,6 +32,9 @@ A cell may name another `[profiles.NAME]` table as its third field: that table's
 and credential run the cell (`cell_config`), the run line names it (`; profile NAME`), and the local review stays the
 profile in force's. The preflight checks the credential of each profile that a cell uses, and refuses a mix that the host
 cannot run yet (`check_mix`).
+An issue in Decide gets one decider session for each stay when the profile in force has a `decide` cell (`decide_events`):
+the line `Decider: MODEL, effort EFFORT (start TOKEN)` first, then the session with the harness's `decide_prompt`, outside
+`max_runs`, under its own label (`decider_label`), which no wake reads.
 With `{token}` in the start prompt, a start from Todo
 writes `(start TOKEN)` after it and gives the session the same token: an issue in Todo whose newest run line has another
 starter's token, younger than `started_elsewhere_seconds`, waits (`pending_start`).
@@ -182,7 +185,8 @@ class Product:
     agent_user: str = ""  # its own agents' user (`agent_user`); "" when it names none: `own_endpoints` reads it
 
 
-Harness = tuple[str, str, tuple[tuple[str, str, bool], ...]]  # (name, skill_prompt, stop_patterns) of a [harnesses.NAME] table
+# (name, skill_prompt, stop_patterns, decide_prompt) of a [harnesses.NAME] table; decide_prompt "" when the table has none
+Harness = tuple[str, str, tuple[tuple[str, str, bool], ...], str]
 
 
 @dataclass(frozen=True)
@@ -263,6 +267,9 @@ class Config:
     stop_patterns: tuple[tuple[str, str, bool], ...] = ()  # the harness's (pattern, cause, retry) triples of a turn that stopped on an API error
     cell_profiles: tuple[str, ...] = ()  # in the order of CELLS: the profile that runs each cell; empty: the profile in force runs all four
     cell_runs: tuple[tuple[str, ProfileRun], ...] = ()  # (name, settings) of each other profile that a cell names
+    # The decider's cell of the profile in force (`decide`): (model, effort, the profile that runs it); empty: no decider starts
+    decide_cell: tuple[str, str, str] | tuple[()] = ()
+    decide_prompt: str = ""  # the harness's text that starts the skill `decide` (`decide_prompt`): `{prompt}` of a decider's start
     products: tuple[Product, ...] = ()  # the products after the first, from the `[[product]]` tables; `team_configs` makes one Config of each
     endpoint: Endpoint = LOCAL  # this product's session endpoint: `paseo_host`, `paseo_password_item` and `cpus`
     agent_user: str = ""  # this product's own agents' user (`agent_user`); "" when it names none: `own_endpoints` reads it
@@ -315,15 +322,20 @@ PRODUCT_KEYS = ("team", "repo", "run_cwd", "areas", "required_checks", "linear_k
 # for each profile, whatever the issue's labels). The provider's address and its key's item are `.workflow/agent_user.py`
 # PROFILES.
 # A profile may leave `permission_mode` out when its harness takes none. `credential` says what its `key_check`
-# finds: a keychain item, or a sign-in that the harness keeps and renews itself.
+# finds: a keychain item, or a sign-in that the harness keeps and renews itself. `decide` is the decider's cell, in the
+# shape of the other cells: a profile with none starts no decider (the owner adds it by hand: `owlcode install` does not).
 PROFILE_KEYS = (*CELLS, "key_check", "harness", "provider", "review_model", "review_effort")
-PROFILE_OPTIONAL = ("permission_mode", "credential")
+PROFILE_OPTIONAL = ("permission_mode", "credential", "decide")
 # Where a profile's credential is: in the agent's keychain, or in a sign-in that the harness keeps and renews
 # itself (pi's `/login` into ~/.pi/agent/auth.json): `--check` runs the profile's `key_check` either way, and says which.
 CREDENTIALS = ("keychain", "sign-in")
 # The keys of each `[harnesses.NAME]` table, all required: the text that starts the skill, with `{key}` and
 # `{token}` (`{prompt}` in run_command), and the (pattern, cause, retry) triples of a stopped turn (`PaseoHost.paused`).
 HARNESS_KEYS = ("skill_prompt", "stop_patterns")
+# The optional key of a `[harnesses.NAME]` table: the text that starts the skill `decide`, with `{key}` and `{token}` both (the
+# decider takes the `Decider:` line with its own token for its start: agents/decider.md "Before you read" step 3). A harness
+# with none runs no decider: a `decide` cell on its profile stops the load.
+HARNESS_OPTIONAL = ("decide_prompt",)
 PROMPT_PLACES = ("key", "token")
 
 
@@ -449,7 +461,7 @@ def load_config(path: Path) -> Config:
     if bool(text("github", "conflict_comment")) != bool(text("github", "conflict_author")):
         raise ConfigError(f"{path}: [github] conflict_comment and conflict_author go together: set both, or neither")
     profile = text("", "inference_profile")
-    cells, key_check, permission, harness, credential, review, cell_profiles, cell_runs = _profile(
+    cells, key_check, permission, harness, credential, review, cell_profiles, cell_runs, decide = _profile(
         path, profiles, profile, _harnesses(path, harnesses))
     # The command of the profile in force takes an effort level when its own cells name one (a cell on another profile
     # gets its own command at its start: `cell_config`).
@@ -492,8 +504,9 @@ def load_config(path: Path) -> Config:
         judgment_label=text("run_settings", "judgment_label"), intricate_label=text("run_settings", "intricate_label"), run_cells=cells,
         inference_profile=profile, profile_key_check=key_check, permission_mode=permission, credential=credential,
         review=review, products=products, endpoint=endpoint, agent_user=text("", "agent_user") if "agent_user" in data else "",
-        harness=harness[0], skill_prompt=harness[1], stop_patterns=harness[2],
+        harness=harness[0], skill_prompt=harness[1], stop_patterns=harness[2], decide_prompt=harness[3],
         cell_profiles=cell_profiles if any(name != profile for name in cell_profiles) else (), cell_runs=cell_runs,
+        decide_cell=decide,
     )
 
 
@@ -509,7 +522,7 @@ def _harnesses(path: Path, found: object) -> dict[str, Harness]:
         if not SETTING_SHAPE.fullmatch(harness):
             raise ConfigError(f"{path}: {where}: a harness's name is letters, digits, . _ - / : or @")
         missing = [k for k in HARNESS_KEYS if k not in table]
-        unknown = sorted(set(table) - set(HARNESS_KEYS))
+        unknown = sorted(set(table) - set(HARNESS_KEYS) - set(HARNESS_OPTIONAL))
         if missing or unknown:
             pasted = [f"  {where} {lines.get((f'harnesses.{harness}', k), f'{k} = ?  (see {EXAMPLE})')}" for k in missing]
             raise ConfigError("\n".join(([f"missing in {path}:", *pasted] if missing else [])
@@ -518,6 +531,10 @@ def _harnesses(path: Path, found: object) -> dict[str, Harness]:
         if (not isinstance(prompt, str) or "{key}" not in prompt
                 or set(re.findall(r"\{([^{}]*)\}", prompt)) - set(PROMPT_PLACES) or "\n" in prompt):
             raise ConfigError(f"{path}: {where} skill_prompt must be one line of text with {{key}}, and no place but {{key}} and {{token}}")
+        decide = table.get("decide_prompt", "")
+        if "decide_prompt" in table and (not isinstance(decide, str) or "\n" in decide
+                                         or set(re.findall(r"\{([^{}]*)\}", decide)) != set(PROMPT_PLACES)):
+            raise ConfigError(f"{path}: {where} decide_prompt must be one line of text with {{key}} and {{token}}, and no other place")
         stops = table["stop_patterns"]
         if not isinstance(stops, list) or not all(isinstance(x, list) and len(x) in (2, 3)
                                                   and all(isinstance(v, str) and v for v in x[:2])
@@ -529,7 +546,7 @@ def _harnesses(path: Path, found: object) -> dict[str, Harness]:
                 re.compile(pattern)
             except re.error as e:
                 raise ConfigError(f"{path}: {where} stop_patterns: {pattern!r} is no regular expression ({e})") from None
-        read[harness] = (harness, prompt, tuple((x[0], x[1], x[2] if len(x) == 3 else True) for x in stops))
+        read[harness] = (harness, prompt, tuple((x[0], x[1], x[2] if len(x) == 3 else True) for x in stops), decide)
     return read
 
 
@@ -609,7 +626,7 @@ def _cell(path: Path, where: str, cell: str, value: object, own: str, profiles: 
 
 
 Profile = tuple[tuple[tuple[str, str], ...], str, str, Harness, str, tuple[str, str], tuple[str, ...],
-                tuple[tuple[str, ProfileRun], ...]]
+                tuple[tuple[str, ProfileRun], ...], tuple[str, str, str] | tuple[()]]
 
 
 def _profile(path: Path, found: object, name: str, harnesses: Mapping[str, Harness]) -> Profile:
@@ -622,7 +639,8 @@ def _profile(path: Path, found: object, name: str, harnesses: Mapping[str, Harne
     and effort are checked against that profile's provider and harness, and get that provider's prefix. Only one level: the
     named table's own cells play no part. `permission_mode` is optional ("" when it is left out), and so is `credential`
     (`keychain`). The file uses catalog model IDs for runs and reviews. This function returns the names the harness sees,
-    including the provider prefix for pi."""
+    including the provider prefix for pi. Last, the decider's cell (`decide`, optional): (model, effort, the profile that
+    runs it), checked as a cell is; its profile's harness needs a `decide_prompt`. Empty when the table has none."""
     if isinstance(found, dict) and "ollama" in found:
         raise ConfigError(f"{path}: remove [profiles.ollama]; use [profiles.pi-ollama] instead: `owlcode install` does it")
     if name == "ollama":
@@ -670,10 +688,18 @@ def _profile(path: Path, found: object, name: str, harnesses: Mapping[str, Harne
                           for cell, (model, effort, other) in zip(CELLS, cells, strict=True))
         review = (_catalog_cell(where, routes[profile], "review_model", "review_effort", table["review_model"],
                                 table["review_effort"]), table["review_effort"])
+        decide: tuple[str, str, str] | tuple[()] = ()
+        if "decide" in table:
+            model, effort, other = _cell(path, f"[profiles.{profile}]", "decide", table["decide"], profile, found)
+            if not runs[other].harness[3]:
+                raise ConfigError(f"{where} decide runs on the harness {runs[other].harness[0]}, whose "
+                                  f"[harnesses.{runs[other].harness[0]}] has no decide_prompt (see {EXAMPLE})")
+            decide = (_catalog_cell(where if other == profile else f"{where} (on [profiles.{other}])", routes[other],
+                                    "decide model", "decide effort", model, effort), effort, other)
         own = runs[profile]
-        used = tuple(dict.fromkeys(other for _, _, other in cells if other != profile))
+        used = tuple(dict.fromkeys(other for _, _, other in (*cells, *([decide] if decide else [])) if other != profile))
         read[profile] = (run_cells, own.key_check, own.permission, own.harness, own.credential, review,
-                         tuple(other for _, _, other in cells), tuple((other, runs[other]) for other in used))
+                         tuple(other for _, _, other in cells), tuple((other, runs[other]) for other in used), decide)
     if name not in read:
         raise ConfigError(f"{path}: inference_profile {name!r} has no [profiles.{name}] table: one of {', '.join(sorted(read))}")
     return read[name]
@@ -1143,7 +1169,7 @@ def cell_config(cfg: Config, profile: str, effort: str) -> Config:
     other = dict(cfg.cell_runs)[profile]
     return replace(cfg, inference_profile=profile, profile_key_check=other.key_check, permission_mode=other.permission,
                    credential=other.credential, harness=other.harness[0], skill_prompt=other.harness[1],
-                   stop_patterns=other.harness[2], cell_profiles=(), cell_runs=(),
+                   stop_patterns=other.harness[2], decide_prompt=other.harness[3], cell_profiles=(), cell_runs=(),
                    run_command=run_template(cfg.session_host, other.harness[0], Path(f"[profiles.{profile}]"), effort=bool(effort)))
 
 
@@ -1186,6 +1212,21 @@ def pending_start(issue: Mapping[str, Any], now: float, window: int) -> tuple[st
     made, body = max(runs, key=lambda run: run[0])
     found = RUN_TOKEN.match(body)
     return (found.group(1), made) if found and now - made < window else None
+
+
+DECIDER = "Decider:"  # the first word of a decider's claim line (agents/decider.md "Before you read" step 3)
+
+
+def decider_line(model: str, effort: str, token: str) -> str:
+    """The line that the orchestrator writes on an issue in Decide before it starts the issue's decider: the decider takes a
+    `Decider:` line with its own token for its start, and any other line newer than the stay's start for another's claim."""
+    return f"{DECIDER} {model}, effort {effort or 'none'} (start {token})"
+
+
+def decider_said(issue: Mapping[str, Any]) -> float | None:
+    """When the newest `Decider:` line of the issue was written (an orchestrator's or a session's own), or None."""
+    return max((made for c in issue.get("comments") or [] if str(c.get("body") or "").startswith(DECIDER)
+                and (made := _seconds(c.get("created"))) is not None), default=None)
 
 
 # `{env}` is ` --env VAR=` for the key variable of each other profile of the catalog: the daemon holds the keys
@@ -1272,7 +1313,7 @@ def command_for(template: str, key: str, mode: str, model: str = "", effort: str
         raise ValueError(f"refused to start {key!r} with {workers!r} workers")
     if bad := next((name for name in hide if not ENV_NAME.fullmatch(name)), None):
         raise ValueError(f"refused to start {key!r} with the variable {bad!r}")
-    if "{label}" in template and not SESSION_LABEL.fullmatch(label):
+    if "{label}" in template and not (SESSION_LABEL.fullmatch(label) or DECIDER_LABEL.fullmatch(label)):
         raise ValueError(f"refused to start {key!r} with the label {label!r}")
     if "{cwd}" in template and not cwd:
         raise ValueError(f"refused to start {key!r} with no folder")
@@ -1339,14 +1380,31 @@ def pytest_workers(max_runs: int, cpus: int | None = None) -> int:
 
 
 def format_run(cfg: Config, key: str, mode: str, model: str, effort: str, label: str, cwd: str, token: str,
-               profile: str = "") -> str:
+               profile: str = "", decide: bool = False) -> str:
     """The run's command on the cell's profile (`cell_config`), the profile in force when `profile` is empty. On
-    Paseo each agent also empties the key variables of every other profile (`hidden_keys`)."""
+    Paseo each agent also empties the key variables of every other profile (`hidden_keys`). With `decide`, the decider's
+    command: the harness's `decide_prompt` in place of its `skill_prompt`, and no pytest workers (a decider changes no file)."""
     in_force = cfg.inference_profile
     hide = hidden_keys(cfg, profile or in_force) if cfg.session_host == "paseo" else ()
     cfg = cell_config(cfg, profile or in_force, effort)
     return command_for(cfg.run_command, key, mode, model, effort, label, cwd, token, cfg.inference_profile,
-                       cfg.permission_mode, cfg.skill_prompt, in_force, hide, pytest_workers(cfg.max_runs, cfg.endpoint.cpus))
+                       cfg.permission_mode, cfg.decide_prompt if decide else cfg.skill_prompt, in_force, hide,
+                       0 if decide else pytest_workers(cfg.max_runs, cfg.endpoint.cpus))
+
+
+# A decider's session (`decider_label`: `ABC-668 · decide`) has a label of its own, which `own_key` does not read: a wake
+# for the key, the busy and idle sessions of a start and a fix, the slots and the stops never see it. `decider_key` reads it.
+DECIDER_LABEL = re.compile(r"^([A-Z][A-Z0-9]{0,9}-[0-9]{1,7}) · decide$")
+
+
+def decider_label(key: str) -> str:
+    return f"{key.upper()} · decide"
+
+
+def decider_key(label: object) -> str | None:
+    """The issue key of a decider's session that the orchestrator labelled, else None."""
+    found = DECIDER_LABEL.match(str(label or ""))
+    return found.group(1) if found else None
 
 
 def session_label(key: str, start: int = 1) -> str:
@@ -1487,13 +1545,13 @@ def drop_comment(key: str) -> str:
 
 # -- The round's plan: what the terminal, the log and the state file show. A GUI reads the state file, never the text.
 
-PLAN_VERSION = 7  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
+PLAN_VERSION = 8  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
 # `yours` is a list of what waits on the owner, no longer a count; 4: no key `session`; 5: `pause`; 6: `pause` is a list, a row for each profile with a stop
-# 7: the state file's `hosts`, each session's host (`Hosts.record`)
+# 7: the state file's `hosts`, each session's host (`Hosts.record`); 8: `deciding`, the issues in Decide with a decider at work
 AREA_WAIT = "area "  # the first word of `pick_starts`' reason for the Area rule: such an issue waits in its Area's queue
 NO_SLOT = "no free slot"  # an issue with an Area that waits for a slot waits in its Area's queue too: the round's line has the count
 STARTS = ("started", "would_start")
-QUIET = ("would_start", "would_start_fix", "would_escalate", "would_wake")  # a dry run's events that repeat each round: the loop prints them when they change
+QUIET = ("would_start", "would_start_fix", "would_escalate", "would_wake", "would_start_decider")  # a dry run's events that repeat each round: the loop prints them when they change
 HEARTBEAT_SECONDS = 900  # a quiet loop prints one `no change since` line after this long
 # The time limits of a stale pull request. Constants, not config keys: an installed config needs no new key.
 NO_REVIEW_SECONDS = 20 * 60  # ready, and no `verdict` run on its head this long after its last commit: no review started
@@ -1525,8 +1583,8 @@ OWNER_REASONS = (
 @dataclass(frozen=True)
 class Event:
     """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
-    escalation_failed, closed, would_close, close_failed, closed_pr, would_close_pr or close_pr_failed. A start carries the
-    run's model and effort level.
+    escalation_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
+    would_start_decider, decider_line_failed or decider_read_failed. A start carries the run's model and effort level.
     `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text."""
 
     kind: str
@@ -1654,12 +1712,16 @@ def pr_status(issue: Mapping[str, Any], pr: Mapping[str, Any], cfg: Config, now:
 def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], cfg: Config, *, stamp: str,
                slots: Mapping[str, str], running: Sequence[str], areas: Mapping[str, str | None], events: Sequence[Event],
                waits: Sequence[Wait], stacks: Sequence[tuple[str, str]], by_hand: Sequence[Dropped] = (),
-               busy: Collection[str] | None = None, pause: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+               busy: Collection[str] | None = None, pause: Sequence[Mapping[str, Any]] = (),
+               deciding: Collection[str] = ()) -> dict[str, Any]:
     """The round as data: the counts, `pause` (a row for each profile with a stop: its retry's wait or its pause, with the key, cause and phase), one queue per Area (the issues that hold it, then its issues in Todo in the order they
     start: those that wait for the Area or for a slot, and the blocked ones), the slots in use with why each counts
     (`Runner.held`), the other waits, the count of the issues in Todo that a skip label holds back (`hands_off`), the events, the draft stacks, and the open pull requests of canceled issues
     that the owner closes by hand (`close_by_hand`). Each open pull request of an issue with its state (`prs`,
-    `pr_status`; `busy` as it takes it), and what waits on the owner (`yours`: each key, its pull request and the reason). Keys, Area names, states and reasons only: no issue text."""
+    `pr_status`; `busy` as it takes it), and what waits on the owner (`yours`: each key, its pull request and the reason).
+    `deciding`: the issues in Decide whose decider session is at work; such an issue is not in `yours` (the decider may answer
+    it), and every other issue in Decide is: a `For the owner` comment, a decider that ended with no comment, or no decider.
+    Keys, Area names, states and reasons only: no issue text."""
     by_key = {str(i["identifier"]): i for i in issues}
     now = _seconds(stamp) or 0.0
     states: list[dict[str, Any]] = []
@@ -1669,9 +1731,9 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
         if found is not None:
             state, reason, since = pr_status(i, found, cfg, now, busy)
             states.append({"key": key, "number": int(found.get("number") or 0), "state": state, "reason": reason, "since": _stamp(since)})
-            if state == PR_OWNER:
+            if state == PR_OWNER and key not in deciding:
                 yours.append({"key": key, "pr": states[-1]["number"], "reason": reason})
-        elif waits_on_owner(i, cfg) and (owner := owner_wait(i, None, cfg)):
+        elif waits_on_owner(i, cfg) and key not in deciding and (owner := owner_wait(i, None, cfg)):
             yours.append({"key": key, "pr": None, "reason": owner[0]})
     with_pr = open_pr_keys(issues, prs)
     started = [e.key for e in events if e.kind in STARTS]
@@ -1712,7 +1774,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     return {
         "version": PLAN_VERSION, "time": stamp, "poll_seconds": cfg.poll_seconds, "building": len(slots), "max_runs": cfg.max_runs,
         "reviewing": len(reviewing),
-        "yours": yours, "prs": sorted(states, key=lambda p: p["number"]),
+        "yours": yours, "deciding": sorted(deciding), "prs": sorted(states, key=lambda p: p["number"]),
         "slots": [{"key": k, "reason": why} for k, why in slots.items()], "areas": queues,
         "other_waits": [{"key": w.key, "reason": w.reason} for w in other],
         "hands_off": hands_off,
@@ -1731,7 +1793,7 @@ def shown_state(plan: Mapping[str, Any]) -> dict[str, Any]:
     return {"counts": counts_text(plan), "slots": [s["key"] for s in plan["slots"]], "pause": plan.get("pause"),
             "quiet": [e for e in plan["events"] if e["event"] in QUIET], **{k: plan[k] for k in ("areas", "other_waits", "stacks")},
             "hands_off": plan.get("hands_off") or 0, "close_by_hand": plan.get("close_by_hand") or [],
-            "yours": plan.get("yours"), "prs": [{k: p[k] for k in ("key", "number", "state", "reason")} for p in plan.get("prs") or []]}
+            "yours": plan.get("yours"), "deciding": plan.get("deciding") or [], "prs": [{k: p[k] for k in ("key", "number", "state", "reason")} for p in plan.get("prs") or []]}
 
 
 def by_hand_text(close: Mapping[str, Any]) -> str:
@@ -1791,9 +1853,9 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     """The grouped lines: the round's line (the full UTC time, then the counts), the slots in use with why each counts
     (when a slot is held), `pause`'s retrying or paused line, the events, then one line per Area
     (`docs  ABC-602 ▸ ABC-636, ABC-639`), the other waits, the draft stacks, one row
-    per open pull request with its state (`#897  ABC-943 in review`; the ones that wait on the owner are in `yours` only), and
-    the row `yours`: what waits on the owner with its reason, the count of the `hands-off` issues and the pull
-    requests of canceled issues that the owner closes by hand."""
+    per open pull request with its state (`#897  ABC-943 in review`; the ones that wait on the owner are in `yours` only), the
+    row `deciding` (the issues in Decide with a decider at work), and the row `yours`: what waits on the owner with its
+    reason, the count of the `hands-off` issues and the pull requests of canceled issues that the owner closes by hand."""
     lines = [f"{plan['time']} {counts_text(plan)}"]
     if plan["slots"]:
         lines.append("slots: " + " · ".join(f"{s['key']} ({s['reason']})" for s in plan["slots"]))
@@ -1819,6 +1881,8 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     if plan["stacks"]:
         rows.append(("draft stacks", ", ".join(f"{s['key']} on {s['on']}" for s in plan["stacks"]) + " (by hand: /implement)"))
     rows += [(f"#{p['number']}", pr_text(p)) for p in shown_prs(plan)]
+    if plan.get("deciding"):
+        rows.append(("deciding", ", ".join(plan["deciding"])))
     listed = [your_text(y) for y in plan["yours"]] if isinstance(plan.get("yours"), list) else []
     if yours := listed + [hands_off_text(plan)] * bool(plan.get("hands_off")) + [by_hand_text(c) for c in plan.get("close_by_hand") or []]:
         rows.append(("yours", " · ".join(yours)))
@@ -1950,7 +2014,8 @@ def _one_line(items: Sequence[str], width: int, first: str) -> str:
 def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None, commit: str = "") -> list[str]:
     """The plan as the lines of a screen `width` wide and `height` tall: the round's local time, the counts and the plan's
     age (in a narrow pane `updated` goes first, then the counts' names `b` and `r`, then the age); each Area in bold with the issues that hold it (`●` building, `◐` in review) and its Todo queue after
-    `▸`, wrapped; then `yours`: what waits on the owner with its reason (bold yellow), `pull requests`: each other open
+    `▸`, wrapped; then `yours`: what waits on the owner with its reason (bold yellow), `deciding`: the issues in Decide with a
+    decider at work, `pull requests`: each other open
     pull request on one line with its age and state (a stale one red), and `other`: the count of the `hands-off` issues, the other waits, the draft stacks,
     the closes by hand and, while two hosts are in use, the keys of each host's sessions (`hosts_text`).
     When the plan is taller than the screen, each queue takes one line ending in `+N more`; when it is still taller, the
@@ -2012,7 +2077,9 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
         return f" ({_ago(now - _utc(str(item['since']), '%Y-%m-%dT%H:%M:%SZ'))})" if item.get("since") else ""
     yours = [(cut(f"  {your_text(y)}"), BOLD_YELLOW) for y in plan["yours"]] if isinstance(plan.get("yours"), list) else []
     prs = [(cut(f"  #{p['number']} {p['key']}{aged(p)} {pr_text(p)[len(str(p['key'])) + 1:]}"), RED if p["state"] == PR_STALE else "") for p in shown_prs(plan)]
-    sections = [(name, lines) for name, lines in (("yours", yours), ("pull requests", prs), ("other", [(cut(x), "") for x in other])) if lines]
+    deciding = [(cut(f"  {key}"), "") for key in plan.get("deciding") or []]
+    sections = [(name, lines) for name, lines in (("yours", yours), ("deciding", deciding), ("pull requests", prs),
+                                                  ("other", [(cut(x), "") for x in other])) if lines]
     rest = [line for name, lines in sections for line in [(name, BOLD, True), *((text, code, False) for text, code in lines)]]
     body = areas(compact=False)
     if len(top) + len(body) + len(rest) > height:
@@ -2417,11 +2484,13 @@ class PaseoHost:
         return self.run(argv, env={PASSWORD_VARIABLE: self.password(self.endpoint.password_item)})
 
     def start(self, label: str, command: str, cwd: str) -> str:
-        key = own_key(label)
+        """A decider's agent gets a workspace of its own title (`KEY decide`): the close of a run's workspace never takes it."""
+        key = own_key(label) or decider_key(label)
         argv = shlex.split(command)
         if not key or argv[:2] != ["paseo", "run"]:
             raise ValueError("invalid Paseo start")
-        made = self.call("workspace", "create", "--isolation", "local", "--path", cwd, "--title", key, "-q")
+        title = key if own_key(label) else f"{key} decide"
+        made = self.call("workspace", "create", "--isolation", "local", "--path", cwd, "--title", title, "-q")
         space = made.stdout.strip()
         if made.returncode or not AGENT_ID.fullmatch(space):
             raise RuntimeError("Paseo did not return a new workspace ID")
@@ -2635,10 +2704,16 @@ class PaseoHost:
         if not AGENT_ID.fullmatch(workspace):
             raise RuntimeError(f"refused to archive the agent {workspace!r}")
         agents = self._agents()  # before the archive: an archived agent leaves the list
-        key = next((own_key(a.get("name")) for a in agents if workspace in (a.get("id"), a.get("shortId"))), None)
+        name = next((a.get("name") for a in agents if workspace in (a.get("id"), a.get("shortId"))), None)
+        key = own_key(name)
         done = self.call("archive", workspace)
         if done.returncode != 0:
             raise RuntimeError(f"paseo archive failed: {(done.stderr or done.stdout).strip()[:300]}")
+        if decided := decider_key(name):  # a decider's own workspace, once: a failure leaves an empty workspace for the owner
+            for space in self._workspace_list():
+                if str(space.get("name") or "").upper() == f"{decided} DECIDE":
+                    self._archive_workspace(str(space.get("workspaceId") or ""))
+            return
         if key is None or any(own_key(a.get("name")) == key and a.get("status") == "running"
                               and workspace not in (a.get("id"), a.get("shortId")) for a in agents):
             return
@@ -2676,7 +2751,7 @@ class PaseoEndpoints:
         return next((h for h in self.hosts if not h.endpoint.host), None)
 
     def start(self, label: str, command: str, cwd: str) -> str:
-        host = self.of_key(own_key(label))
+        host = self.of_key(own_key(label) or decider_key(label))
         try:
             session = host.start(label, command, cwd)
         except LaunchUnknown as e:
@@ -2748,7 +2823,8 @@ class ProcessHost:
         """The session's id is its log file's name, `KEY-YYYYMMDDTHHMMSS` (`-N` when two starts of a key share a second): the
         label is the same for two starts of a key, so it cannot name a file."""
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        base = f"{(own_key(label) or 'run')}-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}"
+        name = own_key(label) or (f"{decided}-decide" if (decided := decider_key(label)) else "run")
+        base = f"{name}-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}"
         session, n = base, 1
         while session in self.procs or (self.log_dir / f"{session}.out").exists():
             n += 1
@@ -3045,6 +3121,7 @@ class Reads:
     labels: Callable[[str], list[str]] | None = None  # one issue's labels: the Area of a closed issue a follow-up came from
     branch: Callable[[int], str] | None = None  # one pull request's branch: the issue of a closed pull request a follow-up came from
     final: Final | None = None  # one issue's state, when it entered it if final, and its labels
+    entered: Callable[[str, str], float | None] | None = None  # when an issue last moved into a state: a stay in Decide's start
 
 
 def read_linear(cfg: Config, environ: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
@@ -3087,7 +3164,7 @@ def real_reads(cfg: Config) -> Reads:
     """The reads of one team through its Linear module and its repository."""
     return Reads(issues=lambda: read_linear(cfg), prs=lambda: read_github(cfg),
                  labels=lambda key: list(linear_api(cfg).issue(key)["labels"]), branch=lambda number: read_branch(cfg, number),
-                 final=lambda key: read_final(cfg, key))
+                 final=lambda key: read_final(cfg, key), entered=lambda key, state: _seconds(linear_api(cfg).entered(key, state)))
 
 
 @dataclass(frozen=True)
@@ -3403,6 +3480,7 @@ class StartRound:
     areas: dict[str, str | None]
     busy: frozenset[str] = frozenset()  # the keys of the busy sessions of the one list read
     listed: bool = True  # False: the list read failed, so `busy` knows nothing (then no pull request is stale for want of a session)
+    deciders: Mapping[str, bool] = field(default_factory=dict)  # key -> True when a decider's session of the key is busy in the list
 
 
 @dataclass
@@ -3596,6 +3674,10 @@ class Runner:
     passed_at: str | None = None  # the time of the last passed round that the state file held at the start: a failed round keeps it
     alerts_read: bool = False  # `restore_alerts` read the state file's streak and alerts
     stops: Stops = field(default_factory=Stops)  # the stop and its one retry, shared by every team's Runner
+    decided: dict[str, float] = field(default_factory=dict)  # key in Decide -> when this process started its decider: kept while
+    # the rounds see the issue in Decide, so its own line, which Linear may not show yet, never gets a second start
+    stays: dict[str, float] = field(default_factory=dict)  # key in Decide -> when its stay began (`Reads.entered`): one read a stay
+    deciders: dict[str, Started] = field(default_factory=dict)  # key in Decide -> the decider's session that this process started
 
     @property
     def resumed_at(self) -> float | None:
@@ -4012,8 +4094,13 @@ class Runner:
         busy: set[str] = set()
         idle: set[str] = set()
         no_list = False
+        deciders: dict[str, bool] = {}
         try:
-            spaces = [(k, str(s.get("agent_status") or "")) for s in self.host.workspaces() if (k := own_key(s.get("label")))]
+            listed = self.host.workspaces()
+            spaces = [(k, str(s.get("agent_status") or "")) for s in listed if (k := own_key(s.get("label")))]
+            for s in listed:
+                if decided := decider_key(s.get("label")):
+                    deciders[decided] = deciders.get(decided, False) or str(s.get("agent_status") or "") in BUSY
             busy = {k for k, status in spaces if status in BUSY}
             idle = {k for k, status in spaces if status == "idle"} - busy
             recent |= busy
@@ -4108,7 +4195,93 @@ class Runner:
                     break
                 lines += self.record_start(key, model, effort, token, profile=profile)
         return StartRound(lines, [str(i["identifier"]) for i in running], {str(i["identifier"]): area(i) for i in issues},
-                          frozenset(busy), not no_list)
+                          frozenset(busy), not no_list, deciders)
+
+    def decide_events(self, issues: Sequence[Mapping[str, Any]], dry: bool,
+                      entered: Callable[[str, str], float | None] | None) -> list[Event]:
+        """Start one decider session for each stay of an issue in Decide (agents/decider.md), on the profile in force's
+        `decide` cell; none with no such cell. An issue with a skip label (`hands-off`) gets none. A stay gets its start when
+        no `Decider:` line is newer than its start (`entered`, the issue's history, read once a stay; an issue made in Decide
+        counts from its creation): a line of this stay, whoever wrote it (this process before a restart, another
+        orchestrator, a session started by hand), ends the stay's starts, whatever its age, so a decider that ended with no
+        answer gets no second start and the issue waits for the owner. So `started_elsewhere_seconds` adds nothing here. This
+        process's own start is kept in `decided` for the whole stay, longer than `claim_grace_seconds`: Linear may not show
+        its line yet. The line comes first (`decider_line`, with the start's token), then the session: a failed write starts
+        nothing, and the next round tries again. A halt, a pause of the cell's profile and the owner's pause hold the start
+        (`blocked`), and the setup preflight runs once before the round's first real start, as for a run. A decider holds
+        no slot of `max_runs` and gets no pytest workers: it changes no file. Its session carries its own label
+        (`decider_label`), so a wake for the key never reaches it. A stay that ends and starts again between two rounds is
+        not seen: the issue then waits for the owner. A dry run writes nothing and starts nothing: `would start a decider`."""
+        in_decide = {str(i["identifier"]): i for i in issues if i.get("state") == self.cfg.decide}
+        for table in (self.decided, self.stays, self.deciders):
+            for key in [k for k in table if k not in in_decide]:
+                del table[key]
+        if not self.cfg.decide_cell:
+            return []
+        model, effort, profile = self.cfg.decide_cell
+        events: list[Event] = []
+        checked = False
+        for issue in sorted(in_decide.values(), key=_order):
+            key = str(issue["identifier"])
+            if key in self.decided or set(issue.get("labels") or []) & set(self.cfg.skip_labels) or self.blocked(profile):
+                continue
+            if (said := decider_said(issue)) is not None:
+                try:
+                    stay = self.stay_start(issue, entered)
+                except Exception as e:  # one issue that cannot be read waits; the others go on
+                    events += self.failure("entered", key, e, Event("decider_read_failed", key, f"the stay in Decide of {key} "
+                                                                    f"could not be read: {type(e).__name__}", type(e).__name__))
+                    continue
+                if stay is None or said >= stay:
+                    continue
+            cell = f"({model}, {effort or 'none'})"
+            if dry or self.writes is None:
+                events.append(Event("would_start_decider", key, f"would start a decider for {key} {cell}", model=model, effort=effort))
+                continue
+            if not checked:
+                checked = True
+                if setup := self.setup_halt(profile)[0]:
+                    events.append(Event("halted", key, "no decider start this round: the setup preflight failed", setup))
+                    break
+            token = start_token(self.clock(), self.host_name)
+            label, cwd = decider_label(key), str(Path(self.cfg.run_cwd).expanduser())
+            try:
+                command = format_run(self.cfg, key, "start", model, effort, label, cwd, token, profile, decide=True)
+                self.writes.comment(key, decider_line(model, effort, token))
+            except Exception as e:
+                events += self.failure("decider_line", key, e, Event("decider_line_failed", key, f"Decider line of {key} failed: "
+                                                                     f"{type(e).__name__}", type(e).__name__))
+                continue
+            self.failed.pop(("decider_line", key), None)
+            self.decided[key] = self.clock()
+            try:
+                session = self.host.start(label, command, cwd)
+            except Exception as e:  # the line holds the stay: no second start, and the halt stops the next starts
+                events.append(self.halt.stop(self.cfg, self.clock(), key, model, e))
+                break
+            self.deciders[key] = Started(session, self.clock())
+            events.append(Event("started_decider", key, f"started a decider for {key} {cell}", model=model, effort=effort))
+        return events
+
+    def stay_start(self, issue: Mapping[str, Any], entered: Callable[[str, str], float | None] | None) -> float | None:
+        """When the issue's stay in Decide began: the history's move into Decide, else the issue's creation; None with no
+        reader of the history (no start: a line of this stay cannot be told from an older one). Read once a stay (`stays`)."""
+        key = str(issue["identifier"])
+        if key not in self.stays:
+            if entered is None:
+                return None
+            at = entered(key, self.cfg.decide)
+            self.stays[key] = at if at is not None else (_seconds(issue.get("created")) or 0.0)
+            self.failed.pop(("entered", key), None)
+        return self.stays[key]
+
+    def deciding(self, issues: Sequence[Mapping[str, Any]], listed: Mapping[str, bool] | None) -> set[str]:
+        """The issues in Decide whose decider's session is at work: the round's list shows it busy, or this process started it,
+        the list does not show it (a plain process lists nothing) and it still runs. `listed` None: the list failed."""
+        keys = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.decide}
+        shown = listed or {}
+        return ({k for k, busy in shown.items() if busy}
+                | {k for k, started in self.deciders.items() if k not in shown and self.host.alive(started.session)}) & keys
 
     def wake_todo(self, key: str, idle: set[str], dry: bool) -> list[Event | Wait] | None:
         """The pick `key` is an issue in Todo that a start would take (every wait and limit of `start_decide` held first).
@@ -4219,17 +4392,23 @@ class Runner:
                      final: Final | None) -> list[Event]:
         """Close the workspaces that `to_close` returns, one event each. A failed list gives an event every round; a failed close
         is tried again after an hour and gives an event, with the error's type, only when that type is new for it (a
-        success clears it). The round goes on. A dry run closes nothing and says `would close` once per workspace."""
-        if self.cfg.close_after_hours <= 0 or final is None:
+        success clears it). The round goes on. A dry run closes nothing and says `would close` once per workspace. First the
+        deciders' sessions (`decider_closes`), whatever `close_after_hours` says."""
+        runs = self.cfg.close_after_hours > 0 and final is not None
+        if not runs and not self.cfg.decide_cell:
             return []
         try:
             spaces = self.host.workspaces()
         except Exception as e:
             return [Event("close_failed", "", f"closing workspaces: the list failed: {type(e).__name__}", type(e).__name__)]
         prefix = f"{self.cfg.team.upper()}-"  # a workspace of another team's key belongs to that team's runner
+        events = self.decider_closes([s for s in spaces if (decider_key(s.get("label")) or "").startswith(prefix)], issues, dry)
+        if not runs or final is None:
+            return events
         spaces = [s for s in spaces if (space_key(s) or "").startswith(prefix)]
         keys = [k for s in spaces if (k := space_key(s)) and str(s.get("agent_status") or "") in FINISHED]
-        states, events = self.issue_states(keys, {str(i["identifier"]): str(i.get("state")) for i in issues}, final)
+        states, failed = self.issue_states(keys, {str(i["identifier"]): str(i.get("state")) for i in issues}, final)
+        events += failed
         for c in to_close(spaces, states, self.clock(), self.cfg.close_after_hours, self.cfg.closed_states):
             why = f"{c.state} {c.hours} h ago"
             if dry or self.writes is None:
@@ -4247,6 +4426,33 @@ class Runner:
                 continue
             self.failed.pop(("close", c.workspace), None)
             events.append(Event("closed", c.key, f"closed the workspace of {c.key} ({why})"))
+        return events
+
+    def decider_closes(self, spaces: Sequence[Mapping[str, Any]], issues: Sequence[Mapping[str, Any]], dry: bool) -> list[Event]:
+        """Close each decider's session (`decider_label`) whose issue left Decide (no longer in the round's issues, or in another
+        state) and that the host shows at rest (idle or done): the answer or the recommendation is on the issue. A failed
+        close is tried again after an hour, as a run's; a dry run says `would close` once."""
+        states = {str(i["identifier"]): i.get("state") for i in issues}
+        events: list[Event] = []
+        for space in spaces:
+            key, workspace = str(decider_key(space.get("label"))), str(space.get("workspace_id") or "")
+            if states.get(key) == self.cfg.decide or str(space.get("agent_status") or "") not in FINISHED or not workspace:
+                continue
+            if dry or self.writes is None:
+                if workspace not in self.told:
+                    self.told.add(workspace)
+                    events.append(Event("would_close", key, f"would close the decider's session of {key} (left Decide)"))
+                continue
+            if self.backing_off("close", workspace):
+                continue
+            try:
+                self.host.close(workspace)
+            except Exception as e:
+                events += self.failure("close", workspace, e, Event(
+                    "close_failed", key, f"close of the decider's session of {key} failed: {type(e).__name__}", type(e).__name__))
+                continue
+            self.failed.pop(("close", workspace), None)
+            events.append(Event("closed", key, f"closed the decider's session of {key} (left Decide)"))
         return events
 
     def drop_events(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
@@ -4320,14 +4526,17 @@ class Runner:
 
     def plan(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
              labels: Callable[[str], list[str]] | None = None, branch: Callable[[int], str] | None = None,
-             final: Final | None = None, token: object | None = None) -> tuple[dict[str, Any], list[Event]]:
-        """One round's decisions and actions (the setup failures, the host's pause, the escalations, the starts, the closes of
-        workspaces, then the closes of the pull requests of canceled issues), then its plan (`build_plan`) and its events in order.
+             final: Final | None = None, token: object | None = None,
+             entered: Callable[[str, str], float | None] | None = None) -> tuple[dict[str, Any], list[Event]]:
+        """One round's decisions and actions (the setup failures, the host's pause, the escalations, the deciders' starts, the
+        starts, the closes of workspaces, then the closes of the pull requests of canceled issues), then its plan (`build_plan`)
+        and its events in order.
         `token` names the round for the shared stop: a team after the first copies the stop that its round's first team read."""
         events = [] if dry else self.setup_failure_events(issues)
         self.halt.claim_waited(issues, self.clock(), self.cfg.todo)
         events += self.pause_events(dry, token)
         events += self.fix_events(issues, prs, dry)
+        events += self.decide_events(issues, dry, entered)
         decided = self.start_decide(issues, prs, dry, labels, branch)
         events += [e for e in decided.items if isinstance(e, Event)]
         events += self.close_events(issues, dry, final)
@@ -4337,7 +4546,8 @@ class Runner:
         busy = (decided.busy | {k for k, started in self.live.items() if self.host.alive(started.session)}) if decided.listed else None
         plan = build_plan(issues, prs, self.cfg, stamp=stamp, slots=self.held(issues, prs, decided.busy), running=decided.running,
                           areas=decided.areas, events=events, waits=[w for w in decided.items if isinstance(w, Wait)],
-                          stacks=stack_pairs(issues, prs, self.cfg), by_hand=self.by_hand, busy=busy, pause=self.pause_plan())
+                          stacks=stack_pairs(issues, prs, self.cfg), by_hand=self.by_hand, busy=busy, pause=self.pause_plan(),
+                          deciding=self.deciding(issues, decided.deciders if decided.listed else None))
         return plan, events
 
 
@@ -4614,6 +4824,14 @@ def check_review(cfg: Config) -> Line:
                 "`owlcode restart` writes a change of it beside the installed agent_user.py")
 
 
+def check_decider(cfg: Config) -> Line:
+    """The decider's cell of the profile in force (`decide`): its model, effort level and the profile that runs it, or `off`."""
+    if not cfg.decide_cell:
+        return OK, f"decider: off (the profile {cfg.inference_profile} has no decide cell)"
+    model, effort, profile = cfg.decide_cell
+    return OK, f"decider: {model}, effort {effort or 'none'} (profile {profile})"
+
+
 def _credential_line(what: str, signed_in: bool, has_key: Callable[[], bool]) -> Line:
     """Whether a profile's credential is there (`key_check`: a keychain item, whose value is never read into this process
     or printed, or a sign-in that the harness renews itself). `what` names the profile at the line's start."""
@@ -4638,9 +4856,11 @@ def check_profile(cfg: Config, has_key: Callable[[], bool]) -> list[Line]:
 
 
 def cell_groups(cfg: Config) -> list[tuple[str, list[str]]]:
-    """Each profile other than the one in force that a cell runs on, with its cells in the order of CELLS."""
+    """Each profile other than the one in force that a cell runs on, with its cells in the order of CELLS, then the
+    decider's cell (`decide`): its credential is checked and Paseo's daemon holds its key, as for a run's cell."""
     groups: dict[str, list[str]] = {}
-    for cell, profile in zip(CELLS, cfg.cell_profiles, strict=False):  # empty: no cell on another profile
+    pairs = [*zip(CELLS, cfg.cell_profiles, strict=False), *([("decide", cfg.decide_cell[2])] if cfg.decide_cell else [])]
+    for cell, profile in pairs:  # no cell_profiles: no run cell on another profile
         if profile != cfg.inference_profile:
             groups.setdefault(profile, []).append(cell)
     return list(groups.items())
@@ -5039,6 +5259,7 @@ def run_check(cfg: Config, probes: Probes, emit: Callable[[str], None] = print) 
                      (FAIL, f"{cfg.harness} provider: {name} does not match the catalog; run {ADMIN_COMMAND} to copy the current "
                             "catalog, then `agent_user.py user` to update the provider"))
     lines.append(check_review(cfg))
+    lines.append(check_decider(cfg))
     lines.append(check_permission(cfg))
     try:
         state_text = probes.state()
@@ -5301,7 +5522,7 @@ def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes:
     stamp = _when(now)
     try:
         issues, prs = reads.issues(), reads.prs()
-        plan, events = runner.plan(issues, prs, dry, reads.labels, reads.branch, reads.final, token)
+        plan, events = runner.plan(issues, prs, dry, reads.labels, reads.branch, reads.final, token, reads.entered)
     except Exception as e:  # a failed read or write must never end the process: the next round tries again
         emit(f"{stamp} round failed: {type(e).__name__}: {e}" if not header else f"{stamp} round failed ({cfg.team}): {type(e).__name__}: {e}")
         runner.shown, runner.said_at = None, now  # the next good round prints in full
