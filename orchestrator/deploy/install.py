@@ -1086,7 +1086,7 @@ def own_properties(svc: Service, run: Run) -> list[tuple[bool, str]]:
     meta = run(["stat", "-f", "%Su %Lp", str(shim)])
     rows.append(_line(meta.returncode == 0 and meta.stdout.strip() == "root 755",
                       f"{shim} is root's, mode 755 (found: {meta.stdout.strip() or meta.stderr.strip()[:100] or 'nothing'})"))
-    inner = shlex.join(["/usr/bin/python3", "-I", str(svc.install_dir / "agent_user.py"), "run", "--", "/usr/bin/which", "gh"])
+    inner = shlex.join(["/usr/bin/python3", "-I", str(svc.install_dir / "agent_user.py"), "run", "--no-unlock", "--", "/usr/bin/which", "gh"])
     first = run(["sudo", "-u", svc.user, "-H", "/bin/sh", "-c", f"cd {shlex.quote(str(svc.install_dir))} && exec {inner}"],
                 cwd=AGENT_CWD)
     rows.append(_line(first.returncode == 0 and first.stdout.strip() == str(shim),

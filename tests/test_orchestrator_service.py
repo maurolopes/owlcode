@@ -678,6 +678,14 @@ def test_check_on_an_unlocked_service_keychain_runs_the_installed_check_with_no_
     assert "--no-unlock" not in installer.as_agent(svc(tmp_path), svc(tmp_path).install_dir, "--once")[-1]
 
 
+def test_every_agent_user_run_of_the_check_has_no_unlock(tmp_path: Path) -> None:
+    """OWL-118: the `which gh` step ran `agent_user.py run` too, and its unlock would ask for the password."""
+    fake = CheckFake()
+    _check(tmp_path, fake)
+    runs = [c[-1] for c in fake.calls if c[0] == "sudo" and "agent_user.py run" in c[-1]]
+    assert len(runs) >= 2 and all("agent_user.py run --no-unlock -- " in r for r in runs)
+
+
 def test_check_prints_each_property_of_the_install_and_passes_when_all_hold(tmp_path: Path) -> None:
     code, said = _check(tmp_path, CheckFake())
     assert code == 0
