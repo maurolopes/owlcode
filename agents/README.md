@@ -935,7 +935,9 @@ and their tests) are not in the copy: the machine's commands run from the loop's
    opened to In Review, PR merged to Done, and Review requested and Ready for merge to nothing (whether "PR opened" fires
    on the ready mark of a draft is what step 5 shows); and the triage inbox on, whose state is Triage. The key reaches
    the command from a hidden prompt, never a file: `read -rs LINEAR_API_KEY && export LINEAR_API_KEY`, the command, then
-   `unset LINEAR_API_KEY`. By hand: the seven Area labels on GitHub too, with the same names and Linear's colors (`gh label create NAME -R
+   `unset LINEAR_API_KEY`. A product that already uses the loop runs `linear.py setup TEAM` again before the bump that
+   brings OWL-1 (the state Decide), and adds `Decide` to its orchestrator's `[linear] read_states`: else the review's
+   and the runs' moves to Decide fail with `no state 'Decide' in the team`. By hand: the seven Area labels on GitHub too, with the same names and Linear's colors (`gh label create NAME -R
    OWNER/REPO --color HEX` for each: a pull request carries its issue's Area label); the GitHub integration installed on the repository (Settings, Integrations, GitHub;
    its issue sync one way, GitHub to Linear, or none: Linear is the record, so nothing of it becomes a GitHub issue);
    the API keys, personal API keys of the owner's Linear account (so `linear.py create --assignee me` assigns an issue to
