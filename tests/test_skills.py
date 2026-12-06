@@ -176,3 +176,5 @@ def test_the_deciders_brief_names_each_test_each_owners_call_and_each_first_line
         assert line in lines, f"agents/decider.md has no line {line!r}"
     never = flat.split("## What you never answer", 1)[1].split("## ", 1)[0]
     assert all(words in never for words in DECIDER_NEVER), "the list is in its own section"
+    assert "`needs-decision` that asks for a step of the owner before the merge" in never and "is not a choice" in never, \
+        "an owner's check before the merge stays the owner's (PR #55, R1-1)"

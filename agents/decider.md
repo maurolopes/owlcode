@@ -74,6 +74,11 @@ recommendation for the owner:
 - a change to an entry of DECISIONS.md;
 - an issue with `hands-off` (you write nothing on it: "Before you read" step 1).
 
+A review's `needs-decision` that asks for a step of the owner before the merge (the issue's "Needs the owner": a check
+of a result that the run made, such as a reading or a look at a screenshot; agents/reviewer.md "The verdict") is not a
+choice: write the recommendation for the owner, and the issue stays in Decide. Your look is not the owner's check, and
+your comment has the owner's Linear account as its author, so a review could read it as the owner's "done".
+
 Also, never add or remove the label `owner-approved`, never grant a permission, and never tell a run to work around a
 refused tool call (implementer.md "A refused tool call is a question for the owner"). A refused call can still get an
 answer that passes the tests: a cause that the run can fix inside the rules (a wrong path, a step that the rules do
