@@ -273,6 +273,12 @@ def test_a_failed_verdict_is_left_alone_when_the_review_gave_its_verdict_or_the_
     assert pick(failed_head(), read=None) == [], "its jobs were not read: the next pass decides"
     assert pick(failed_head(), runs=(run(7, status="completed", conclusion="success"),)) == [], "the latest run did not fail"
     assert pick(pull(7, verdict="COMPLETED", conclusion="success")) == [], "a passed verdict"
+    nameless = run(None, title="Claude Code Review", event="workflow_dispatch")
+    assert pick(failed_head(), runs=(failed, nameless)) == [], "a review that names no pull request may be this one's"
+    both = failed_head()
+    both["headRef"]["target"]["checkSuites"]["nodes"].append(
+        {"createdAt": OLD, "checkRuns": {"nodes": [{"name": "verdict", "status": "COMPLETED", "conclusion": "SUCCESS"}]}})
+    assert pick(both) == [], "a passed check `verdict` too: the head has its verdict"
 
 
 def test_the_failed_reviews_whose_jobs_are_read_are_each_pull_requests_latest_in_attempt_1():
