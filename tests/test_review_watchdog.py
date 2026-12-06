@@ -42,10 +42,11 @@ watchdog = load()
 
 def pull(number: int, *, draft: bool = False, verdict: bool | str = False, pushed: str = OLD, ready: tuple[str, ...] = (),
          labels: tuple[str, ...] = (), reviews: tuple[dict, ...] = (), comments: tuple[dict, ...] = (),
-         opened: str = "2026-11-05T09:00:00Z") -> dict:
+         opened: str = "2026-11-05T09:00:00Z", conclusion: str | None = None) -> dict:
     """One pull request as the query reads it; its head is `{number:040d}`, pushed when its first check suite began.
     `verdict`: True for a check `verdict`, or its status (IN_PROGRESS, COMPLETED)."""
-    check = {"name": "verdict"} | ({"status": verdict} if isinstance(verdict, str) else {})
+    check = {"name": "verdict"} | ({"status": verdict} if isinstance(verdict, str) else {}) \
+        | ({"conclusion": conclusion.upper()} if conclusion else {})
     suites = [{"createdAt": pushed, "checkRuns": {"nodes": [check] if verdict else []}}]
     return {"number": number, "isDraft": draft, "createdAt": opened, "headRefOid": f"{number:040d}",
             "labels": {"nodes": [{"name": n} for n in labels]}, "reviews": {"nodes": list(reviews)},
@@ -227,6 +228,59 @@ def test_a_review_job_that_failed_with_no_verdict_keeps_todays_path():
     assert choose(pull(7), runs=(failed,), jobs=review_failed) == [(7, "dispatch")]
 
 
+def failed_head(number: int = 7, **kwargs: object) -> dict:
+    """A head whose review failed with no verdict: its check `verdict` failed (2026-12-06, a usage limit)."""
+    return pull(number, verdict="COMPLETED", conclusion="failure", **kwargs)  # type: ignore[arg-type]
+
+
+def retry(count: int, when: str) -> dict:
+    marker = watchdog.REDISPATCH.format(head=f"{7:040d}", count=count, time=when)
+    return {"databaseId": 4242, "author": {"login": BOT}, "body": f"Words.\n{marker}", "createdAt": OLD}
+
+
+def test_a_review_that_failed_in_its_job_review_with_no_verdict_is_started_again_every_30_minutes_up_to_10_times():
+    """On 2026-12-06 two reviews failed at the model's usage limit, their check `verdict` failed, and nothing started them."""
+    failed = run(7, status="completed", conclusion="failure")
+    review_failed = {"1": jobs("review", "report")}
+
+    def pick(*pulls: dict, runs: tuple[dict, ...] = (failed,), read: dict | None = review_failed) -> list[tuple[int, str]]:
+        return choose(*pulls, runs=runs, jobs=read)
+    assert pick(failed_head()) == [(7, "redispatch")]
+    first = watchdog.choose([failed_head()], [failed], NOW, OWNER, BOT, review_failed)[0]
+    assert first["try"] == 1 and first["comment"] == 0 and first["marker"].startswith(f"<!-- review-watchdog:redispatch:{7:040d}:1:")
+    again = watchdog.choose([failed_head(comments=(retry(3, "2026-11-05T11:00:00+00:00"),))], [failed], NOW, OWNER, BOT, review_failed)[0]
+    assert again["try"] == 4 and again["comment"] == 4242, "the one comment is edited, its count goes up"
+    assert pick(failed_head(comments=(retry(3, "2026-11-05T11:40:00+00:00"),))) == [], "the last try was 20 minutes ago"
+    assert pick(failed_head(comments=(retry(3, "2026-11-05T11:30:00+00:00"),))) == [(7, "redispatch")], "30 minutes"
+    spent = failed_head(comments=(retry(10, "2026-11-05T09:00:00+00:00"),))
+    assert pick(spent) == [(7, "review-miss")], "after the 10th try: one comment for the owner"
+    assert pick(failed_head(comments=(retry(10, "2026-11-05T09:00:00+00:00"), said(7, "review-miss")))) == [], "once per head"
+    assert pick(failed_head(comments=(retry(2, "2026-11-05T09:00:00+00:00"),), pushed=OLD)) == [(7, "redispatch")]
+
+
+def test_a_failed_verdict_is_left_alone_when_the_review_gave_its_verdict_or_the_pull_request_waits_on_the_owner():
+    failed = run(7, status="completed", conclusion="failure")
+    review_failed = {"1": jobs("review", "report")}
+
+    def pick(*pulls: dict, runs: tuple[dict, ...] = (failed,), read: dict | None = review_failed) -> list[tuple[int, str]]:
+        return choose(*pulls, runs=runs, jobs=read)
+    assert pick(failed_head(reviews=(verdict_review(7, "CHANGES_REQUESTED"),))) == [], "a BOT review of the head: a verdict"
+    assert pick(failed_head(reviews=(verdict_review(7, head="f" * 40),))) == [(7, "redispatch")], "a review of an older head"
+    assert pick(failed_head(labels=("escalated",))) == [] and pick(failed_head(labels=("decide",))) == []
+    assert pick(failed_head(draft=True)) == []
+    assert pick(failed_head(), runs=(run(7),)) == [], "a review runs"
+    assert pick(failed_head(), runs=(failed,), read={"1": jobs("report")}) == [], "the job review passed: not this case"
+    assert pick(failed_head(), read=None) == [], "its jobs were not read: the next pass decides"
+    assert pick(failed_head(), runs=(run(7, status="completed", conclusion="success"),)) == [], "the latest run did not fail"
+    assert pick(pull(7, verdict="COMPLETED", conclusion="success")) == [], "a passed verdict"
+    nameless = run(None, title="Claude Code Review", event="workflow_dispatch")
+    assert pick(failed_head(), runs=(failed, nameless)) == [], "a review that names no pull request may be this one's"
+    both = failed_head()
+    both["headRef"]["target"]["checkSuites"]["nodes"].append(
+        {"createdAt": OLD, "checkRuns": {"nodes": [{"name": "verdict", "status": "COMPLETED", "conclusion": "SUCCESS"}]}})
+    assert pick(both) == [], "a passed check `verdict` too: the head has its verdict"
+
+
 def test_the_failed_reviews_whose_jobs_are_read_are_each_pull_requests_latest_in_attempt_1():
     def ids(*runs: dict, pulls: tuple[dict, ...] = (pull(7),)) -> list[int]:
         return watchdog.failed_reviews(pulls, runs)
@@ -234,6 +288,8 @@ def test_the_failed_reviews_whose_jobs_are_read_are_each_pull_requests_latest_in
     assert ids(run(7, status="completed", conclusion="failure", run_id=5),
                run(7, status="completed", conclusion="success", run_id=6)) == [], "only the latest run"
     assert ids(run(7, status="completed", conclusion="failure", run_id=5, attempt=2)) == []
+    assert ids(run(7, status="completed", conclusion="failure", run_id=5, attempt=2),
+               pulls=(failed_head(),)) == [5], "a head with a failed check `verdict`: any attempt"
     assert ids(run(None, title="Claude Code Review: PR #7, round 1", status="completed", conclusion="failure",
                    run_id=5, event="workflow_dispatch")) == [5], "a run by hand names its pull request in its title"
     assert ids(run(8, status="completed", conclusion="failure", run_id=5)) == [], "no open pull request of it"
@@ -329,6 +385,24 @@ def test_the_step_reads_the_failed_runs_jobs_then_comments_and_reruns_the_failed
     done, calls = run_step(tmp_path / "unread", [stuck], runs=[failed], more=[("runs/99/jobs", "", 1)])
     assert done.returncode == 0, done.stderr
     assert not any(c.startswith(("pr comment", "run rerun")) for c in calls), "jobs unread: the next pass decides"
+
+
+def test_the_step_starts_a_failed_review_again_with_one_comment_that_it_creates_then_edits(tmp_path: Path):
+    past = {"pushed": "2026-01-01T00:00:00Z", "opened": "2026-01-01T00:00:00Z"}
+    failed = run(7, status="completed", conclusion="failure", run_id=99)
+    more = [("runs/99/jobs", json.dumps(jobs("review", "report")), 0)]
+    done, calls = run_step(tmp_path / "one", [failed_head(**past)], runs=[failed], more=more)
+    assert done.returncode == 0, done.stderr
+    comments = [c for c in calls if c.startswith("pr comment")]
+    assert len(comments) == 1 and "try 1 of 10" in comments[0] and f"redispatch:{7:040d}:1:" in comments[0]
+    assert [c for c in calls if c.startswith("workflow run")] == ["workflow run claude-code-review.yml -R owner/repo --ref main -f pr=7"]
+    old = retry(1, "2026-01-01T00:00:00+00:00")
+    done, calls = run_step(tmp_path / "two", [failed_head(comments=(old,), **past)], runs=[failed], more=more)
+    assert done.returncode == 0, done.stderr
+    edits = [c for c in calls if c.startswith("api -X PATCH repos/owner/repo/issues/comments/4242")]
+    assert len(edits) == 1 and "try 2 of 10" in edits[0] and f"redispatch:{7:040d}:2:" in edits[0]
+    assert not any(c.startswith("pr comment") for c in calls), "one comment: the next try edits it"
+    assert any(c.startswith("workflow run") for c in calls)
 
 
 def test_a_failed_comment_starts_no_review(tmp_path: Path):

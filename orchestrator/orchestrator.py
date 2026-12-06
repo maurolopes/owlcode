@@ -1571,6 +1571,8 @@ OWNER_REASONS = (
     (re.compile(r"GitHub refused to turn on auto-merge"), "auto-merge refused: rerun the job or merge"),
     (re.compile(r"^The reviewer approved PR #\d+\. It changes files that only the owner merges"), "code owner's file: owner-approved or merge"),
     (re.compile(r"^The gates passed on a rerun at .* CODEOWNERS"), "code owner's file, green on a rerun: merge"),
+    (re.compile(r"^The reviewer approved PR #\d+\. Its guard check did not pass"), "guard check not passed: owner-approved or merge"),
+    (re.compile(r"^The gates passed on a rerun at .* guard check did not pass"), "guard check not passed, green on a rerun: merge"),
     (re.compile("^" + re.escape(WORKFLOW_MERGE)), "workflow change: merge it"),
     (re.compile(r"^The gates failed on this approved head"), "failed gates on an approved head: rerun"),
     (re.compile(r"Round \d+ is not reviewed"), "blocked after the last round"),

@@ -138,7 +138,8 @@ owner's call, 2026-11-17). The skills read it there. A new team is a new row of 
   checkout.
 - **Each team has the key of its workspace.** A Linear key reaches one workspace. Every team of this workspace uses `LINEAR_API_KEY` (the owner's call, 2026-11-24); a team of another workspace would have its own variable
   in the table's last column. `.github/linear.py` sends the key of the team that a
-  command names, by its TEAM or by its issue key's prefix, and `LINEAR_API_KEY` for a command that names no team. A
+  command names, by its TEAM or by its issue key's prefix, and `LINEAR_API_KEY` for a command that names no team (`triage-checks` also reads the issues that a Backlog trigger
+  names, with their own team's variable when the environment holds it, and gives no case for a key it cannot read). A
   session of the agents' user gets the key from the agents' keychain (`.workflow/agent_user.py`), and `mise run
   linear:read` gets the read-only key from the owner's login keychain. A skill that reads every team reads each one
   with its key: a team whose key is missing (`linear.py: no VARIABLE in the environment`) is one line in the report,
@@ -635,7 +636,14 @@ What keeps an agent from merging its own work, or from changing the rules that w
   failed in attempt 1 and `report` is its only failed job, GitHub Actions' token reruns the failed jobs of that run, once
   per head, with a comment: the job `review` passed and does not run again, so there is no second review and no new
   round. Otherwise (attempt 2, no such run, another job failed too, or a rerun that did not start within 10 minutes) it
-  writes one comment for the owner, once per head.
+  writes one comment for the owner, once per head. A review can also fail in its job `review` with no verdict (a usage
+  limit of the model: two reviews on 2026-12-06), and then the job `report` writes a failed check `verdict`, which the
+  rules above do not read, and a rerun of the failed jobs does not run `report`. So a ready pull request without `escalated`
+  or `decide`, whose head has a failed check `verdict`, has no review of the reviewer app with a verdict, and whose latest
+  review run failed in its job `review`, gets its review started again by `workflow_dispatch`: at most once in 30 minutes
+  and at most 10 times per head (5 hours: one usage-limit window). The round count does not change. The tries have one
+  comment that the watchdog edits, so its marker is the count. After the 10th failed try it writes one comment for the
+  owner, once per head, and starts no more.
 - **No agent attribution line** (AGENTS.md "Rules"). A commit with one is refused: by the commit-msg hook
   before the push, and by the gates' job `changes`, which fails `python` and `web`, since a pushed commit cannot change. In the loop's own repository (owlcode) that job's step runs `.github/gates-attribution.sh`, which a product does not copy: there the job turns red and fails `python` in its first step (a gate job never skips as a whole), and the ruleset holds the red gate.
   A pull request's text with one is cleaned: the workflow `attribution` runs at the opening and at each edit (a push keeps the text), reads the text again
@@ -1123,6 +1131,15 @@ line `Local review: N findings, F fixed, L left out` in their text: the count th
 (`did not run`, or no line), the round-1 approve share of each group against the baseline of 51% below, and the findings,
 fixed and left out in all, with the findings of each pull request. The owner's prompts and the defects after a merge come
 from no artifact: they are counted by hand.
+
+For the decider (agents/decider.md), `measure` prints five numbers for each team and for all teams, read from the issues'
+comments and labels of the window (a comment's own time counts; the first line of a comment tells its kind): the
+questions that reached the decider (the issues with a `Decider:` line); the answers (the comments that start with
+`Decider's answer`) as a share of those questions; the questions left to the owner (the comments that start with `For the
+owner`); the overturned answers (the issues with `decided` and `overturned`, over the answers); and the time from a
+`Decider:` line to the decider's comment after it, median and p90. The owner's rule, 2026-12-06: the decider's rule is
+checked after 20 answers, and more than 1 overturned answer in 10 narrows it. The skill `queue` lists the answers of the past 7
+days, so the owner reads each one.
 
 The baseline is the analysis of 2026-11-08, on the 272 pull requests created from 2026-10-29 to 2026-11-08 and
 merged: ready mark to merge 16 min median (p90 141 min); ready mark to first verdict 3.3 min; 1.67 verdicts per pull

@@ -55,7 +55,9 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
                                                                each issue's relations read to the last page; the open pull
                                                                requests come from `gh` (each with its last commit); in a
                                                                product, with --repo of a team that is not the loop's, it also
-                                                               lists the issues that name a file of the loop; it only reads
+                                                               lists the issues that name a file of the loop; it also reads the issues that a Backlog
+                                                               trigger names, with that team's key when the environment has it
+                                                               (no case for a key it cannot read); it only reads
     python3 .github/linear.py triage-set KEY [--priority urgent|high|medium|low] [--size XS|S|M|L]
                                                                the priority and size of an issue in Triage; refused in any
                                                                other state (the triage: agents/planner.md)
@@ -64,7 +66,7 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
 
 The API key is in the environment, never a file (AGENTS.md "How to work here": no key in a file on the owner's machine;
 on a runner it is the Actions secret): the variable of the team that the command names, by its TEAM or by its issue
-key's prefix (AGENTS.md "The teams", `TEAM_KEYS`), and LINEAR_API_KEY for a command that names no team. The
+key's prefix (AGENTS.md "The teams", `TEAM_KEYS`), and LINEAR_API_KEY for a command that names no team (`triage-checks` also reads the issues that a Backlog trigger names, with their own team's variable when the environment holds it). The
 product's Area labels come from the file that LINEAR_AREAS_FILE names, when it is set (`read_areas`). One GraphQL endpoint, every reply checked; any failure exits 1 with the reason, so
 a workflow step fails loud. Every connection in a query names its page size (`first`): Linear caps a query's complexity
 at 10000, an unsized connection counts as 50 rows, and nested ones multiply (the first setup run, 2026-10-25). Standard library only (DECISIONS.md "Tooling"). The tests fake `post`, never the network.
@@ -815,8 +817,30 @@ class Linear:
         moves = [str(n["createdAt"]) for n in found.get("history", {}).get("nodes", []) if (n.get("toState") or {}).get("name") == state]
         return max(moves) if moves else None
 
+    def trigger_states(self, team_key: str, issues: Sequence[Mapping[str, Any]],
+                       other: Callable[[str], Linear | None] | None = None) -> dict[str, str]:
+        """The state of each issue that a Backlog trigger names (`backlog_due`) and that is not among the open `issues`:
+        read with `issue`. A key of another team is read by `other(TEAM)`, the client with that team's key, and gives
+        nothing when it returns None (the environment holds no such key); a key that no read finds (`no issue`, `not found`) gives nothing too; any other failure stops the command."""
+        triage = load_triage()
+        open_keys = {str(i["identifier"]).upper() for i in issues}
+        named = dict.fromkeys(k for i in triage.in_state(issues, "Backlog") for k in triage.trigger_keys(i) if k not in open_keys)
+        found: dict[str, str] = {}
+        for key in named:
+            team = key.split("-", 1)[0]
+            client = self if key_variable(team) == key_variable(team_key) else other(team) if other else None
+            if client is None:
+                continue
+            try:
+                found[key] = str(client.issue(key)["state"])
+            except Failed as e:
+                if "no issue" not in str(e) and "not found" not in str(e).casefold():
+                    raise  # a timeout or a refused key is no "no such issue": the report must not read as "no case"
+        return found
+
     def triage_checks(self, team_key: str, pulls: Sequence[Mapping[str, Any]],
-                      loop_file: Callable[[str], bool] | None = None) -> dict[str, Any]:
+                      loop_file: Callable[[str], bool] | None = None,
+                      other: Callable[[str], Linear | None] | None = None) -> dict[str, Any]:
         """The report of .github/triage.py over every open issue of the team, each read in full (`issues`); `closed` is the
         team's completed, canceled and duplicate states (a state Duplicate has the type `duplicate`, which `issues` reads
         as open), so a blocker in any of them is closed, and an issue in one of them is not checked; `canceled` is the
@@ -826,7 +850,8 @@ class Linear:
         closed = [str(s["name"]) for s in states if s.get("type") in ("completed", "canceled", "duplicate")]
         canceled = [str(s["name"]) for s in states if s.get("type") == "canceled"]
         issues = [issue for issue in self.issues(team_key, []) if issue["state"] not in closed]
-        found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file)
+        read = self.trigger_states(team_key, issues, other)
+        found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file, read)
         return found
 
     def triage_set(self, key: str, priority: str | None, size: str | None) -> None:
@@ -1037,6 +1062,7 @@ def run(argv: list[str], post: Post | None = None, environ: Mapping[str, str] | 
         print(key or "")
         return 0
     try:
+        post_given = post is not None
         if post is None:
             post = http_post(api_key(environ if environ is not None else os.environ, command_team(args)))
         api = Linear(post)
@@ -1076,7 +1102,15 @@ def run(argv: list[str], post: Post | None = None, environ: Mapping[str, str] | 
             print(json.dumps(api.issues(args.team.upper(), list(args.state), args.since, list(args.key), args.updated_since), indent=2))
         elif args.command == "triage-checks":
             loop_file = loop_files(Path(__file__).resolve().parents[1], args.repo)
-            print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo), loop_file), indent=2))
+            def other(team: str) -> Linear | None:
+                """The client of another team's key, when the environment holds it; with injected `post`, the same client."""
+                try:
+                    key = api_key(environ if environ is not None else os.environ, team)
+                except Failed:
+                    return None
+                return api if post_given else Linear(http_post(key))
+
+            print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo), loop_file, other), indent=2))
         elif args.command == "triage-set":
             api.triage_set(args.key, args.priority, args.size)
             print("set")

@@ -7,11 +7,11 @@ blocks call main's copy of this file, never the branch's, and tests/test_review_
 and every later step runs `python3 -I /tmp/trusted/review_steps.py COMMAND`. The branch's files are text that the review reads, never code that runs
 beside the reviewer app's token, the model's token or the Linear key. The folder of this file is the trusted
 folder: the facts files (reviews.jsonl, comments.jsonl, runs.jsonl, escalated.json) go there too. The working folder is
-the checkout of the head under review: review/ (pr.json, issue.json, rules/) goes there.
+the checkout of the head under review: review/ (pr.json, issue.json, guarded.txt, rules/) goes there.
 
     trusted      main's copies of the scripts and of the rules (AGENTS.md, DECISIONS.md, agents/) that the review applies
     facts        the merge with main, code or docs, the issue and the round (outputs branch, merge, code, key,
-                 round)
+                 round), and the guarded changes that the reviewer checks (review/guarded.txt)
     label-off    a round removes the labels `escalated` and `decide` from the pull request
     manual       the owner's run by hand with round 1 posts the comment that starts the count again
     past-third   a round past the third gets the owner's four actions and no review
@@ -47,6 +47,7 @@ OUT = subprocess.PIPE
 QUIET = subprocess.DEVNULL
 # the review workflow's file, as the runs API names it in `path`
 WORKFLOW = ".github/workflows/claude-code-review.yml"
+GUARDED = "guarded"  # main's list of the guarded files, beside CODEOWNERS (verdict.py GUARDED)
 
 
 def env(name: str) -> str:
@@ -121,8 +122,13 @@ def trusted() -> int:
     def show(path: str) -> bytes:
         return subprocess.run(["git", "show", f"origin/main:{path}"], stdout=OUT, check=True).stdout
 
-    for name in ("linear.py", "code-changed.sh", "verdict.py"):
+    for name in ("linear.py", "code-changed.sh", "verdict.py", "CODEOWNERS"):
         (HERE / name).write_bytes(show(f".github/{name}"))
+    # main's list of the guarded files, when main has one: with none, nothing is guarded (verdict.py `guarded`)
+    (HERE / GUARDED).unlink(missing_ok=True)
+    main_list = subprocess.run(["git", "show", f"origin/main:.github/{GUARDED}"], stdout=OUT, stderr=QUIET, check=False)
+    if main_list.returncode == 0:
+        (HERE / GUARDED).write_bytes(main_list.stdout)
     # as `rm -rf`: a branch's symlink or file there goes itself, so main's rules never go through it
     rm_rf(Path("review/rules"))
     # -r: a folder's name alone would make `git show` print its tree listing, so its rules would be missing
@@ -166,6 +172,25 @@ def manual_runs(reviewer: str) -> None:
         if read.returncode == 0 and text(read):
             with runs.open("a") as out:
                 out.write(text(read) + "\n")
+
+
+def guarded_fact(pr: str) -> None:
+    """The guarded changes of the pull request, one a line, for the reviewer's guard check (agents/reviewer.md "A guarded
+    file"): main's verdict.py `guarded` with main's CODEOWNERS, main's list and main's AGENTS.md (review/rules/). A failure
+    only warns and leaves the file empty: the merge reads the guarded changes itself, and a guarded change with no entry
+    in the verdict never merges."""
+    path = Path("review/guarded.txt")
+    rm_rf(path)  # a branch's symlink or folder there goes itself, so the fact never goes through it
+    path.write_text("")
+    files = gh("api", repo_api(f"pulls/{pr}/files?per_page=100"), "--paginate", "--jq", ".[]", check=False)
+    found = main_script("verdict.py", "guarded", str(HERE / "CODEOWNERS"), "--agents", "review/rules/AGENTS.md",
+                        stdin=files.stdout or "", check=False) if files.returncode == 0 else None
+    if found is None or found.returncode != 0:
+        say("::warning::the guarded changes could not be read: review/guarded.txt is empty, and a guarded change waits for "
+            "the owner")
+        return
+    path.write_text(found.stdout or "")
+    say(f"guarded changes: {len((found.stdout or '').split())}")
 
 
 def facts() -> int:
@@ -212,6 +237,7 @@ def facts() -> int:
                           "--reviewer", reviewer, "--updater", env("UPDATER"), "--since", left,
                           "--runs", str(HERE / "runs.jsonl"), "--owner", env("OWNER"), "--pr", pr, check=False)
     since = text(counted) if counted.returncode == 0 else left
+    guarded_fact(pr)
     # the round: the reviewer app's earlier verdicts on this pull request since that time
     query = (f'[.[] | select(.user.login == "{reviewer}") | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED")'
              f' | select(.submitted_at > "{since}")] | length')

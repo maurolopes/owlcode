@@ -16,7 +16,7 @@ come from `gh`.
 
 ## Read
 
-Read steps 1 to 4 for each team of AGENTS.md "The teams": TEAM is the team, and REPO its repository (each `gh`
+Read steps 1 to 5 for each team of AGENTS.md "The teams": TEAM is the team, and REPO its repository (each `gh`
 command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in the environment`, which `linear:read` prints too) is one line in the report, and the other teams still show (agents/README.md "The teams").
 
 1. The open pull requests with the label `decide` or `escalated`: `gh pr list -R REPO --state open --label decide --limit
@@ -35,6 +35,10 @@ command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in
 4. For the lines under the table: `python3 .github/linear.py list TEAM --state Triage --since` and `python3
    .github/linear.py list TEAM --state Todo --since`, the second one read for the labels `fast-lane` and `hands-off`. A fast-lane issue has "no run" while it has
    no comment that starts with `Run:` (agents/implementer.md "The run line").
+5. For the list "Decided for you": the issues of the team that changed in the last 7 days, in any state. Read twice, because
+   a read with no `--state` gives only the open issues: `python3 .github/linear.py list TEAM --updated-since 7`, and
+   `python3 .github/linear.py list TEAM --updated-since 7 --state Done --state Canceled` (the issues' comments and labels come
+   with the list). Keep each one that carries the label `decided` and has a comment whose first line starts with `Decider's answer` and is younger than 7 days.
 
 ## The rows
 
@@ -61,7 +65,8 @@ A table with no row is left out. In each table, one row per pull request or issu
 |---|---|---|
 | The issue's comment "The reviewer approved PR #N. It changes files that only the owner merges", and the head's check `verdict` passes | An approve on a code owner's file (the files listed in the comment) | Read the change, then add the label `owner-approved` on GitHub (or merge it there) |
 | The comment "Ready to merge. It changes a workflow file, which the app cannot merge" on the pull request (step 2) | An approved workflow change | Merge it on GitHub |
-| The issue's comment "The gates passed on a rerun at ... changes a file of CODEOWNERS, so it gets no auto-merge" (the workflow `verdict-rerun`) | An approve on a code owner's file, its gates green after a rerun | Merge it on GitHub, or add the label `owner-approved` |
+| The issue's comment "The reviewer approved PR #N. Its guard check did not pass for these files", and the head's check `verdict` passes | An approve on a guarded file whose guard check said `yes` or `unsure`, or gave no answer (each file with the reviewer's reason) | Read the change of those files, then add the label `owner-approved` on GitHub (or merge it there) |
+| The issue's comment "The gates passed on a rerun at ... changes a file of CODEOWNERS, so it gets no auto-merge", or "The gates passed on a rerun at ... Its guard check did not pass" (the workflow `verdict-rerun`) | An approve on a code owner's file, or on a guarded file whose guard check did not pass, its gates green after a rerun | Merge it on GitHub, or add the label `owner-approved` |
 | The issue's comment "GitHub refused to turn on auto-merge" | Auto-merge refused 5 times, or once with an answer that a new try cannot fix (its last answer, quoted) | Rerun the failed job of the workflow and run that the comment names (the review workflow or `verdict-rerun`), or merge on GitHub |
 | The comment that starts "The gates failed on this approved head" (verdict.py `FAILED_GATES`) on the pull request, and the implementer's comment on the issue that the cause is outside the branch | Failed gates on an approved head, not the branch's fault | Rerun the failed job of the `gates` run on GitHub |
 | A review whose verdict is `needs-decision` | The reviewer's question | Answer on the issue, then move it to Todo or Backlog (or Canceled, and close the pull request). When the question is a step of yours before the merge (a reading or a look at the result; a choice only in an issue filed before 2026-11-23) and nothing asks for changes, do the step and add the label `owner-approved` instead: Todo would start a run with nothing to change |
@@ -81,5 +86,22 @@ One line each, per team (the team's key first):
 - `Triage: N issues, the oldest AGE (KEY)`: the owner's `/triage`.
 - `Fast lane with no run: N issues in Todo, the oldest AGE (KEY)`: an Area's session starts them (`/implement`).
 - `hands-off in Todo: N issues (KEY, KEY, ...)`: the owner's own steps.
+
+## Decided for you
+
+After the lines, one list per team, under the heading "Decided for you, past 7 days": the answers that the decider gave in
+place of the owner (agents/decider.md), so the owner reads each one with no search. A list with no row is left out. One
+row for each issue of step 5, the newest answer first:
+
+| Key | Title | The answer | State |
+|---|---|---|---|
+| [ABC-12](https://linear.app/acme/issue/ABC-12) | The page keeps its filter | Decider's answer, 2026-12-06: option 2. | In Review |
+
+- **Key** as a link (AGENTS.md "Links in a reply to the owner").
+- **The answer**: the first line of the newest `Decider's answer` comment, as written.
+- **State**: the issue's state now, with `overturned` after it when the issue carries that label.
+
+Under the list, one line: `To overturn an answer, write a comment on the issue and add the label overturned.` The owner
+checks the decider's rule from these answers: `/measure` counts them (agents/README.md "What to measure").
 
 Then stop. The owner acts on GitHub and in Linear; a second `/queue` shows what is left.

@@ -317,3 +317,92 @@ def test_an_unknown_refusal_of_auto_merge_escalates_at_once(tmp_path):
                           [merge_files("app/x.py"), (MERGE, answer, 1), ("--json state --jq .state", "MERGED\n", 0), *view],
                           {".github/linear.py": FAKE_LINEAR}, more)
     assert run.returncode == 1 and ADD_LABEL in calls and "linear state ABC-9 Escalated" not in calls
+
+
+# OWL-124: a guarded file merges on the reviewer's guard check; the owner's files wait whatever the verdict says
+
+START = "tools/start.py"  # no file of CODEOWNERS: only the list guards it
+LISTED = {".github/guarded": "/tools/ guarded\n"}  # a list of guarded files beside CODEOWNERS
+UNSURE_TEXT = ("The reviewer approved PR #7. Its guard check did not pass for these files: tools/start.py (unsure: the new "
+               "command's input is not checked). The owner merges it, or adds the label owner-approved.\n")
+
+
+def guarded_approve(guards: list[dict] | None) -> str:
+    """reviews.jsonl as the check step wrote it: the reviewer app's approve, with `guards` when given."""
+    data: dict = {"pull_request": 7, "commit": HEAD, "round": 1, "verdict": "approve", "summary": "ok", "findings": []}
+    if guards is not None:
+        data["guards"] = guards
+    return json.dumps({"user": {"login": "maurolopes-reviewer[bot]"}, "state": "APPROVED", "submitted_at": "2026-12-06T11:00:00Z",
+                       "body": f"Summary.\n\n```json\n{json.dumps(data)}\n```\n", "html_url": "u"}) + "\n"
+
+
+def guarded_merge(tmp_path: Path, name: str, guards: list[dict] | None, more: dict[str, str] | None = None):
+    view = [("--json state", "OPEN\n", 0), ("--json autoMergeRequest", "true\n", 0), ("--json headRefName", "abc-124-x\n", 0),
+            ("--json title", "A title\n", 0), ("--json headRefOid", HEAD + "\n", 0)]
+    files = {".github/linear.py": FAKE_LINEAR, **LISTED, **({"reviews.jsonl": guarded_approve(guards)} if guards is not None else {})}
+    return run_step(tmp_path, "report", REPORT_MERGE, [merge_files(name), *view], files,
+                    {"LINEAR_API_KEY": "key", "HEAD": HEAD, "TRIES": "1", "WAIT": "0", **(more or {})})
+
+
+def test_a_guarded_file_gets_auto_merge_only_when_its_guard_check_says_no(tmp_path):
+    """The rows of the issue: a pull request that changes only a guarded file gets auto-merge with `weakens: no`;
+    it waits with `unsure`, with `yes` and with no entry (a missing reviews file too), with the comment that names the file
+    and the reviewer's reason; the owner's label lifts the wait."""
+    no = [{"file": START, "weakens": "no", "reason": "a new flag only"}]
+    run, calls = guarded_merge(tmp_path / "no", START, no)
+    assert run.returncode == 0 and MERGE in calls and ADD_LABEL not in calls, run.stdout + run.stderr
+    assert "--disable-auto" not in " ".join(calls) and "the guard check passed" in run.stdout
+    for case, guards in (("unsure", [{"file": START, "weakens": "unsure", "reason": "the new command's input is not checked."}]),
+                         ("yes", [{"file": START, "weakens": "yes", "reason": "it drops a hook"}]),
+                         ("missing", [{"file": "other.py", "weakens": "no", "reason": "x"}]), ("no-guards", None)):
+        run, calls = guarded_merge(tmp_path / case, START, guards)
+        assert run.returncode == 0 and MERGE not in calls and ADD_LABEL in calls, (case, run.stdout + run.stderr)
+        assert "pr merge 7 -R owner/repo --disable-auto" in calls, "an earlier auto-merge goes off"
+        assert [c for c in calls if c.startswith("linear ")][-1] == "linear state ABC-9 Escalated", case
+    assert (tmp_path / "unsure" / "work" / "owner.md").read_text() == UNSURE_TEXT
+    assert "(yes: it drops a hook)" in (tmp_path / "yes" / "work" / "owner.md").read_text()
+    assert f"{START} (no entry: the verdict has no guard check for it)" in (tmp_path / "missing" / "work" / "owner.md").read_text()
+    run, calls = guarded_merge(tmp_path / "lift", START, [], {"OWNER_APPROVED": "true"})
+    assert run.returncode == 0 and MERGE in calls and ADD_LABEL not in calls, "the owner's label lifts the wait"
+    assert f"auto-merge also for these files ({START})" in run.stdout
+
+
+def test_an_owners_file_waits_whatever_the_guard_check_says(tmp_path):
+    """A pull request that changes .github/verdict.py waits for the owner also when the verdict says `weakens: no` for
+    it: the guard's own files are no guarded files."""
+    run, calls = guarded_merge(tmp_path / "owner", ".github/verdict.py", [{"file": ".github/verdict.py", "weakens": "no", "reason": "x"}])
+    assert run.returncode == 0 and MERGE not in calls and ADD_LABEL in calls, run.stdout + run.stderr
+    text = (tmp_path / "owner" / "work" / "owner.md").read_text()
+    assert text.startswith("The reviewer approved PR #7. It changes files that only the owner merges") and "- .github/verdict.py\n" in text
+    assert "guard check" not in text
+
+
+def test_the_step_before_the_check_turns_off_auto_merge_for_a_guarded_file(tmp_path):
+    """`early` reads no verdict: a guarded change turns an earlier auto-merge off, and the merge step turns it on again
+    when the guard check passed. A free file leaves it on."""
+    from tests.test_ci import EARLY
+    view = [("--json autoMergeRequest", "true\n", 0), ("--json headRefOid", HEAD + "\n", 0)]
+    run, calls = run_step(tmp_path / "guarded", "report", EARLY, [merge_files(START), *view], LISTED, {"HEAD": HEAD})
+    assert run.returncode == 0 and "pr merge 7 -R owner/repo --disable-auto" in calls, run.stdout + run.stderr
+    run, calls = run_step(tmp_path / "free", "report", EARLY, [merge_files("app/x.py"), *view], LISTED, {"HEAD": HEAD})
+    assert run.returncode == 0 and "pr merge 7 -R owner/repo --disable-auto" not in calls
+
+
+def test_an_owners_file_and_a_guarded_file_wait_in_one_comment(tmp_path):
+    """Both cases at once: the comment lists the owner's files, then the guarded file with the reviewer's reason."""
+    both = ("pulls/7/files", "".join(json.dumps({"filename": name, "status": "modified", "patch": "+a"}) + "\n"
+                                     for name in (".github/verdict.py", START)), 0)
+    view = [("--json state", "OPEN\n", 0), ("--json autoMergeRequest", "false\n", 0), ("--json headRefName", "abc-124-x\n", 0),
+            ("--json title", "A title\n", 0)]
+    guards = [{"file": START, "weakens": "yes", "reason": "it drops a hook"}]
+    files = {".github/linear.py": FAKE_LINEAR, **LISTED, "reviews.jsonl": guarded_approve(guards)}
+    run, calls = run_step(tmp_path, "report", REPORT_MERGE, [both, *view], files, {"LINEAR_API_KEY": "key", "HEAD": HEAD})
+    assert run.returncode == 0 and MERGE not in calls and ADD_LABEL in calls, run.stdout + run.stderr
+    text = (tmp_path / "work" / "owner.md").read_text()
+    assert "- .github/verdict.py\n" in text and f"- {START}" not in text
+    assert f"Its guard check did not pass for these files: {START} (yes: it drops a hook)." in text
+    # the guard check passed, and the owner's file still waits: no notice that says auto-merge
+    ok = [{"file": START, "weakens": "no", "reason": "a flag"}]
+    run, calls = run_step(tmp_path / "passed", "report", REPORT_MERGE, [both, *view],
+                          {**files, "reviews.jsonl": guarded_approve(ok)}, {"LINEAR_API_KEY": "key", "HEAD": HEAD})
+    assert run.returncode == 0 and MERGE not in calls and "the guard check passed" not in run.stdout, run.stdout

@@ -4495,6 +4495,11 @@ def test_what_waits_on_the_owner_and_why() -> None:
     for said, reason in (("The gates passed on a rerun at abc1234, so the check verdict passes again with the same approve. PR #7 changes a "
                           "file of CODEOWNERS, so it gets no auto-merge", "code owner's file, green on a rerun: merge"),
                          ("The gates failed on this approved head abc1234.", "failed gates on an approved head: rerun"),
+                         # OWL-124: a guarded file whose guard check did not pass, after the review and after a rerun
+                         ("The reviewer approved PR #7. Its guard check did not pass for these files: .workflow/start.py (unsure: "
+                          "x). The owner merges it, or adds the label owner-approved.", "guard check not passed: owner-approved or merge"),
+                         ("The gates passed on a rerun at abc1234, so the check verdict passes again with the same approve. Its guard "
+                          "check did not pass for these files: mise.toml (yes: x).", "guard check not passed, green on a rerun: merge"),
                          (orch.ESCALATION + " (changes requested), and no session took it", "no session took the fix")):
         assert status(open_pr(), "Escalated", comments=((said, ago(2)),)) == ("waits on the owner", reason)
     blocked = "**Round 4 is not reviewed: three rounds is the maximum.** The issue waits for you in Decide."
