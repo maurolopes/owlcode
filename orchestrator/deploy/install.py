@@ -1418,7 +1418,7 @@ def service_user_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
 def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
     """The installed copy's `orchestrator.py --check` as the agents' user, through the installed `agent_user.py run` (the
     keys of the service), then the install's own properties, each product's agents' user (`project_lines`), the keys
-    in that user's keychain (`key_lines`), the reach of the orchestrator's own app (`app_lines`) and, for the orchestrator's own user, its boot job
+    in that user's keychain (`key_lines`), the reach of the orchestrator's own app (`app_lines`; a failed lock probe of the service's keychain gives one FAIL line and no app check, OWL-119) and, for the orchestrator's own user, its boot job
     (`boot_lines`) and what a session would leave there (`service_user_lines`). The exit code is 1 when either part fails."""
     require_owner(svc, run)
     # `agent_user.py run` unlocks a locked keychain, which asks for a password on a terminal that the check has captured:
