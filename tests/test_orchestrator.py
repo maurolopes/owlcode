@@ -7514,6 +7514,29 @@ def test_a_halt_sends_its_begin_and_its_end_and_the_owners_pause_sends_none() ->
     notifier.halt_step(None, True, T0 + 14 * 60)
     assert [text for _, text, _ in commands] == ["halted: the keychain of acme-orch is locked: run owlcode check\n",
                                                  "resumed: the halt cleared after 12 min\n"]
+    notifier.halt_step("the host is down", False, T0 + 20 * 60)  # a halt, then the owner's pause that replaces it, then the pause ends
+    notifier.halt_step("paused by the owner", True, T0 + 21 * 60)
+    notifier.halt_step(None, False, T0 + 22 * 60)
+    assert [text for _, text, _ in commands][2:] == ["halted: the host is down\n"], "no false `resumed` after the pause"
+
+
+def test_main_wires_the_notice_the_check_line_and_the_test_command(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    path = config_with(tmp_path)
+    path.write_text(path.read_text().replace("\nsession_host", '\nnotify_command = "/Users/me/bin/notify"\nsession_host', 1))
+    log = tmp_path / "log"
+    assert orch.main(["--config", str(path), "--once", "--dry-run", "--log", str(log)], reads_of([escalated_issue()], []), host=FakeHost()) == 0
+    assert "notify (dry run): ABC-9 waits on you: a question on the issue" in log.read_text()
+    said: list[str] = []
+    cfg = orch.load_config(path)
+    probes = orch.Probes(environ={"LINEAR_API_KEY": "x"}, linear=lambda: None, github=lambda: None, log=lambda: "", sessions=list,
+                         installed=lambda: (None, []), state=lambda: None, run_started=lambda key: None)
+    orch.run_check(cfg, probes, said.append)
+    assert "ok   notify: the command is set" in said
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(orch, "notify_one", lambda command, line, run: sent.append((command, line)))
+    assert orch.main(["--config", str(path), "--notify-test"]) == 0
+    assert sent == [("/Users/me/bin/notify", orch.NOTIFY_TEST_LINE)] and "notify: the command took the test line" in capsys.readouterr().out
 
 
 def test_the_daily_line_goes_out_once_a_day_from_nine_and_only_when_something_waits(monkeypatch: pytest.MonkeyPatch) -> None:

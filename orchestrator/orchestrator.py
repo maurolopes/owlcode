@@ -5543,6 +5543,7 @@ class Notifier:
     def halt_step(self, text: str | None, owner_held: bool, now: float) -> None:
         """The halt's begin and end. The owner's own pause and a switch of the daemon that the owner asked for are no event."""
         if owner_held:
+            self.halted_at = None  # the pause replaced the halt: its end is no `resumed` line, and a halt that comes back sends a new one
             return
         if text and self.halted_at is None:
             self.halted_at = now
