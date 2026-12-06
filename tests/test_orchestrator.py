@@ -1289,9 +1289,14 @@ def test_its_own_run_line_does_not_hold_the_retry_of_an_unclaimed_start(tmp_path
     clock.now += 121
     assert runner.start_round([own], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
     assert len(host.starts) == 2 and host.starts[0][1] != host.starts[1][1]  # each start has its own token
-    # After a restart the process knows no token of its own: its earlier start waits like another's, for the window at most.
+    # After a restart the process keeps no table of tokens, but a token that ends with its host's name is its own: no wait.
     restarted = orch.Runner(runner.cfg, FakeHost(), FakeWrites().writes(), clock)
-    assert restarted.start_round([own], [], dry=False) == ["ABC-635 waits: started elsewhere at 10:00 UTC, not claimed yet"]
+    assert restarted.start_round([own], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    # Another host's token is another orchestrator's: it waits for the window.
+    restarted = orch.Runner(runner.cfg, FakeHost(), FakeWrites().writes(), clock)
+    restarted.host_name = "other-mac"
+    foreign = todo_with(run_comment(writes.done[-1][2].replace(f"-{runner.host_name}", "-mini"), clock.now))
+    assert restarted.start_round([foreign], [], dry=False) == ["ABC-635 waits: started elsewhere at 10:02 UTC, not claimed yet"]
 
 
 def test_a_failed_run_line_write_starts_as_before_and_writes_the_token_later(tmp_path: Path) -> None:
@@ -2184,11 +2189,10 @@ def test_a_start_that_never_claims_is_tried_once_more_then_waits(tmp_path: Path)
     assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
     host.ended.add("s2")
     clock.now += 121
-    waits = ["ABC-635 waits: started twice and never claimed: read its last session; to start it again, run "
-             "`owlcode restart` or move it out of Todo and back"]
-    assert runner.start_round(todo, [], dry=False) == waits
+    noted = ["ABC-635: no session claimed it after 2 starts: noted on the issue"]
+    assert runner.start_round(todo, [], dry=False) == noted
     clock.now += 3600
-    assert runner.start_round(todo, [], dry=False) == waits
+    assert runner.start_round(todo, [], dry=False) == []  # the note is written once, and no third start comes
     assert len(host.starts) == 2
     # once claimed (In Progress), the count goes; back in Todo later, it starts again
     runner.start_round([issue("ABC-635", state="In Progress", area="docs")], [], dry=False)
@@ -2674,6 +2678,183 @@ def test_the_plan_groups_the_waits_in_one_queue_per_area(tmp_path: Path) -> None
         "yours         ABC-9 #9 not clear: read the issue"]
 
 
+def ended_space(label: str, status: str = "done") -> dict[str, Any]:
+    return {"workspace_id": "w-" + label, "label": label, "agent_status": status}
+
+
+def test_an_agent_that_the_list_shows_at_rest_before_its_claim_is_tried_again_in_the_next_round(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path)
+    todo = [issue("ABC-635", area="docs")]
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    clock.now += 10
+    host.spaces = [ended_space("ABC-635 ·", "working")]
+    assert runner.start_round(todo, [], dry=False) == []  # a working agent keeps the wait of today
+    host.spaces = []
+    assert runner.start_round(todo, [], dry=False) == []  # an agent that the list does not show keeps it too
+    host.spaces = [ended_space("ABC-635 ·", "done")]  # in error or closed, before the claim
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert [label for label, _, _ in host.starts] == ["ABC-635 ·", "ABC-635 · #2"]
+    # The new start is a session that the list does not show as at rest: an older session at rest does not end it.
+    host.spaces = [ended_space("ABC-635 ·", "done"), ended_space("ABC-635 · #2", "working")]
+    assert runner.start_round(todo, [], dry=False) == [] and len(host.starts) == 2
+
+
+def test_an_ended_start_holds_no_slot_for_its_own_retry(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path, max_runs=1)
+    todo = [issue("ABC-635", area="docs")]
+    runner.start_round(todo, [], dry=False)
+    clock.now += 10
+    host.spaces = [ended_space("ABC-635 ·")]
+    assert runner.held(todo, [], frozenset()) == {"ABC-635": "started 1 min ago, not claimed yet"}
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+
+
+def test_the_second_miss_writes_one_note_with_the_last_error_line_and_no_third_start(tmp_path: Path) -> None:
+    runner, host, writes, clock = runner_of(tmp_path)
+    host.tail = lambda session: "booting\n[System Error] Not logged in.\nthe prompt text\n"  # type: ignore[method-assign]
+    todo = [issue("ABC-635", area="docs")]
+    for label in ("ABC-635 ·", "ABC-635 · #2"):
+        runner.start_round(todo, [], dry=False)
+        clock.now += 10
+        host.spaces = [ended_space(label)]
+    assert runner.start_round(todo, [], dry=False) == ["ABC-635: no session claimed it after 2 starts: noted on the issue"]
+    notes = [body for kind, _, body in writes.done if kind == "comment" and body.startswith("No session")]
+    assert notes == ["No session claimed this issue after 2 starts. The last agent's error: [System Error] Not logged in. "
+                     "Run owlcode check, then move the issue to Todo again."]
+    for _ in range(2):
+        clock.now += 600
+        assert runner.start_round(todo, [], dry=False) == []
+    assert len(host.starts) == 2 and len([w for w in writes.done if w[2].startswith("No session")]) == 1
+    # a failed write is tried again in the next round, and a dry run writes nothing
+    other, _, other_writes, _ = runner_of(tmp_path)
+    other.tries["ABC-635"] = 2
+    other_writes.fail = True
+    assert other.start_round(todo, [], dry=False) == ["the note on ABC-635 failed: RuntimeError"]
+    assert other.start_round(todo, [], dry=False) == []
+    other_writes.fail = False
+    assert other.start_round(todo, [], dry=True) == []
+    assert not other_writes.done
+    assert other.start_round(todo, [], dry=False) == ["ABC-635: no session claimed it after 2 starts: noted on the issue"]
+
+
+def test_an_error_line_holds_no_key_and_no_prompt() -> None:
+    assert orch.error_line("a\nError: Not logged in\nplease do the task") == "Error: Not logged in"
+    assert orch.error_line("error: bad key lin_api_0123456789abcdefghijklmnopqrstuv") == ""
+    assert orch.error_line("the prompt only") == ""
+    assert orch.no_claim_note(2, "") == ("No session claimed this issue after 2 starts. The last agent left no error line. "
+                                          "Run owlcode check, then move the issue to Todo again.")
+
+
+def start_comment(at: float, token: str) -> dict[str, str]:
+    return {"created": stamp(at), "body": f"Run: claude-sonnet-5-5, effort medium (start {token})"}
+
+
+def test_a_restart_keeps_the_count_of_starts_from_the_issue_s_run_lines(tmp_path: Path) -> None:
+    clock = Clock()
+    host, writes = FakeHost(), FakeWrites()
+    stay = clock.now - 7200
+    lines = [start_comment(clock.now - 900, "20261102T094500Z-mini"), start_comment(clock.now - 600, "20261102T095000Z-mini")]
+    todo = [dict(issue("ABC-635", area="docs"), comments=lines)]
+    entered_calls: list[tuple[str, str]] = []
+
+    def entered(key: str, state: str) -> float | None:
+        entered_calls.append((key, state))
+        return stay
+
+    restarted = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)  # no table of starts
+    restarted.host_name = "mini"
+    decided = restarted.start_decide(todo, [], dry=False, entered=entered)
+    assert host.starts == [] and decided.unclaimed == ("ABC-635",)
+    assert [w[2] for w in writes.done] == ["No session claimed this issue after 2 starts. The last agent left no error line. "
+                                            "Run owlcode check, then move the issue to Todo again."]
+    restarted.start_decide(todo, [], dry=False, entered=entered)
+    assert len(writes.done) == 1 and entered_calls == [("ABC-635", "Todo")]  # the note once, the history read once a stay
+    # a note newer than the last start is on the issue: a second restart writes none
+    noted = [dict(todo[0], comments=[*lines, {"created": stamp(clock.now - 300), "body": writes.done[0][2]}])]
+    again = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
+    again.start_decide(noted, [], dry=False, entered=entered)
+    assert len(writes.done) == 1 and host.starts == []
+    # the starts of an earlier stay in Todo do not count: the owner moved the issue to Todo after them
+    fresh = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
+    assert fresh.start_decide(todo, [], dry=False, entered=lambda key, state: clock.now - 100).unclaimed == ()
+    assert [label for label, _, _ in host.starts] == ["ABC-635 ·"]
+
+
+def test_the_round_retries_an_ended_start_and_notes_its_error_line_when_the_host_shows_it_not_alive(tmp_path: Path) -> None:
+    """`Runner.plan` runs `fix_events` first, which drops each start that is not running from `live`: Paseo's `alive` is false for an
+    agent in error, so the ended start must be found in its own table."""
+    runner, host, writes, clock = runner_of(tmp_path)
+    host.tail = lambda session: "[System Error] Not logged in\n"  # type: ignore[method-assign]
+    todo = [issue("ABC-635", area="docs")]
+    kinds = lambda events: [e.kind for e in events]  # noqa: E731
+    assert kinds(runner.plan(todo, [], dry=False)[1]) == ["started"]
+    for n, label in enumerate(("ABC-635 ·", "ABC-635 · #2"), start=1):
+        clock.now += 10
+        host.ended.add(f"s{n}")  # not alive, and the list shows it at rest
+        host.spaces = [ended_space(label)]
+        events = runner.plan(todo, [], dry=False)[1]
+        assert kinds(events) == (["started"] if n == 1 else ["no_claim"])
+    notes = [body for kind, _, body in writes.done if kind == "comment" and body.startswith("No session")]
+    assert notes == ["No session claimed this issue after 2 starts. The last agent's error: [System Error] Not logged in. "
+                     "Run owlcode check, then move the issue to Todo again."] and len(host.starts) == 2
+
+
+def test_the_start_of_a_setup_failure_is_no_try_in_the_count_from_the_run_lines(tmp_path: Path) -> None:
+    runner, host, _, clock = runner_of(tmp_path)
+    todo = [issue("ABC-635", area="docs")]
+    runner.start_round(todo, [], dry=False)
+    host.failed_sessions.add("s1")  # the agent is in error before its claim: a halt, and its try is not counted
+    clock.now += 10
+    runner.setup_failure_events(todo)
+    assert runner.halt.cause and runner.discounted == {"ABC-635": 1}
+    lines = [start_comment(clock.now - 600, "20261102T095000Z-mini"), start_comment(clock.now - 300, "20261102T095500Z-mini")]
+    made_in_todo = lambda key, state: None  # noqa: E731  (no move led to Todo: every line counts)
+    assert runner.start_count(dict(todo[0], comments=lines), made_in_todo) == 1 and runner.start_count(todo[0]) == 0
+    assert runner.start_count(dict(todo[0], comments=lines[:1])) == 0
+
+
+def test_a_failed_history_read_and_a_failed_tail_leave_the_count_and_the_note_standing(tmp_path: Path) -> None:
+    clock = Clock()
+    host, writes = FakeHost(), FakeWrites()
+    lines = [start_comment(clock.now - 900, "20261102T094500Z-mini"), start_comment(clock.now - 600, "20261102T095000Z-mini")]
+    todo = dict(issue("ABC-635", area="docs"), comments=lines)
+    runner = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
+    reads: list[str] = []
+
+    def broken(key: str, state: str) -> float | None:
+        reads.append(key)
+        raise RuntimeError("Linear did not answer")
+
+    # a failed read counts only this process's own starts: the lines may be of earlier stays
+    assert runner.start_count(todo, broken) == 0 and runner.start_count(todo, broken) == 0 and reads == ["ABC-635"]  # an hour of backoff
+    clock.now += 3601
+    assert runner.start_count(todo, lambda key, state: clock.now - 10) == 0  # read again after the hour
+    # a start that the list finds only by its workspace id, and a tail that cannot be read
+    host.tail = lambda session: (_ for _ in ()).throw(RuntimeError("no pane"))  # type: ignore[method-assign]
+    other = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
+    other.start_round([issue("ABC-7", area="docs")], [], dry=False)
+    host.spaces = [{"workspace_id": "s1", "label": "unrelated", "agent_status": "done"}]
+    assert other.start_round([issue("ABC-7", area="docs")], [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium)"]
+    assert other.errors == {"ABC-7": ""}
+
+
+def test_a_label_that_two_workspaces_hold_does_not_end_a_fresh_start(tmp_path: Path) -> None:
+    """A restart numbers the labels again: an older workspace at rest with the label of the new start is no sign for it."""
+    runner, host, _, clock = runner_of(tmp_path)
+    todo = [issue("ABC-635", area="docs")]
+    runner.start_round(todo, [], dry=False)
+    clock.now += 10
+    host.spaces = [ended_space("ABC-635 ·"), dict(ended_space("ABC-635 ·"), workspace_id="other")]
+    assert runner.start_round(todo, [], dry=False) == [] and len(host.starts) == 1
+
+
+def test_a_host_name_that_the_token_changes_is_still_the_service_s_own() -> None:
+    runner = orch.Runner(CFG, FakeHost(), None, Clock())
+    runner.host_name = "mac_mini"
+    assert runner.own_token(orch.start_token(T0, "mac_mini")) and orch.start_token(T0, "mac_mini").endswith("-mac-mini")
+    assert not runner.own_token(orch.start_token(T0, "other-mac_mini"))
+
+
 def test_the_plan_names_a_wait_for_a_slot_and_a_start_never_claimed(tmp_path: Path) -> None:
     runner, host, _, clock = runner_of(tmp_path, max_runs=1)
     todo = [issue("ABC-635", area="docs"), issue("ABC-645", priority="low", area="frontend")]
@@ -2682,9 +2863,8 @@ def test_the_plan_names_a_wait_for_a_slot_and_a_start_never_claimed(tmp_path: Pa
         host.ended.add(f"s{len(host.starts)}")
         clock.now += 121
     plan, _ = runner.plan(todo, [], dry=True)
-    assert plan["other_waits"][0] == {"key": "ABC-635", "reason": "started twice and never claimed: read its last session; to "
-                                                                  "start it again, run `owlcode restart` or move it "
-                                                                  "out of Todo and back"}
+    assert {"key": "ABC-635", "pr": None, "reason": "no session claimed it after 2 starts"} in plan["yours"]
+    assert "ABC-635" not in [w["key"] for w in plan["other_waits"]]
     # a wait for a slot: in its Area's queue (the round's line has the count), or in the other waits with no Area
     issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-635", area="docs"), issue("ABC-636", area="docs")]
     plan, _ = plan_of(tmp_path, issues, [], max_runs=1)
