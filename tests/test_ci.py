@@ -181,8 +181,8 @@ def test_each_step_of_the_review_job_calls_the_command_that_does_its_work():
 
 
 def test_the_review_reads_mains_rules_never_the_branchs():
-    """Agents/README.md, implementer.md, planner.md and DECISIONS.md merge on the verdict, so the review applies
-    main's copies of its rules. The job's first step takes main's review_steps.py, and only that file, from origin/main, then
+    """Agents/README.md, implementer.md, implementer-cases.md, planner.md and DECISIONS.md merge on the verdict, so
+    the review applies main's copies of its rules. The job's first step takes main's review_steps.py, and only that file, from origin/main, then
     runs its command `trusted`, which writes main's rules to review/rules/ and empties that folder first (the behaviour is
     held by test_review_steps.py); the prompt names the copies."""
     job = yaml.safe_load(REVIEW.read_text())["jobs"]["review"]

@@ -268,7 +268,7 @@ def test_the_guards_are_the_owners_and_the_workflows_prose_merges_on_the_verdict
     grant tools or declare hooks; the skill's other files merge on the verdict. A new file in
     agents/, .claude/, .agents/ or .pi/ stays the owner's, except one under .agents/skills/ that is not a `SKILL.md`."""
     rules = verdict.read_owners((REAL_REPO / ".github" / "CODEOWNERS").read_text())
-    prose = ["agents/README.md", "agents/implementer.md", "agents/planner.md", "DECISIONS.md"]
+    prose = ["agents/README.md", "agents/implementer.md", "agents/implementer-cases.md", "agents/planner.md", "DECISIONS.md"]
     assert verdict.owned(rules, prose) == [], "the verdict merges these"
     guards = ["agents/reviewer.md", "agents/verdict.schema.json", "agents/new.md", ".claude/settings.json",
               ".claude/hooks/adapter.py", ".agents/guards/kill_by_pid.py", ".claude/new.json", ".agents/new.md", ".claude/skills/issue/SKILL.md",
