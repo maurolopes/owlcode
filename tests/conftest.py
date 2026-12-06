@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 import time_machine
 
+pytest_plugins = ["pytest_workers"]  # .workflow/pytest_workers.py: the workers follow the machine's load (OWL-137)
+
 REAL_REPO = Path(__file__).resolve().parents[1]
 
 
