@@ -200,7 +200,8 @@ states"). Then stop. The next run starts from the answer.
 **A refused tool call is a question for the owner.** The harness can refuse a tool call: a permission rule, a
 classifier, a sandbox. When the run cannot do the same step another way inside the rules, the refusal is a case of this
 section. Never end the turn with a question in the session, and never work around the refusal (another tool, a changed
-command, a copy of the file, a setting). Write one comment on the issue with the refused command, the harness's reason
+command, a copy of the file, a setting). The fallbacks of "While you work" (git outside the sandbox when SSH fails,
+the REST call when `gh pr create` fails) are for a call that failed, not for one that the harness refused. Write one comment on the issue with the refused command, the harness's reason
 as it gave it, the options (for example: the owner allows the command, the owner does the step) and your
 recommendation. Move the issue to Escalated, add the label `escalated` to the pull request when there is one, and stop.
 (A session that ended its turn on a refusal left the issue In Progress, and the queue did not show it as a wait on the
