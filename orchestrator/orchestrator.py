@@ -5997,18 +5997,22 @@ def slots_elsewhere(teams: Sequence[Team], me: Team) -> Callable[[], int]:
     whose rounds fail keeps an old plan, and that plan once held all the other team's slots for 21 hours (2026-12-04). A key of
     another team holds a slot while a session of it is busy, or idle for less than `IDLE_SLOT_SECONDS`, as `Runner.held` counts
     for its own team; its issue holds none when that team's last good round saw it in a state that is neither In Progress nor
-    Todo (a run in review). Also each key that team's runner started less than `claim_grace_seconds` ago and that still runs, and its late
+    Todo (a run in review). A host that lists no session, or a list that could not be read, keeps the older count: each issue of the
+    other team that its last good round saw in In Progress. Also each key that team's runner started less than `claim_grace_seconds` ago and that still runs, and its late
     launch (`confirmed_slot`). A dry round starts nothing, so a `would_start` or `would_start_fix` of the plan takes a slot as a real
     start does (a key counts once)."""
     def count() -> int:
         runner = me.runner
         now = runner.clock()
         working = runner.rest.working(now)
+        blind = not getattr(runner.host, "reports_status", True) or not runner.rest.ok  # no list to tell the slots from: the older count
         held: set[str] = set()
         for other in teams:
             if other is me:
                 continue
             o, cfg = other.runner, other.cfg
+            if blind:
+                held |= {k for k, state in o.states.items() if state == cfg.in_progress}
             held |= {k for k in working if k.rpartition("-")[0] == cfg.team and o.states.get(k, cfg.in_progress) in (cfg.in_progress, cfg.todo)}
             held |= {k for k, at in o.last_start.items() if now - at < cfg.claim_grace_seconds and k in o.live}
             if o.confirmed_slot:

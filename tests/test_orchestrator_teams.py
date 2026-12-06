@@ -756,3 +756,22 @@ def test_the_check_leaves_the_folder_of_another_user_to_owlcode_check(tmp_path: 
     ok: Callable[[], object] = lambda: None  # noqa: E731 (a one-line stub)
     orch.run_check(config(tmp_path, ""), replace(probes, linear=ok, github=ok, others=(("XYZ", ok, ok, ""),)), lines.append)
     assert not [line for line in lines if "XYZ: run_cwd" in line]
+
+
+def test_a_host_that_lists_no_session_keeps_each_in_progress_issue_of_the_other_team_as_a_slot(tmp_path: Path) -> None:
+    """OWL-134: a plain process lists nothing, so the count of the other team is the older one: each issue in In Progress."""
+    cfg = dataclasses.replace(config(tmp_path), max_runs=3, dry_run=False)
+    plain = orch.ProcessHost(tmp_path / "logs")
+    hosts = orch.Hosts("process", plain, {}.__getitem__, None)
+    assert plain.reports_status is False and hosts.reports_status is False  # the wrapper follows the host in force
+    teams = teams_of(cfg, hosts, {"ABC": [issue("ABC-1", "In Progress"), issue("ABC-2", "In Review")], "XYZ": []}, clock=lambda: 1_000_000.0)
+    orch.round_all(teams, dry=True)
+    assert teams[1].runner.elsewhere() == 1  # ABC-1, though no session shows; ABC-2 waits for its review
+    assert teams[0].runner.held(teams[0].reads.issues(), []) == {"ABC-1": "In Progress"}
+    host = Host()  # a host that lists its sessions: the same issue holds nothing without a session
+    teams = teams_of(cfg, host, {"ABC": [issue("ABC-1", "In Progress")], "XYZ": []}, clock=lambda: 1_000_000.0)
+    orch.round_all(teams, dry=True)
+    assert teams[1].runner.elsewhere() == 0
+    host.workspaces = lambda: (_ for _ in ()).throw(RuntimeError("no list"))  # type: ignore[method-assign]
+    orch.round_all(teams, dry=True)
+    assert teams[1].runner.elsewhere() == 1  # no list this round: the older count
