@@ -128,6 +128,10 @@ intricate_label = "intricate"
 # `credential` (optional) says what `key_check` looks for: `keychain` (the default) or `sign-in`, for a profile that
 # runs on a sign-in that its harness keeps and renews itself: pi's `/login` writes the agents' user's auth.json, and
 # `agent_user.py pi-signin` shows that the entry is there without reading a token.
+# `decide` (optional): the decider's cell (agents/decider.md), in the shape of the other cells. For each stay of an issue in
+# Decide, the orchestrator writes `Decider: MODEL, effort EFFORT (start TOKEN)` on the issue, then starts one session with
+# the harness's `decide_prompt`; it holds no slot of max_runs. A profile with no `decide` starts no decider. `owlcode install`
+# never adds this key to an installed profile: the owner adds it by hand, then runs `owlcode restart`.
 # `review_model` and `review_effort`: the local review's model and effort level. Use catalog model IDs in
 # all four cells and `review_model`. The orchestrator adds pi's provider prefix for runs. `agent_user.py` adds it for
 # local reviews, and `agent_user.py user` writes pi's custom provider entries. The GitHub reviewer stays the fixed
@@ -141,6 +145,7 @@ judgment = ["claude-opus-5-5", "medium"]       # `needs-judgment` only
 both = ["claude-opus-5-5", "high"]             # both labels
 review_model = "claude-sonnet-5-5"             # the local review's model, other than the runs'
 review_effort = "high"
+decide = ["claude-opus-5-5", "high"]              # the decider's model and effort level, for an issue in Decide
 key_check = "/usr/bin/security find-generic-password -a agents -s agents-agent.claude-token /Users/agents/Library/Keychains/agent.keychain-db"
 permission_mode = "auto"                       # Anthropic's own API: Claude Code's safety check runs, so each action is approved by it
 harness = "claude"
@@ -200,6 +205,8 @@ harness = "pi"
 
 # One table for each harness that a profile names, all of them checked at the start. `skill_prompt`: the text
 # that starts the skill `implement` in the harness. The orchestrator fills {key} and {token} and quotes the result.
+# `decide_prompt` (optional, with both {key} and {token}): the text that starts the skill `decide`; a profile's `decide`
+# cell needs it in the table of the harness that runs the cell. `owlcode install` sets it to this file's value.
 # `stop_patterns`: [pattern, cause] pairs, each pattern a regular expression matched without regard to case against the
 # last `[System Error]` line of a Paseo agent's log: a match stops the starts, the wakes and the escalations.
 # The orchestrator then gives the stopped session one wake, "Retry", unless the pair carries false as its third
@@ -211,6 +218,7 @@ harness = "pi"
 # fails safe.
 [harnesses.claude]
 skill_prompt = "/implement {key} start {token}"
+decide_prompt = "/decide {key} start {token}"
 stop_patterns = [['invalid api key', 'an invalid API key', true], ['usage limit|limit reached|hit your limit|\bresets\b', 'the usage limit', false]]
 
 # pi, measured 2026-11-21 at pi 1.5.2 and Paseo 0.16.2 against a scripted OpenAI-compatible server on 127.0.0.1
@@ -230,6 +238,7 @@ stop_patterns = [['invalid api key', 'an invalid API key', true], ['usage limit|
 # pair comes before the 429 status that a 429 line may carry.
 [harnesses.pi]
 skill_prompt = "/skill:implement {key} start {token}"
+decide_prompt = "/skill:decide {key} start {token}"
 stop_patterns = [['^\s*401\b|unauthorized', 'an invalid API key', true], ['^\s*402\b|add usage credits|insufficient_quota', 'no credit left on the provider', false], ["usage_limit_reached|usage_not_included|hit your chatgpt usage limit", "the ChatGPT plan's limit (the owner's own use of ChatGPT shares it)", false], ['^\s*429\b|rate_limit_exceeded', 'the rate or usage limit', true], ['^\s*5\d\d\b|internal server error', 'a server error', true], ["oauth refresh failed", "the harness's sign-in (the owner signs pi in again)", false]]
 
 [linear]
