@@ -2563,7 +2563,7 @@ def test_a_project_s_user_clones_and_trusts_its_repository_only_and_asks_for_its
     assert [cli, "daemon", "set-password"] in sh.calls, "Paseo's own hidden prompt"
     assert any("takes the new password at its next start" in n for n in notes)
     said = capsys.readouterr().out
-    assert "The keys of team ABC (acme/product) only" in said and "a Linear key limited to the team ABC" in said
+    assert "The keys of team ABC (acme/product) only" in said and "a Linear key limited to the team ABC and the loop's team" in said
     sh = FakeSh({**keys, **pins(home), get: (0, json.dumps({"path": "daemon.auth.password", "set": True, "value": "[redacted]"}))})
     notes = agent.user(sh, NoAsk(), home, "acme-agent", replace=False)
     assert [cli, "daemon", "set-password"] not in sh.calls and not any("password" in n for n in notes), "set already"
