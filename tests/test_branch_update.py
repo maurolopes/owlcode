@@ -132,8 +132,8 @@ def test_a_head_without_a_successful_verdict_never_takes_the_updates():
     stuck = pull(1, auto="2026-10-28T08:00:00Z", verdict=None)
     assert update.choose(reply(stuck, pull(2))) == f"update 2 {2:040d}"
     assert update.choose(reply(pull(1, auto="2026-10-28T08:00:00Z", verdict="FAILURE"), pull(2))) == f"update 2 {2:040d}"
-    assert update.choose(reply(pull(1, checks=None))) == f"update 1 {1:040d} lost", "no check at all: OWL-160's case, see below"
-    assert update.choose(reply(pull(1, app="github-actions"))) == f"update 1 {1:040d} lost", \
+    assert update.choose(reply(pull(1, checks=None, auto=None))) == f"update 1 {1:040d} lost", "no check at all: OWL-160's case, see below"
+    assert update.choose(reply(pull(1, app="github-actions", auto=None))) == f"update 1 {1:040d} lost", \
         "a workflow job named verdict is not the reviewer's check"
     assert update.choose(reply(pull(1, app="maurolopes-reviewer"))) == f"update 1 {1:040d}", "a name GraphQL shows"
 
@@ -611,10 +611,31 @@ def test_a_ready_pull_request_that_conflicts_and_has_no_verdict_is_sent_back_aft
     assert update.choose(reply(lost(2)), {2}) == "", "tried already"
     assert update.choose(reply(lost(3, labels=("escalated",)))) == f"update 3 {3:040d} escalated", "the label goes off"
     assert update.choose(reply(lost(2, mergeable="UNKNOWN"))) == "pending 2", "GitHub has not computed it yet"
+    assert update.choose(reply(lost(4, checks="FAILURE"))) == f"update 4 {4:040d} lost", "its gates never ran: the conflict is the news"
+    assert update.choose(reply(pull(5, verdict=None))) == f"update 5 {5:040d}", "an auto-merge to turn off is the plain pick"
 
 
 def test_a_pull_request_that_is_no_lost_case_is_left_alone():
     ran = pull(6, auto=None, verdict="FAILURE")  # a review ran: its own rules apply
-    for left in (lost(1, draft=True), lost(2, behind=0), lost(3, labels=("decide",)), lost(4, checks="FAILURE"),
+    for left in (lost(1, draft=True), lost(2, behind=0), lost(3, labels=("decide",)),
                  lost(5) | {"headRef": None}, ran, lost(7) | {"isCrossRepository": True}):
         assert update.choose(reply(left)) == "", left["number"]
+
+
+def test_a_lost_pull_request_with_a_conflict_gets_the_comment_and_the_issue_moves_with_no_auto_merge_or_label_call(tmp_path: Path):
+    conflict = ("pulls/3/update-branch", '{"message":"merge conflict between base and head","status":"422"}', 1)
+    view = [("pr view 3 -R owner/repo --json headRefName", "abc-1233-x\n", 0), ("pr view 3 -R owner/repo --json title", "A title\n", 0)]
+    files = {".github/linear.py": FAKE_LINEAR}
+    run, calls = run_update(tmp_path / "plain", [conflict, *view, ("issues/3/comments", "", 0)], reply(lost(3)),
+                            more={"LINEAR_API_KEY": "key"}, files=files)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert updates(calls) == ["repos/owner/repo/pulls/3/update-branch"] and "update 3 " + f"{3:040d} lost" in run.stdout
+    comments = [c for c in calls if c.startswith("pr comment 3")]
+    assert len(comments) == 1 and "Auto-merge is off" not in comments[0]
+    assert comments[0].split("--body ", 1)[1].startswith(verdict.CONFLICT)
+    assert not any("--disable-auto" in c or "-X DELETE" in c for c in calls), "no auto-merge and no label to turn off"
+    assert any(c.startswith("pr view 3") and "headRefName" in c for c in calls), "the issue's move reads the branch"
+    run, calls = run_update(tmp_path / "label", [conflict, *view, ("issues/3/comments", "", 0)],
+                            reply(lost(3, labels=("escalated",))), more={"LINEAR_API_KEY": "key"}, files=files)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "api -X DELETE repos/owner/repo/issues/3/labels/escalated" in calls and not any("--disable-auto" in c for c in calls)

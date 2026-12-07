@@ -35,7 +35,7 @@ requests again after a wait, up to a fixed number of reads (a run 4 s after a me
 and the next run came only at the next merge, so a conflict waited with no sign). The oldest auto-merge goes first. After it, an approved pull request
 that waits for the owner's merge (the label `escalated`, no auto-merge, a successful `verdict`, since it changes a
 code owner's file) is checked the same way, the oldest first. Last comes a ready pull request whose head has no check
-`verdict` at all (OWL-160): GitHub runs no `pull_request` workflow for a pull request that conflicts with its base, so a
+`verdict` at all (OWL-160; its gates never ran, so failed checks do not matter): GitHub runs no `pull_request` workflow for a pull request that conflicts with its base, so a
 ready mark that came after a conflict gets no gates and no review, and nothing else sends it back. It is picked in
 the order of its number, when `mergeable` is CONFLICTING; a pull request with the label `decide` waits on the owner and is left
 out. The review watchdog starts this workflow for the case that no merge starts (`review_watchdog.py`). The pick is a request for GitHub's merge of main, which GitHub
@@ -199,7 +199,7 @@ def choose(reply: dict[str, Any], skip: Collection[int] = ()) -> str:
     # a ready pull request whose conflict came before its review: GitHub runs no workflow for it, so it has no gates, no
     # review and no check `verdict` (OWL-160). It waits for no merge, so a conflict sends it back too. `decide` waits on the owner
     lost = [p for p in pulls if not p["isDraft"] and bool(p.get("headRef")) and p["number"] not in skip and not has_verdict(p)
-            and not labelled(p, "decide") and checks(p) not in FAILED]
+            and not labelled(p, "decide")]
     stale = [p for p in queue if conflicting(p)]
     if stale:
         first = min(stale, key=lambda p: (p["autoMergeRequest"]["enabledAt"], p["number"]))
@@ -209,7 +209,8 @@ def choose(reply: dict[str, Any], skip: Collection[int] = ()) -> str:
         return f"update {first['number']} {first['headRefOid']} escalated"
     if mine := [p for p in lost if conflicting(p)]:
         first = min(mine, key=lambda p: p["number"])
-        return f"update {first['number']} {first['headRefOid']} " + ("escalated" if escalated(first) else "lost")
+        word = "" if first.get("autoMergeRequest") else "escalated" if escalated(first) else "lost"  # what there is to turn off
+        return f"update {first['number']} {first['headRefOid']} {word}".rstrip()
     if waiting := sorted(p["number"] for p in queue + owners + lost if unknown(p)):
         return "pending " + " ".join(map(str, waiting))
     return ""
