@@ -622,7 +622,8 @@ What keeps an agent from merging its own work, or from changing the rules that w
   starts no pass; a concurrency group keeps one pass at a time). GitHub runs the cron far less often than it says:
   2.7 runs a day, with gaps of 5 to 26 hours, measured 2026-11-22 to 2026-12-06 (the owner's call, 2026-12-06). The run
   ends bring the pass within minutes, and the waits below stay, so an early pass does nothing for a young head: a pass that
-  starts on a run end then sleeps until the wait of the first head that waits (15 minutes at most) and makes one more pass
+  starts on a run end then sleeps until the wait of the first head that waits (15 minutes at most; 30 minutes for the next
+  try of a review that failed, OWL-155, the owner's call, 2026-12-07) and makes one more pass
   (OWL-148, the owner's call, 2026-12-06). A normal head has its check, so most passes sleep 0; the cron passes never sleep.
   `rerun-gates` waits once the same way for a `gates` run that failed with no job less than 5 minutes ago. It acts on a pull request that is not a draft, whose head has no check `verdict` and no queued or running
   review, 15 minutes or more after its last ready mark or push. When the owner approved that head on GitHub and the label

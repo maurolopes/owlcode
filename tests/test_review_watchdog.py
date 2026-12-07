@@ -570,6 +570,32 @@ def test_a_head_whose_action_is_due_now_is_not_waited_for():
     assert waits(pull(7), pull(8, pushed=FRESH)) == 5, "head 7 has its action now: only head 8 waits"
 
 
+def test_the_next_try_of_a_failed_review_is_waited_for_up_to_30_minutes_and_nothing_else_is():
+    """OWL-155: the tries come 30 minutes apart, so the sleep that stops at 15 minutes left the next try to the cron."""
+    failed = run(7, status="completed", conclusion="failure")
+    review_failed = {"1": jobs("review", "report")}
+
+    def wait(when: str, **kwargs: object) -> int | None:
+        found = watchdog.review_wait([failed_head(comments=(retry(3, when),))], [failed], NOW, OWNER, BOT, review_failed, **kwargs)  # type: ignore[arg-type]
+        return None if found is None else int(found.total_seconds() // 60)
+    assert wait("2026-11-05T11:50:00+00:00") == 20, "the last try was 10 minutes ago: 20 more, past the 15 of WAIT"
+    assert wait("2026-11-05T11:31:00+00:00") == 1
+    assert wait("2026-11-05T11:20:00+00:00") is None, "its try is due now: the first pass made it"
+    assert wait("2026-11-05T11:50:00+00:00", retry_limit=watchdog.WAIT) is None, "the old limit"
+    retried = failed_head(comments=(retry(3, "2026-11-05T11:50:00+00:00"),))
+    soon = watchdog.review_wait([retried, pull(8, pushed=FRESH)], [failed], NOW, OWNER, BOT, review_failed)
+    assert soon == timedelta(minutes=5), "the soonest: the young head's own wait"
+    assert watchdog.review_wait([pull(8, pushed=FRESH)], [], NOW, OWNER, BOT, None, limit=timedelta(minutes=3)) is None, \
+        "an action that is no `redispatch` keeps the limit of WAIT"
+
+
+def test_the_workflow_s_timeout_covers_the_longest_sleep_and_the_gates_step():
+    """OWL-155: the review sleep reaches RETRY_EVERY, then the gates step may sleep RETRY_WAIT."""
+    job = yaml.safe_load(WATCHDOG.read_text())["jobs"]["watch"]
+    needed = (watchdog.RETRY_EVERY + watchdog.RETRY_WAIT).total_seconds() / 60
+    assert job["timeout-minutes"] >= needed + 2, "two minutes for the reads, the comments and the starts"
+
+
 class FakeGh:
     """gh as `watch` and `rerun-gates` call it: the replies by a part of the arguments, each call logged."""
 
