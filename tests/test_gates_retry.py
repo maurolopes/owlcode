@@ -50,9 +50,9 @@ def test_a_gate_job_that_failed_because_changes_did_not_pass_is_judged_by_the_ch
     gate = job("python", "failure", ("The job changes did not pass",))
     checkout = job("changes", "failure", ("Run actions/checkout@" + "a" * 40,))
     assert decide({"jobs": [checkout, gate, job("web", "failure", ("The job changes did not pass",))]}) == "rerun"
-    assert decide({"jobs": [job("changes", "failure", ("Diff against main",)), gate]}).startswith("keep: job changes failed in the step")
-    assert decide({"jobs": [job("changes", "failure"), gate]}).startswith("keep: job changes failed with no failed step")
-    assert decide({"jobs": [job("changes", "success"), gate]}).startswith("keep: a gate job failed because the job changes")
+    assert decide({"jobs": [gate, job("changes", "failure", ("Diff against main",))]}) == "keep: job changes failed in the step 'Diff against main', which is not a setup step"
+    assert decide({"jobs": [gate, job("changes", "failure")]}) == "keep: job changes failed with no failed step"
+    assert decide({"jobs": [gate, job("changes", "success")]}).startswith("keep: a gate job failed because the job changes")
     assert decide({"jobs": [checkout, gate, job("web", "failure", ("Run npm ci",))]}).startswith("keep"), "a failed gate keeps the run"
 
 

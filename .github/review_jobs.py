@@ -325,7 +325,7 @@ def posted() -> int:
     if second and os.environ.get("CHECK"):  # this run writes no verdict, so its check ends here, never in progress for ever
         gh("api", "-X", "PATCH", f"{checks_api()}/{env('CHECK')}", "-f", "status=completed", "-f", "conclusion=failure",
            "-f", "output[title]=A second review of this head", "-f", "output[summary]=Another review of this commit was posted "
-           "since this run started, so this run writes no verdict. The other review's run writes its own.", stdout=subprocess.DEVNULL)
+           "since this run started, so this run writes no verdict.", stdout=subprocess.DEVNULL)
     output(second="true" if second else "false")  # after the PATCH: a failed one leaves no `second`, so the verdict is written
     return 0
 

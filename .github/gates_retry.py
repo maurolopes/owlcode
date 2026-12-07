@@ -11,7 +11,8 @@
 
 A setup step fetches something from outside (an action, the mise binary, a package from apt, a cache): when GitHub or a
 mirror fails there, the branch is not at fault, and a second try mostly passes (three runs failed on 2026-11-08 at the step
-of `jdx/mise-action`). A failed gate is never rerun, but for one case: a red test stays red until a person looks, a failed
+of `jdx/mise-action`). A gate job that failed in the step "The job changes did not pass" is judged by the job `changes`: its failed setup step
+(the checkout) reruns, any other failed step keeps (OWL-99). A failed gate is never rerun, but for one case: a red test stays red until a person looks, a failed
 step that this list does not name keeps its job red, and so does a failed job with no failed step (a cancelled or lost
 runner). `uv sync` and `npm ci` are not setup steps here: a lock that does not match fails them for good. The workflow
 reruns once (attempt 1 only), so a second failure is the owner's, as before. A run with no job is GitHub's own failure

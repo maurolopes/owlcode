@@ -596,7 +596,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   approve a pull request (the repository setting is off). It does rerun failed jobs: the workflow `gates-retry` (the owner's call,
   2026-11-08) reruns the failed jobs of a `gates` run with that token (`actions: write`, no app key), only from main's copy and its
   rule `.github/gates_retry.py`, only in attempt 1, and only when every failed job failed in a setup step (a download: the mise binary,
-  an action, apt, a cache) or is `web` (or a shard of it) failed in the browser suite with no test failed after its retry (a flaky test,
+  an action, apt, a cache; a gate job that failed in the step "The job changes did not pass" counts by the job `changes`: its failed setup step reruns, any other keeps, OWL-99) or is `web` (or a shard of it) failed in the browser suite with no test failed after its retry (a flaky test,
   a test that did not run, an error outside any test; the flake's issue is the record), or the whole run when GitHub failed it
   at startup with no job. Any other failed gate is never rerun, and a second failure is the owner's. Neither app can read Bitwarden or reach the server.
 - **The git hooks** stay the guard on every clone (no commit on main, no push to it, the fast checks before a push).
