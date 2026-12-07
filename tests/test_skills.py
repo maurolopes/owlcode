@@ -101,7 +101,7 @@ def test_the_triage_and_the_skills_read_each_teams_own_pull_requests():
 def test_an_issue_a_product_files_in_the_loops_team_names_no_product_in_each_place():
     """OWL-95: the rule's sentence is the same in the three documents and the skill `issue`."""
     sentence = "names no product: no product key, no product word, no product path. Its first line is `From: a product's run, DATE`"
-    for path in ("agents/README.md", "agents/implementer.md", "agents/planner.md", ".agents/skills/issue/SKILL.md"):
+    for path in ("agents/README.md", "agents/implementer-cases.md", "agents/planner.md", ".agents/skills/issue/SKILL.md"):
         text = " ".join((REAL_REPO / path).read_text().split())
         assert sentence in text, f"{path} lacks the rule for an issue that a product's run files in the loop's team"
 
@@ -110,19 +110,20 @@ def test_a_product_issue_that_waits_for_a_loop_issue_gets_no_relation_in_each_pl
     """OWL-98: the loop's issue holds no relation; the product's issue waits with a trigger line in Backlog."""
     sentence = "holds no relation to the product's issue and no comment about it"
     trigger = "`Take it when: the loop bump that contains LOOP-ISSUE-URL merges`"
-    for path in ("agents/README.md", "agents/implementer.md", "agents/planner.md", ".agents/skills/issue/SKILL.md"):
+    for path in ("agents/README.md", "agents/implementer-cases.md", "agents/planner.md", ".agents/skills/issue/SKILL.md"):
         text = " ".join((REAL_REPO / path).read_text().split())
         assert sentence in text and trigger in text, f"{path} lacks the no-relation rule for a product's issue"
 
 
-def test_the_readme_has_the_product_side_comment_for_loop_work_that_is_not_waited_for():
-    """OWL-110: for loop work that the product's issue does not wait for, the product's issue records the key."""
+def test_each_place_has_the_product_side_comment_for_loop_work_that_is_not_waited_for():
+    """OWL-110, OWL-116: for loop work that the product's issue does not wait for, the product's issue records the key."""
     sentence = (
         "For loop work that the product's issue does not wait for, the run puts the loop issue's key "
         "in one comment on its own product issue"
     )
-    text = " ".join((REAL_REPO / "agents/README.md").read_text().split())
-    assert sentence in text
+    for path in ("agents/README.md", "agents/implementer-cases.md", "agents/planner.md", ".agents/skills/issue/SKILL.md"):
+        text = " ".join((REAL_REPO / path).read_text().split())
+        assert sentence in text, f"{path} lacks the product-side comment for loop work that is not waited for"
 
 
 def test_the_found_in_line_names_the_loop_team_exception():
@@ -135,8 +136,46 @@ def test_the_found_in_line_names_the_loop_team_exception():
 
 def test_the_no_link_steps_of_a_product_issue_are_held():
     """OWL-98: the implementer's steps and the README's words for a product's issue that needs a loop change first."""
-    implementer = " ".join((REAL_REPO / "agents/implementer.md").read_text().split())
+    implementer = " ".join((REAL_REPO / "agents/implementer-cases.md").read_text().split())
     assert "link no issues" in implementer and "`state KEY Backlog`" in implementer
     assert '`trigger KEY --when "the loop bump that contains LOOP-ISSUE-URL merges"`' in implementer
     readme = " ".join((REAL_REPO / "agents/README.md").read_text().split())
     assert "but with no blocked-by link" in readme
+
+
+def test_the_decide_skill_is_linked_and_points_to_the_deciders_brief():
+    """OWL-121: `/decide KEY` is the owner's way into agents/decider.md, and `/decide KEY start TOKEN` the orchestrator's."""
+    assert (SHARED / "decide" / "SKILL.md").is_file()
+    assert (CLAUDE / "decide").is_symlink() and (CLAUDE / "decide").readlink().as_posix() == "../../.agents/skills/decide"
+    text = " ".join((SHARED / "decide" / "SKILL.md").read_text().split())
+    assert "agents/decider.md" in text and "/decide KEY start TOKEN" in text
+    cited = set(re.findall(r'agents/decider\.md "([^"]+)"', text))
+    headings = set(re.findall(r"^#+ (.+)$", (REAL_REPO / "agents" / "decider.md").read_text(), re.MULTILINE))
+    assert cited and cited <= headings, cited - headings
+
+
+# The owner's calls of 2026-12-06 (DECISIONS.md "The decider answers an open choice that passes three tests"): the
+# three tests, and the choices that the decider never answers. A brief that drops one answers a choice the owner keeps.
+DECIDER_TESTS = ("**In scope:**", "**Can be reversed:**", "**A named basis:**")
+DECIDER_NEVER = ("a guard, a permission or a secret", "money, a paid service or an owner's limit",
+                 "a cancel, or a cut or a growth of the scope", "words that a user reads, or legal words",
+                 "production or the owner's data", "a change to an entry of DECISIONS.md", "an issue with `hands-off`",
+                 "never add or remove the label `owner-approved`", "never grant a permission",
+                 "never tell a run to work around a refused tool call")
+# The first lines of the decider's three comments, in the words of the issue's "Done when"
+DECIDER_LINES = ("Decider: MODEL, effort EFFORT", "Decider's answer, 2026-12-06: option 2.",
+                 "For the owner, 2026-12-06: I recommend option 1.")
+
+
+def test_the_deciders_brief_names_each_test_each_owners_call_and_each_first_line():
+    brief = (REAL_REPO / "agents" / "decider.md").read_text()
+    flat = " ".join(brief.split())  # an item can wrap over two lines
+    for words in (*DECIDER_TESTS, *DECIDER_NEVER):
+        assert words in flat, f"agents/decider.md does not name {words!r}"
+    lines = [line.strip() for line in brief.splitlines()]
+    for line in DECIDER_LINES:
+        assert line in lines, f"agents/decider.md has no line {line!r}"
+    never = flat.split("## What you never answer", 1)[1].split("## ", 1)[0]
+    assert all(words in never for words in DECIDER_NEVER), "the list is in its own section"
+    assert "`needs-decision` that asks for a step of the owner before the merge" in never and "is not a choice" in never, \
+        "an owner's check before the merge stays the owner's (PR #55, R1-1)"

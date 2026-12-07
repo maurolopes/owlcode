@@ -281,6 +281,23 @@ def test_a_list_fails_when_one_endpoint_does_not_answer() -> None:
         host.workspaces()
 
 
+def test_the_other_team_s_slots_count_from_the_list_of_every_endpoint(tmp_path: Path) -> None:
+    """OWL-134: `slots_elsewhere` reads the sessions that the round's list shows, at each endpoint, never another team's last plan."""
+    a = Daemon([{**AGENTS[0], "status": "running"}])
+    b = Daemon([{**AGENTS[0], "id": "agent-0101", "name": "XYZ-3 ·", "status": "running"},
+                {**AGENTS[0], "id": "agent-0102", "name": "XYZ-4 ·", "status": "error"}])
+    stops = [("429|rate limit", "the rate or usage limit", True)]
+    host_a = orch.PaseoHost(a, stops, endpoint=orch.Endpoint(HOST_A, "abc-pw"), password=Keychain())
+    host_b = orch.PaseoHost(b, stops, endpoint=orch.Endpoint(HOST_B, "xyz-pw"), password=Keychain())
+    host = orch.PaseoEndpoints({"ABC": host_a, "XYZ": host_b}, host_a)
+    cfg = config(tmp_path, extra=XYZ)
+    teams = [orch.Team(c, orch.Reads(lambda: [], lambda: []), orch.Runner(c, host, None, lambda: 1_000_000.0)) for c in orch.team_configs(cfg)]
+    teams[0].runner.start_decide([], [], dry=True)  # one list read of both endpoints
+    teams[1].runner.start_decide([], [], dry=True)
+    assert orch.slots_elsewhere(teams, teams[0])() == 1  # XYZ-3 works at endpoint B; XYZ-4 ended in error
+    assert orch.slots_elsewhere(teams, teams[1])() == 1  # ABC-7 works at endpoint A
+
+
 def test_make_host_gives_one_host_for_each_endpoint(tmp_path: Path) -> None:
     keychain = Keychain()
     cfg = config(tmp_path, extra=XYZ + f'paseo_host = "{HOST_B}"\npaseo_password_item = "xyz-pw"\n'
@@ -488,3 +505,60 @@ def test_a_product_that_leaves_an_endpoint_that_another_product_still_names_keep
     assert "workspace archive" in local.verbs() and new.calls == []
     # a key that no list shows still goes to its team's endpoint, as before
     assert hosts.wake("ABC-8", "x") is False and "ls" in new.verbs()
+
+
+def test_the_check_compares_each_product_s_daemon_with_the_app(tmp_path: Path) -> None:
+    cfg = config(tmp_path, f'paseo_host = "{HOST_A}"\nagent_user = "acme-abc"\n',
+                 XYZ.replace('run_cwd = "~/product-two"', f'run_cwd = "/Users/acme-xyz/product-two"\nagent_user = "acme-xyz"\npaseo_host = "{HOST_B}"'))
+    versions = {HOST_A: "0.17.4", HOST_B: "0.19.1"}
+    cfgs = orch.team_configs(cfg)
+    got = orch.check_daemon_versions(cfgs, lambda e: f"{versions[e.host]}\n", lambda: "0.19.1\n")
+    assert got == [
+        (orch.WARN, "ABC: Paseo daemon 0.17.4 is older than the app 0.19.1: when it runs no agent, run sudo -iu acme-abc paseo "
+                    "daemon stop, then sudo -iu acme-abc /usr/bin/python3 -I agent_user.py paseo-daemon"),
+        (orch.OK, "XYZ: Paseo daemon 0.19.1, the app 0.19.1")]
+
+    def broken(endpoint: Any) -> str:
+        raise RuntimeError("no answer")
+    assert orch.check_daemon_versions(cfgs, broken, lambda: "0.19.1") == [], "an unreadable daemon gives no line here"
+    assert orch.check_daemon_versions(cfgs, lambda e: "0.17.4", lambda: "") == [], "an unreadable app gives no line"
+    assert orch.check_daemon_versions(cfgs, lambda e: "0.19.1", lambda: "0.9.2") == [
+        (orch.OK, "ABC: Paseo daemon 0.19.1, the app 0.9.2"), (orch.OK, "XYZ: Paseo daemon 0.19.1, the app 0.9.2")]
+    herdr = config(tmp_path, f'paseo_host = "{HOST_A}"\nagent_user = "acme-abc"\n', host="herdr")
+    assert orch.check_daemon_versions(orch.team_configs(herdr), lambda e: "1.0.0", lambda: "1.0.0") == [], "herdr has no Paseo daemon"
+
+
+def test_the_version_probes_call_paseo(tmp_path: Path) -> None:
+    calls: list[tuple[list[str], Any]] = []
+
+    def run(argv: Any, env: Any = None) -> Any:
+        calls.append((list(argv), env))
+        return orch.subprocess.CompletedProcess(argv, answer["code"], answer["out"], "")
+    answer: dict[str, Any] = {"code": 0, "out": '{"localDaemon": "running", "daemonVersion": "0.17.4"}'}
+    endpoint = orch.Endpoint(host=HOST_A, password_item="abc-pw")
+    assert orch.ask_daemon_version(endpoint, run, lambda item: "secret") == "0.17.4"
+    assert calls[0] == (["paseo", "--host", HOST_A, "daemon", "status", "--json"], {orch.PASSWORD_VARIABLE: "secret"})
+    answer["out"] = '{"localDaemon": "stopped"}'
+    assert orch.ask_daemon_version(endpoint, run, lambda item: "secret") == ""
+    answer["code"] = 1
+    with pytest.raises(RuntimeError):
+        orch.ask_daemon_version(endpoint, run, lambda item: "secret")
+    answer.update(code=0, out="0.19.1\n")
+    assert orch.ask_app_version(run) == "0.19.1\n" and calls[-1][0] == ["paseo", "--version"]
+    answer["code"] = 1
+    assert orch.ask_app_version(run) == ""
+
+
+def test_run_check_prints_the_daemon_version_lines(tmp_path: Path) -> None:
+    lines: list[str] = []
+    ok: Callable[[], object] = lambda: None  # noqa: E731 (a one-line stub)
+    versions = {HOST_A: "0.17.4", HOST_B: "0.19.1"}
+    probes = orch.Probes(environ={"LINEAR_API_KEY": "x"}, linear=ok, github=ok, log=lambda: "", sessions=lambda: [],
+                         installed=lambda: (None, []), state=lambda: None, run_started=lambda key: None,
+                         paseo_profile=lambda: ("claude",), paseo_endpoint=ok_probe,
+                         paseo_daemon_version=lambda e: versions[e.host], paseo_app_version=lambda: "0.19.1")
+    extra = XYZ.replace('run_cwd = "~/product-two"', f'run_cwd = "/Users/acme-xyz/product-two"\nagent_user = "acme-xyz"\npaseo_host = "{HOST_B}"')
+    orch.run_check(config(tmp_path, f'paseo_host = "{HOST_A}"\nagent_user = "acme-abc"\n', extra), probes, lines.append)
+    assert ("WARN ABC: Paseo daemon 0.17.4 is older than the app 0.19.1: when it runs no agent, run sudo -iu acme-abc paseo "
+            "daemon stop, then sudo -iu acme-abc /usr/bin/python3 -I agent_user.py paseo-daemon") in lines
+    assert "ok   XYZ: Paseo daemon 0.19.1, the app 0.19.1" in lines

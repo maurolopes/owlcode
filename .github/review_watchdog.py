@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """The review watchdog, for the workflow review-watchdog.yml (agents/README.md "The guards"): a pull request that is
 ready for review, but whose head got no check `verdict`, waits for ever, since only the review workflow writes that check
-and the ruleset `main` requires it. Every 15 minutes the watchdog finds such a pull request and starts its review again, or
+and the ruleset `main` requires it. On its cron and on the end of each run of the gates and of the review, the watchdog finds such a pull request and starts its review again, or
 says what it waits for.
 
     python3 .github/review_watchdog.py query
         the GraphQL query that reads the open pull requests into main (for `gh api graphql -f query=...`)
     python3 .github/review_watchdog.py failed-reviews PULLS RUNS
         the id of each review run whose jobs `choose` reads, one a line: the latest run of each open pull request, when it
-        failed in attempt 1 (see "A report that failed" below)
+        failed in attempt 1 (see "A report that failed" below), or in any attempt when the head has a failed check `verdict` and
+        no passed one (see "A review that failed")
     python3 .github/review_watchdog.py choose PULLS RUNS --now TIME --owner LOGIN --bot LOGIN [--jobs JOBS]
         what to do, one JSON object a line, from the query's reply in the file PULLS and the review workflow's latest runs
         in RUNS (the runs API's reply): {"pr": N, "head": SHA, "action": ACTION, "marker": TEXT, "run": ID}, ACTION one of
-        `approve-note`, `dispatch`, `second-miss`, `rerun-report`, `report-miss` (`run`: the review run, for
-        `rerun-report` only). JOBS maps the id of each run that `failed-reviews` printed to the jobs API's reply for it.
+        `approve-note`, `dispatch`, `second-miss`, `rerun-report`, `report-miss`, `redispatch`, `review-miss` (`run`: the
+        review run, for `rerun-report` only; `try` and `comment`: the count of this try and the id of the comment to edit, 0
+        for none, for `redispatch` only). JOBS maps the id of each run that `failed-reviews` printed to the jobs API's reply for it.
         MARKER goes into the comment, so the next run repeats nothing
     python3 .github/review_watchdog.py stalled-gates PULLS GATES --now TIME
         the id of each `gates` run to check for a failure at startup, one a line, from the query's reply in PULLS and the
@@ -45,6 +47,17 @@ or the push of its head, is 15 minutes old or more (WAIT). Then, in this order:
    per head (`dispatch`). When that run left no check either, WAIT after its comment, one comment for the owner
    (`second-miss`), once per head, and no more dispatches.
 
+A second pass. A pass that starts on the end of a run (`GITHUB_EVENT_NAME` is `workflow_run`) comes before the waits
+for that head pass, and the cron comes hours later in a quiet repository (OWL-148: the owner's call, 2026-12-06).
+So after its own pass, `watch` asks `choose` the same question for each later minute, up to WAIT (up to RETRY_EVERY for a
+`redispatch`, the next try of a review that failed: OWL-155, the owner's call, 2026-12-07), and takes the first minute that
+brings an action that is new (`review_wait`). When there is one, it sleeps that long and makes one more
+pass: it reads everything again, so what the first pass wrote is in its state. A normal head has its check "Under
+review" or its verdict, so most passes sleep 0. `rerun-gates` does the same for a `gates` run that failed less than
+RETRY_WAIT ago and has no job (`gates_wait`). The cron passes never sleep. The workflow's `timeout-minutes` covers both
+sleeps (RETRY_EVERY at most, then RETRY_WAIT). The concurrency group keeps one pass at a time: a start during a sleep waits as the one pending run, and
+that run reads every pull request.
+
 A report that failed. The review can post its approve or its request for changes and then fail in its job
 `report`, which completes the check: on 2026-11-16 that job of a review failed in its checkout,
 the head kept the check "Under review" in progress, and the pull request waited 4.7 hours with nobody told. So before the
@@ -61,13 +74,26 @@ store. A run of the
 review workflow that names no pull request (a run by hand before the workflow had a run-name) holds every dispatch of this run:
 it may be one of these pull requests' reviews, and a second review would count a round.
 
+A review that failed. The review can fail in its job `review` with no verdict, as at the model's usage limit: on 2026-12-06
+two reviews did, the job `report` wrote a failed check `verdict`, and the pull request waited, since a rerun of the failed
+jobs does not run `report` and the steps above need a head with no check. So a head that has a failed check `verdict` (and
+no passed one) and no review of BOT with a verdict, whose latest review run failed with the job `review` not passed
+(failed, skipped because the job `start` failed, or absent after a startup failure), in any attempt, is a candidate when
+the pull request is ready, has no `escalated` or `decide` label and no review runs for it.
+The review is started again by `workflow_dispatch` with `pr` (`redispatch`), at most once in RETRY_EVERY (30 minutes) and
+at most MAX_TRIES (10) times per head: 5 hours, one usage-limit window. The count does not change the review's round: no
+verdict was posted. The tries have one comment, which the watchdog edits at each try: its marker holds the head, the count
+and the time of the last try. After the 10th try that failed too, one comment for the owner (`review-miss`), once per head,
+and no more starts. Without the jobs of the latest run (their read failed), the watchdog waits for the next pass.
+
 Gates that never started. GitHub can fail a run at startup: conclusion `failure`, zero jobs. The workflow
 gates-retry reruns such a run, but on 2026-11-09 it failed at startup in the same second, and the pull request waited two
 hours. So each pass also takes the latest `gates` run of each open pull request's head: when it completed as a failure in
 attempt 1, RETRY_WAIT or more ago (gates-retry had its turn), its id is printed. `rerun-gates` reads that run's jobs and
 reruns the whole run only when it has none: a run with a failed gate keeps its jobs and stays red. A rerun is attempt 2,
 so it happens once. Only a current head counts: the rerun of an outdated head would cancel the gates of the new one, which
-share its concurrency group. Standard library only (DECISIONS.md "Tooling").
+share its concurrency group. A run is left out when a newer `gates` run of the same pull request exists (a head pushed during a
+sleep), and `watch` removes pulls.json before its second read, so a failed read leaves no old heads. Standard library only (DECISIONS.md "Tooling").
 """
 
 from __future__ import annotations
@@ -78,7 +104,8 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping
+import time
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -94,7 +121,7 @@ QUERY = """query($owner: String!, $name: String!) {
         headRefOid
         labels(first: 20) { nodes { name } }
         reviews(last: 50) { nodes { author { login } state submittedAt commit { oid } } }
-        comments(last: 100) { nodes { author { login } body createdAt } }
+        comments(last: 100) { nodes { databaseId author { login } body createdAt } }
         timelineItems(last: 20, itemTypes: [READY_FOR_REVIEW_EVENT]) { nodes { ... on ReadyForReviewEvent { createdAt } } }
         headRef {
           target {
@@ -102,7 +129,7 @@ QUERY = """query($owner: String!, $name: String!) {
               oid
               committedDate
               checkSuites(first: 50) {
-                nodes { createdAt checkRuns(first: 10, filterBy: {checkName: "verdict"}) { nodes { name status } } }
+                nodes { createdAt checkRuns(first: 10, filterBy: {checkName: "verdict"}) { nodes { name status conclusion } } }
               }
             }
           }
@@ -125,6 +152,11 @@ DONE = "completed"
 # a run by hand names its pull request in its title (the review workflow's run-name)
 TITLE_PR = re.compile(r"\bPR #(\d+),")
 MARKER = "<!-- review-watchdog:{action}:{head} -->"
+# the one comment that counts the tries of a head's `redispatch`: the marker holds the count and the time of the last try
+REDISPATCH = "<!-- review-watchdog:redispatch:{head}:{count}:{time} -->"
+REDISPATCH_FIND = r"<!-- review-watchdog:redispatch:{head}:(\d+):(\S+) -->"
+RETRY_EVERY = timedelta(minutes=30)  # between two tries for one head
+MAX_TRIES = 10  # 5 hours: one usage-limit window
 
 
 def when(text: object) -> datetime | None:
@@ -160,6 +192,12 @@ def verdict_done(pull: Mapping[str, Any]) -> bool:
     """Whether the head has a completed check `verdict`: the job `report` wrote it (an "Under review" stays in progress)."""
     return any(str(run.get("status")).upper() == "COMPLETED"
                for suite in nodes(head_commit(pull).get("checkSuites")) for run in nodes(suite.get("checkRuns")))
+
+
+def verdict_conclusions(pull: Mapping[str, Any]) -> set[str]:
+    """The conclusions of the head's completed checks `verdict`, in lower case."""
+    return {str(run.get("conclusion")).lower() for suite in nodes(head_commit(pull).get("checkSuites"))
+            for run in nodes(suite.get("checkRuns")) if str(run.get("status")).upper() == "COMPLETED"}
 
 
 def started(pull: Mapping[str, Any]) -> datetime | None:
@@ -246,6 +284,43 @@ def report_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: 
     return "report-miss" if marked(pull, bot, "report-miss", head) is None else None
 
 
+def retries(pull: Mapping[str, Any], bot: str, head: str) -> tuple[int, datetime, int]:
+    """The tries of `redispatch` for `head`: their count, the time of the last one and the id of the comment that holds
+    them (0 when there is none)."""
+    find = re.compile(REDISPATCH_FIND.format(head=re.escape(head)))
+    for comment in nodes(pull.get("comments")):
+        if bare((comment.get("author") or {}).get("login")) == bare(bot) and (m := find.search(str(comment.get("body") or ""))):
+            return int(m.group(1)), when(m.group(2)) or datetime.min.replace(tzinfo=UTC), int(comment.get("databaseId") or 0)
+    return 0, datetime.min.replace(tzinfo=UTC), 0
+
+
+def retry_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: Mapping[str, Any], now: datetime, bot: str,
+                 unknown: bool) -> str | None:
+    """`redispatch`, `review-miss` or None for a head whose latest review run failed with its job `review` not passed and no verdict ("A review
+    that failed" in the module's docstring). The caller checked that the pull request is ready and no review run is busy."""
+    head = str(pull.get("headRefOid") or "")
+    done = verdict_conclusions(pull)
+    labels = {str(n.get("name")) for n in nodes(pull.get("labels"))}
+    if (unknown or "failure" not in done or "success" in done or labels & set(OWNER_WAITS) or run is None
+            or run.get("status") != DONE or run.get("conclusion") not in FAILED):
+        return None
+    if any(bare((r.get("author") or {}).get("login")) == bare(bot) and r.get("state") in VERDICTS
+           and (r.get("commit") or {}).get("oid") == head for r in nodes(pull.get("reviews"))):
+        return None  # the review gave its verdict: "A report that failed" covers the rest
+    found = jobs.get(str(run.get("id")))
+    if not isinstance(found, Mapping):
+        return None  # its jobs were not read: the next pass decides
+    # a failed run whose job `review` did not pass is a failed try: also when `start` failed (`review` skipped) or GitHub
+    # failed the run at startup (no job)
+    if next((j.get("conclusion") for j in found.get("jobs") or [] if isinstance(j, Mapping) and j.get("name") == "review"),
+            None) == "success":
+        return None
+    count, last, _ = retries(pull, bot, head)
+    if count >= MAX_TRIES:
+        return "review-miss" if marked(pull, bot, "review-miss", head) is None else None
+    return "redispatch" if now - last >= RETRY_EVERY else None
+
+
 def action_for(pull: Mapping[str, Any], busy: set[int], unknown: bool, now: datetime, owner: str, bot: str,
                runs: Iterable[Mapping[str, Any]] = (), jobs: Mapping[str, Any] | None = None) -> str | None:
     """What the watchdog does for one pull request, or None (the module's docstring)."""
@@ -254,6 +329,9 @@ def action_for(pull: Mapping[str, Any], busy: set[int], unknown: bool, now: date
         report = report_action(pull, latest_run(number, runs), jobs or {}, now, bot)
         if report is not None:
             return report
+        retry = retry_action(pull, latest_run(number, runs), jobs or {}, now, bot, unknown)
+        if retry is not None:
+            return retry
     begun = started(pull)
     if (pull.get("isDraft") or not head or not head_commit(pull) or has_verdict(pull) or number in busy or begun is None
             or now - begun < WAIT):
@@ -284,20 +362,25 @@ def choose(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]]
         if action is not None:
             number, head = int(pull.get("number") or 0), str(pull.get("headRefOid"))
             found = latest_run(number, runs) if action == "rerun-report" else None
-            actions.append({"pr": number, "head": head, "action": action,
-                            "marker": MARKER.format(action=action, head=head),
-                            "run": int(found.get("id") or 0) if found else 0})
+            count, _, comment = retries(pull, bot, head) if action == "redispatch" else (0, now, 0)
+            marker = (REDISPATCH.format(head=head, count=count + 1, time=now.isoformat()) if action == "redispatch"
+                      else MARKER.format(action=action, head=head))
+            actions.append({"pr": number, "head": head, "action": action, "marker": marker,
+                            "run": int(found.get("id") or 0) if found else 0,
+                            "try": count + 1 if action == "redispatch" else 0, "comment": comment})
     return actions
 
 
 def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]]) -> list[int]:
     """The ids of the review runs whose jobs `choose` reads: each open, ready pull request's latest run, when it failed in
-    attempt 1."""
+    attempt 1, or in any attempt when the head has a failed check `verdict` and no passed one."""
     runs = list(runs)
     found: set[int] = set()
     for pull in pulls:
         run = None if pull.get("isDraft") else latest_run(int(pull.get("number") or 0), runs)
-        if run is not None and failed_first(run):
+        failed_check = "failure" in verdict_conclusions(pull) and "success" not in verdict_conclusions(pull)
+        if run is not None and (failed_first(run) or (failed_check and run.get("status") == DONE
+                                                       and run.get("conclusion") in FAILED)):
             found.add(int(run.get("id") or 0))
     return sorted(found)
 
@@ -305,18 +388,62 @@ def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[st
 def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime) -> list[int]:
     """The ids of the `gates` runs to check for a failure at startup ("Gates that never started" in the docstring)."""
     heads = {str(p.get("headRefOid")) for p in pulls if p.get("headRefOid")}
+    runs = [r for r in runs if r.get("event") == "pull_request"]
+
+    def numbers(run: Mapping[str, Any]) -> set[int]:  # the run's own list: its display_title is the pull request's title
+        return {int(p["number"]) for p in run.get("pull_requests") or [] if isinstance(p, Mapping) and "number" in p}
+
+    # a pull request's newest gates run, of any head, also one that `pulls` (read before a sleep) does not know: a head
+    # pushed since has its own run, and a rerun of an older head's run would cancel it (the same concurrency group)
+    newest: dict[int, int] = {}
+    for run in runs:
+        for number in numbers(run):
+            newest[number] = max(newest.get(number, 0), int(run.get("id") or 0))
     latest: dict[str, Mapping[str, Any]] = {}
     for run in runs:
         head = str(run.get("head_sha") or "")
-        if head in heads and run.get("event") == "pull_request" and int(run.get("id") or 0) > int(latest.get(head, {}).get("id") or 0):
+        if head in heads and int(run.get("id") or 0) > int(latest.get(head, {}).get("id") or 0):
             latest[head] = run
     found = []
     for run in latest.values():
+        if any(newest[number] > int(run.get("id") or 0) for number in numbers(run)):
+            continue
         ended = when(run.get("updated_at"))
         if (run.get("status") == DONE and run.get("conclusion") in FAILED and run.get("run_attempt") == 1
                 and ended is not None and now - ended >= RETRY_WAIT):
             found.append(int(run["id"]))
     return sorted(found)
+
+
+def review_wait(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime, owner: str,
+                bot: str, jobs: Mapping[str, Any] | None = None, limit: timedelta = WAIT,
+                retry_limit: timedelta = RETRY_EVERY) -> timedelta | None:
+    """How long until a head that waits gets an action, in whole minutes, or None. It asks `choose` the same question for
+    each later minute and takes the first minute with an action that is new: no rule of `choose` is copied here ("A second
+    pass" in the module's docstring). It looks ahead `limit` for any action, and `retry_limit` for a `redispatch` (the next
+    try of a review that failed: OWL-155)."""
+    pulls, runs = list(pulls), list(runs)
+    known = {(a["pr"], a["action"]) for a in choose(pulls, runs, now, owner, bot, jobs)}
+    for minutes in range(1, int(max(limit, retry_limit).total_seconds() // 60) + 1):
+        later = choose(pulls, runs, now + timedelta(minutes=minutes), owner, bot, jobs)
+        reach = timedelta(minutes=minutes)
+        if any((a["pr"], a["action"]) not in known and reach <= (retry_limit if a["action"] == "redispatch" else limit)
+               for a in later):
+            return reach
+    return None
+
+
+def gates_wait(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime,
+               has_jobs: Callable[[int], bool]) -> timedelta | None:
+    """How long until a `gates` run that failed just now is old enough for `stalled_gates`, in whole minutes, or None. A run
+    that has jobs is a red gate, not a failure at startup, and is not waited for."""
+    pulls, runs = list(pulls), list(runs)
+    known = set(stalled_gates(pulls, runs, now))
+    for minutes in range(1, int(RETRY_WAIT.total_seconds() // 60) + 1):
+        new = set(stalled_gates(pulls, runs, now + timedelta(minutes=minutes))) - known
+        if any(not has_jobs(run_id) for run_id in new):
+            return timedelta(minutes=minutes)
+    return None
 
 
 def pull_requests(reply: object) -> list[dict[str, Any]]:
@@ -358,6 +485,11 @@ TEXTS = {
                    "watchdog starts no more. Mark the pull request ready again, or run the workflow 'Claude Code Review' by hand.",
     "rerun-report": "The review of this head ({short}) gave its verdict, but its job report failed and wrote no check verdict, "
                     "so the review watchdog runs the failed jobs of run {run} again. The review itself does not run again.",
+    "redispatch": "The review of this head ({short}) failed before it gave a verdict (its job review failed, or a job before it did; a usage limit of the model "
+                  "can cause it), so the review watchdog started it again: try {tries} of 10. It starts no more after "
+                  "try 10.",
+    "review-miss": "The review of this head ({short}) failed 10 times without a verdict, and the watchdog "
+                   "starts no more. Look at the failed runs of 'Claude Code Review', then run it by hand.",
     "report-miss": "The review of this head ({short}) gave its verdict, but no check verdict was written, and the watchdog "
                    "reruns nothing more. Rerun the failed jobs of the latest 'Claude Code Review' run of this pull request by hand.",
 }
@@ -386,12 +518,17 @@ def act(env: Mapping[str, str], action: Mapping[str, Any]) -> None:
         say(f"::warning::unknown action {name}")
         return
     short = head[:7]
-    text = TEXTS[name].format(short=short, run=action.get("run", 0))
-    if gh("pr", "comment", pr, "-R", repo, "--body", f"{text} {action['marker']}").returncode:
+    text = TEXTS[name].format(short=short, run=action.get("run", 0), tries=action.get("try", 0))
+    body = f"{text} {action['marker']}"
+    if action.get("comment"):  # the one comment of `redispatch`, edited at each try: its marker holds the count
+        written = gh("api", "-X", "PATCH", f"repos/{repo}/issues/comments/{action['comment']}", "-f", f"body={body}")
+    else:
+        written = gh("pr", "comment", pr, "-R", repo, "--body", body)
+    if written.returncode:
         say(f"::warning::PR #{pr}: the watchdog's comment failed, so it does nothing more this run")
         return
     dispatch = env.get("DISPATCH", "")
-    if name == "dispatch" and gh("workflow", "run", "claude-code-review.yml", "-R", repo, "--ref", env["MAIN"], "-f", f"pr={pr}",
+    if name in ("dispatch", "redispatch") and gh("workflow", "run", "claude-code-review.yml", "-R", repo, "--ref", env["MAIN"], "-f", f"pr={pr}",
                                  token=dispatch).returncode:
         say(f"::warning::PR #{pr}: the review did not start: start it by hand")
     if name == "rerun-report" and gh("run", "rerun", str(action["run"]), "--failed", "-R", repo, token=dispatch).returncode:
@@ -399,39 +536,75 @@ def act(env: Mapping[str, str], action: Mapping[str, Any]) -> None:
     say(f"::notice::PR #{pr} ({short}): {name}")
 
 
-def watch(env: Mapping[str, str], now: datetime, folder: Path = Path()) -> int:
-    """The step "Start a lost review again, or say what the pull request waits for"."""
+def watch_pass(env: Mapping[str, str], now: datetime, folder: Path) -> tuple[int, timedelta | None]:
+    """One pass of `watch`: its exit code, and how long until a head that waits gets an action (`review_wait`)."""
     repo, dispatch = env["GITHUB_REPOSITORY"], env.get("DISPATCH", "")
     owner, name = repo.split("/", 1)
     read = gh("api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"query={QUERY}")
     if read.returncode:
-        return read.returncode
+        return read.returncode, None
     (folder / "pulls.json").write_text(read.stdout)
     listed = gh("api", f"repos/{repo}/actions/workflows/claude-code-review.yml/runs?per_page=50", token=dispatch)
     if listed.returncode:
-        return listed.returncode
+        return listed.returncode, None
     pulls, runs = pull_requests(json.loads(read.stdout)), workflow_runs(json.loads(listed.stdout))
     jobs = read_jobs(repo, failed_reviews(pulls, runs), dispatch)
     actions = choose(pulls, runs, now, env["OWNER"], env["REVIEWER"], jobs)
     say(f"{len(actions)} actions")
     for action in actions:
         act(env, action)
-    return 0
+    return 0, review_wait(pulls, runs, now, env["OWNER"], env["REVIEWER"], jobs)
 
 
-def rerun_gates(env: Mapping[str, str], folder: Path = Path()) -> int:
-    """The step "Rerun the gates that GitHub failed at startup": a run with a failed gate keeps its jobs and stays red."""
+def at_run_end(env: Mapping[str, str]) -> bool:
+    """Whether this pass started on the end of a run: a cron pass sleeps for nothing, since the next one is a cron too."""
+    return env.get("GITHUB_EVENT_NAME") == "workflow_run"
+
+
+def watch(env: Mapping[str, str], now: datetime, folder: Path = Path(), sleep: Callable[[float], None] = time.sleep,
+          clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> int:
+    """The step "Start a lost review again, or say what the pull request waits for". On the end of a run it makes one
+    more pass after the wait of a head that waits ("A second pass" in the module's docstring)."""
+    code, wait = watch_pass(env, now, folder)
+    if code or wait is None or not at_run_end(env):
+        return code
+    say(f"::notice::a head waits {wait.total_seconds() / 60:.0f} minutes: one more pass after the wait")
+    sleep(wait.total_seconds())
+    (folder / "pulls.json").unlink(missing_ok=True)  # a failed second read leaves none: `rerun-gates` reads no old heads
+    return watch_pass(env, clock(), folder)[0]
+
+
+def rerun_gates(env: Mapping[str, str], folder: Path = Path(), sleep: Callable[[float], None] = time.sleep,
+                clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> int:
+    """The step "Rerun the gates that GitHub failed at startup": a run with a failed gate keeps its jobs and stays red. On
+    the end of a run, a `gates` run that failed less than RETRY_WAIT ago is waited for once."""
     repo = env["GITHUB_REPOSITORY"]
     pulls_file = folder / "pulls.json"
     if not pulls_file.is_file() or not pulls_file.stat().st_size:
         say("no pull requests read")
         return 0
-    listed = gh("api", f"repos/{repo}/actions/workflows/{env.get('GATES_WORKFLOW') or 'gates.yml'}/runs?event=pull_request&per_page=100")
+    gates = f"repos/{repo}/actions/workflows/{env.get('GATES_WORKFLOW') or 'gates.yml'}/runs?event=pull_request&per_page=100"
+
+    def job_count(run_id: int) -> subprocess.CompletedProcess[str]:
+        return gh("api", f"repos/{repo}/actions/runs/{run_id}/jobs", "--jq", ".total_count")
+
+    listed = gh("api", gates)
     if listed.returncode:
         return listed.returncode
-    now = datetime.now(UTC)
-    for run_id in stalled_gates(pull_requests(json.loads(pulls_file.read_text())), workflow_runs(json.loads(listed.stdout)), now):
-        count = gh("api", f"repos/{repo}/actions/runs/{run_id}/jobs", "--jq", ".total_count")
+    pulls = pull_requests(json.loads(pulls_file.read_text()))
+    now = clock()
+    if at_run_end(env):
+        wait = gates_wait(pulls, workflow_runs(json.loads(listed.stdout)), now,
+                          lambda run_id: job_count(run_id).stdout.strip() != "0")
+        if wait is not None:
+            say(f"::notice::a gates run failed {wait.total_seconds() / 60:.0f} minutes before its rerun: wait once")
+            sleep(wait.total_seconds())
+            listed = gh("api", gates)
+            if listed.returncode:
+                return listed.returncode
+            now = clock()
+    for run_id in stalled_gates(pulls, workflow_runs(json.loads(listed.stdout)), now):
+        count = job_count(run_id)
         if count.returncode:
             return count.returncode
         if count.stdout.strip() != "0":

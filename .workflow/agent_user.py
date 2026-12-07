@@ -53,7 +53,7 @@ agents' user of one team, named by the `agent_user` of the team's table in the o
 and writes the team, its repository, the table's `paseo_port` and the orchestrator's install folder (`install_dir`) into
 that user's home (PROJECT_FILE). That user's
 `user` then clones that repository only, asks for that project's keys only (the implementer app installed on that
-repository alone, a Linear key limited to that team, a Claude token of its own), and asks once for its Paseo daemon's own
+repository alone, a Linear key limited to that team and the loop's team, a Claude token of its own), and asks once for its Paseo daemon's own
 password (Paseo keeps only its hash). Its git credential helper asks GitHub for tokens of that repository only. Its
 `paseo-daemon` makes the daemon listen on this Mac's Tailscale address at that port. `admin` prints the config's
 `paseo_host` and the step that stores the same password in the orchestrator's keychain at a hidden prompt, never the
@@ -1201,7 +1201,7 @@ def unlock(sh: Sh) -> None:
 
 LINEAR_API = "https://api.linear.app/graphql"
 # One read with the key before `user` stores it (OWL-87): a key with Write and no Read passes the shape check and fails
-# each read later, with `Invalid scope: read required`. The teams show what the key reaches (a key limited to one team).
+# each read later, with `Invalid scope: read required`. The teams show what the key reaches (a key limited to the project's team and the loop's team).
 LINEAR_PROBE = "query { teams { nodes { key } } issues(first: 1) { nodes { id } } }"
 
 
@@ -1602,7 +1602,7 @@ def user(sh: Sh, ask: Ask, home: Path, name: str, replace: bool) -> list[str]:
     notes = ensure_keychain(sh, home)
     if PROJECT:  # the project's own items only: this user's keychain holds no other project's key
         print(f"The keys of team {PROJECT.team} ({PROJECT.repo}) only: the implementer app installed on {PROJECT.repo} alone, a "
-              f"Linear key limited to the team {PROJECT.team}, and a Claude token of this user's own.")
+              f"Linear key limited to the team {PROJECT.team} and the loop's team, and a Claude token of this user's own.")
     ask_keys(sh, ask, replace)
     bin_.mkdir(parents=True, exist_ok=True)
     (bin_ / "gh").write_text(GH_SHIM)

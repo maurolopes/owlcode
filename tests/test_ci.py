@@ -181,8 +181,8 @@ def test_each_step_of_the_review_job_calls_the_command_that_does_its_work():
 
 
 def test_the_review_reads_mains_rules_never_the_branchs():
-    """Agents/README.md, implementer.md, planner.md and DECISIONS.md merge on the verdict, so the review applies
-    main's copies of its rules. The job's first step takes main's review_steps.py, and only that file, from origin/main, then
+    """Agents/README.md, implementer.md, implementer-cases.md, planner.md and DECISIONS.md merge on the verdict, so
+    the review applies main's copies of its rules. The job's first step takes main's review_steps.py, and only that file, from origin/main, then
     runs its command `trusted`, which writes main's rules to review/rules/ and empties that folder first (the behaviour is
     held by test_review_steps.py); the prompt names the copies."""
     job = yaml.safe_load(REVIEW.read_text())["jobs"]["review"]
@@ -666,7 +666,7 @@ def test_a_rerun_lifts_the_code_owners_guard_only_for_the_owners_label_on_github
         assert calls.index("pr merge 7 -R owner/repo --disable-auto") < calls.index(ADD_LABEL), "auto-merge goes off first"
     run, calls = rerun_merge(tmp_path / "lift", [open_, owned, label("maurolopes")])
     assert run.returncode == 0 and MERGE in calls and ADD_LABEL not in calls, run.stdout
-    assert "auto-merge also for the owner's files (mise.toml)" in run.stdout
+    assert "auto-merge also for these files (mise.toml)" in run.stdout
     assert issue_calls(calls)[-1] == "linear state ABC-9 Approved"
     # the pull request merged already: no label, no move, nothing turned off
     run, calls = rerun_merge(tmp_path / "merged", [("--json state --jq .state", "MERGED\n", 0), owned, label("someone")])
@@ -1880,3 +1880,29 @@ def test_a_rerun_merges_a_guarded_file_only_on_its_guard_check(tmp_path: Path):
     assert issue_calls(calls)[-1] == "linear state ABC-9 Escalated"
     run, calls = rerun_merge(tmp_path / "unread", [open_, files, ("pulls/7/reviews", "", 1)], files=listed)
     assert run.returncode != 0 and MERGE not in calls, "a failed read of the reviews merges nothing"
+    # an owner's file and a guarded file that waits: one comment with the owner's files, then the guard check's words
+    both = ("pulls/7/files", "".join(json.dumps({"filename": name, "status": "modified", "patch": "+a"}) + "\n"
+                                     for name in (".github/verdict.py", "tools/start.py")), 0)
+    keeps = FAKE_LINEAR + 'if sys.argv[1] == "comment":\n    open(os.path.join(os.environ["FAKE"], "said.md"), "w").write(open(sys.argv[-1]).read())\n'
+    run, calls = rerun_merge(tmp_path / "both", [open_, both, reviews("unsure"), ("issues/7/events", "", 0)],
+                             files={**listed, ".github/linear.py": keeps})
+    assert run.returncode == 0 and MERGE not in calls and ADD_LABEL in calls, run.stdout + run.stderr
+    said = (tmp_path / "both" / "fake" / "said.md").read_text()
+    assert "changes a file of CODEOWNERS" in said and "- .github/verdict.py" in said and "- tools/start.py" not in said
+    assert said.rstrip().endswith("Its guard check did not pass for these files: tools/start.py (unsure: the input is not checked).")
+
+
+def test_each_app_token_that_runs_a_commits_graphql_query_has_contents():
+    """OWL-132: a private repository's `commits { commit { statusCheckRollup } }` needs Contents on the token; a public one
+    does not. `gates-failed` failed in 55 of 58 runs in a private repository without it. A job that runs a script whose
+    text reads `commits(` in GraphQL needs `permission-contents` read or write on each app token it mints."""
+    missing = []
+    for path in sorted((REPO / ".github" / "workflows").glob("*.yml")):
+        for name, job in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            steps = job.get("steps") or []
+            scripts = {m for s in steps for m in re.findall(r"\.github/(\w+\.py)", s.get("run", ""))}
+            if not any("commits(" in (REPO / ".github" / script).read_text() for script in scripts):
+                continue
+            tokens = [s for s in steps if s.get("uses", "").startswith("actions/create-github-app-token@")]
+            missing += [f"{path.name}: {name}" for t in tokens if (t.get("with") or {}).get("permission-contents") not in ("read", "write")]
+    assert missing == []

@@ -2,7 +2,7 @@
 """The rerun of failed gates, for the workflow gates-retry.yml (agents/README.md "The guards").
 
     python3 .github/gates_retry.py JOBS [--pulls PULLS --head SHA] [--suite RUN]
-        `rerun` when the run's failed jobs failed only in a setup step, or the suite's job in the browser suite with no test
+        `rerun` when the run's failed jobs failed only in a setup step, or the suite's job (or a shard of it) in the browser suite with no test
         failed after its retry (RUN is the suite's counts, the file run.json of its reporter), `rerun all` when the run has
         no job at all (GitHub failed it at startup), else `keep: REASON` (each on one line, exit 0).
         JOBS is the file that holds the reply of `gh api repos/OWNER/REPO/actions/runs/ID/jobs`. For a `pull_request` run,
@@ -28,6 +28,15 @@ all its checks with it, so a count of tests against a count of names kept such a
 flaky test, a test that did not run or an error outside any test. On 2026-11-16 three pull requests waited for the owner only for that click (one for 6.5
 hours). The flake still gets its issue: the workflow `flakes` reads attempt 1's file. With no RUN file (the suite did not
 end, or the download failed) the job stays red.
+
+A product can split the suite into shards, which run at the same time. A shard is a job whose name is SUITE_JOB, a space
+and more (`web suite 1/2`; a name with no space after SUITE_JOB, as `website`, is no shard). A failed shard is judged like
+the suite's job: by the counts (RUN) that the merge job writes, when its failed step starts with SUITE_STEP. The merge job
+has the name SUITE_JOB. `gh run rerun --failed` reruns a failed job and the jobs that need it, never the jobs it needs, so a
+shard must fail when its tests fail, else a rerun would merge the old reports again. When a shard failed in a setup step
+only, the merge job fails in its suite step too: it has one report, so its counts name the other shard's checks MISSING.
+That failure is no verdict on the tests, so the run is judged by the other failed jobs alone (the merge job reruns with
+the shard, as `gh run rerun --failed` reruns the jobs that need it). A shard that failed in its suite step keeps its rule.
 
 The product's gates come from two optional values of the environment, with this product's defaults: GATES_SUITE_JOB,
 the job that runs the browser suite (default `web`), and GATES_SUITE_STEP, the start of its step's name in the gates
@@ -80,6 +89,16 @@ def flaky_only(run: object) -> str | None:
     return None
 
 
+def is_suite_job(name: str) -> bool:
+    """True for the suite's job, or a shard of a split suite: its name is SUITE_JOB and a space, then more (`web suite 1/2`)."""
+    return name == SUITE_JOB or name.startswith(SUITE_JOB + " ")
+
+
+def failed_steps(job: dict[str, Any]) -> list[str]:
+    """The names of a job's failed steps."""
+    return [str(s.get("name", "")) for s in job.get("steps", []) if s.get("conclusion") == "failure"]
+
+
 def decide(reply: dict[str, Any], run: object = None) -> str:
     """`rerun`, `rerun all`, or `keep: REASON`, for one run's jobs and, for the browser suite, its counts."""
     if "jobs" in reply and not reply["jobs"]:
@@ -87,14 +106,20 @@ def decide(reply: dict[str, Any], run: object = None) -> str:
     failed = [job for job in reply.get("jobs", []) if job.get("conclusion") == "failure"]
     if not failed:
         return "keep: no failed job"
+    setup_shard = any(
+        str(job.get("name")).startswith(SUITE_JOB + " ") and (steps := failed_steps(job)) and all(SETUP_STEPS.match(n) for n in steps)
+        for job in failed
+    )
     for job in failed:
-        steps = [str(s.get("name", "")) for s in job.get("steps", []) if s.get("conclusion") == "failure"]
+        steps = failed_steps(job)
         if not steps:
             return f"keep: job {job.get('name')} failed with no failed step"
         for name in steps:
-            if job.get("name") == SUITE_JOB and name.startswith(SUITE_STEP):
+            if setup_shard and job.get("name") == SUITE_JOB and name.startswith(SUITE_STEP):
+                continue  # the merge job failed only because a shard it needs failed in a setup step (no report to merge)
+            if is_suite_job(str(job.get("name"))) and name.startswith(SUITE_STEP):
                 if (why := flaky_only(run)) is not None:
-                    return f"keep: job {SUITE_JOB} failed in the browser suite: {why}"
+                    return f"keep: job {job.get('name')} failed in the browser suite: {why}"
             elif not SETUP_STEPS.match(name):
                 return f"keep: job {job.get('name')} failed in the step {name!r}, which is not a setup step"
     return "rerun"

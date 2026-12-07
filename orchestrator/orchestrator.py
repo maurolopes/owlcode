@@ -14,12 +14,12 @@ that a test replaces. A run is a session in a session host (`start_run`): herdr,
 the host in their own config (the owner's call, 2026-11-11): the host is a personal view of the runs. A switch of `session_host` needs no wait (`Hosts`): new sessions start on the new host, and a session of the old host gets its wakes and its close there. With `dry_run` it prints
 what it would do and writes nothing to Linear or GitHub. The session that opened a pull request runs its own fix round (the owner's call,
 2026-11-10). When an issue waits for a fix, the orchestrator first wakes that session with a message, once for each event, when the host shows it
-idle (`wake_events`). When no session took the fix within `claim_wait_seconds`, it starts one new
+idle (`wake_events`, at any round while the fix waits). When no session took the fix within `claim_wait_seconds` (from the review, or from the last time the pull request left draft), it starts one new
 session for the fix (the owner's call, 2026-11-16): within `max_runs`, with the run line `Run: MODEL, effort EFFORT (fix
 round of PR #N)`, and never beside a busy session of the key (or one that this process started and the host does not list). One start for each wait: when that session also
 takes no fix within a second `claim_wait_seconds`, or the pull request waits for a fix again after it, the orchestrator moves the
-issue to Escalated with one comment. It starts the issues in Todo that can
-start, within `max_runs`: none related to an issue that runs, and one per Area while `distinct_areas` is on. A
+issue to Escalated with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
+start, within `max_runs` (a slot stands for a session that works: `Runner.held`, OWL-134): none related to an issue that runs, and one per Area while `distinct_areas` is on. A
 follow-up (`From: PR #N`) starts only when pull request N is no longer open (`unmerged_origin`; each of its
 `From: PR #N` lines for a follow-up that collects several reviews' findings).
 Each run gets the model and the effort level that the issue's difficulty labels map to (`run_settings`: the cells of the
@@ -32,6 +32,9 @@ A cell may name another `[profiles.NAME]` table as its third field: that table's
 and credential run the cell (`cell_config`), the run line names it (`; profile NAME`), and the local review stays the
 profile in force's. The preflight checks the credential of each profile that a cell uses, and refuses a mix that the host
 cannot run yet (`check_mix`).
+An issue in Decide gets one decider session for each stay when the profile in force has a `decide` cell (`decide_events`):
+the line `Decider: MODEL, effort EFFORT (start TOKEN)` first, then the session with the harness's `decide_prompt`, outside
+`max_runs`, under its own label (`decider_label`), which no wake reads.
 With `{token}` in the start prompt, a start from Todo
 writes `(start TOKEN)` after it and gives the session the same token: an issue in Todo whose newest run line has another
 starter's token, younger than `started_elsewhere_seconds`, waits (`pending_start`).
@@ -66,7 +69,7 @@ with every missing key's line from the example, ready to paste.
 
 Several products: the config's own tables are the first product (its team, repo and `run_cwd`), and each `[[product]]`
 table adds one: `team_configs` makes a Config of each, `round_all` runs one round over them one after the other, each with its own
-runner, and `max_runs` stays one number for all (`Runner.elsewhere`: the slots that the other teams' last plans held). A run opens
+runner, and `max_runs` stays one number for all (`Runner.elsewhere`: the slots that the other teams' working sessions hold, read from the host's list). A run opens
 in its team's `run_cwd`; the repository, the closes and the escalations are the team's own.
 Each product names its session endpoint (`Endpoint`: `paseo_host`, `paseo_password_item`, `cpus`): its sessions run in the
 Paseo daemon at that address, in the product's own user or on another machine, and each `paseo` call for it goes there
@@ -96,6 +99,7 @@ import subprocess
 import sys
 import time
 import tempfile
+import threading
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -182,7 +186,8 @@ class Product:
     agent_user: str = ""  # its own agents' user (`agent_user`); "" when it names none: `own_endpoints` reads it
 
 
-Harness = tuple[str, str, tuple[tuple[str, str, bool], ...]]  # (name, skill_prompt, stop_patterns) of a [harnesses.NAME] table
+# (name, skill_prompt, stop_patterns, decide_prompt) of a [harnesses.NAME] table; decide_prompt "" when the table has none
+Harness = tuple[str, str, tuple[tuple[str, str, bool], ...], str]
 
 
 @dataclass(frozen=True)
@@ -247,6 +252,7 @@ class Config:
     halt_check_minutes: int = 5
     halt_notice_area: str = "orchestrator"
     queue_write_minutes: int = 5
+    notify_command: str = ""  # the owner's command that gets one line of text for each event that waits on the owner; "": off (OWL-141)
     close_after_hours: int = 12  # a run's workspace closes this long after its issue became final; 0: never
     canceled: str = "Canceled"  # the state of an issue the owner dropped: its open pull request closes
     cancel_grace_minutes: int = 10  # a cancel younger than this keeps its pull request open: the owner may undo it
@@ -263,6 +269,9 @@ class Config:
     stop_patterns: tuple[tuple[str, str, bool], ...] = ()  # the harness's (pattern, cause, retry) triples of a turn that stopped on an API error
     cell_profiles: tuple[str, ...] = ()  # in the order of CELLS: the profile that runs each cell; empty: the profile in force runs all four
     cell_runs: tuple[tuple[str, ProfileRun], ...] = ()  # (name, settings) of each other profile that a cell names
+    # The decider's cell of the profile in force (`decide`): (model, effort, the profile that runs it); empty: no decider starts
+    decide_cell: tuple[str, str, str] | tuple[()] = ()
+    decide_prompt: str = ""  # the harness's text that starts the skill `decide` (`decide_prompt`): `{prompt}` of a decider's start
     products: tuple[Product, ...] = ()  # the products after the first, from the `[[product]]` tables; `team_configs` makes one Config of each
     endpoint: Endpoint = LOCAL  # this product's session endpoint: `paseo_host`, `paseo_password_item` and `cpus`
     agent_user: str = ""  # this product's own agents' user (`agent_user`); "" when it names none: `own_endpoints` reads it
@@ -303,6 +312,8 @@ OPTIONAL_SCHEMA: tuple[tuple[str, str, str, int], ...] = (
     # the orchestrator's own GitHub App (OWL-70): its client ID and the keychain item of its private key. The installed
     # `gh` shim reads them from the file that `owlcode install` and `restart` write; `--check` names that app in `apps:`
     ("service", "app_client_id", "str", 0), ("service", "app_key_item", "str", 0),
+    # the owner's own command for a notice (OWL-141): top level only, one command line, off when it is left out or empty
+    ("", "notify_command", "str", 0),
 )
 EXAMPLE = "orchestrator.example.toml"
 ENDPOINT_KEYS = ("paseo_host", "paseo_password_item", "cpus")
@@ -315,15 +326,20 @@ PRODUCT_KEYS = ("team", "repo", "run_cwd", "areas", "required_checks", "linear_k
 # for each profile, whatever the issue's labels). The provider's address and its key's item are `.workflow/agent_user.py`
 # PROFILES.
 # A profile may leave `permission_mode` out when its harness takes none. `credential` says what its `key_check`
-# finds: a keychain item, or a sign-in that the harness keeps and renews itself.
+# finds: a keychain item, or a sign-in that the harness keeps and renews itself. `decide` is the decider's cell, in the
+# shape of the other cells: a profile with none starts no decider (the owner adds it by hand: `owlcode install` does not).
 PROFILE_KEYS = (*CELLS, "key_check", "harness", "provider", "review_model", "review_effort")
-PROFILE_OPTIONAL = ("permission_mode", "credential")
+PROFILE_OPTIONAL = ("permission_mode", "credential", "decide")
 # Where a profile's credential is: in the agent's keychain, or in a sign-in that the harness keeps and renews
 # itself (pi's `/login` into ~/.pi/agent/auth.json): `--check` runs the profile's `key_check` either way, and says which.
 CREDENTIALS = ("keychain", "sign-in")
 # The keys of each `[harnesses.NAME]` table, all required: the text that starts the skill, with `{key}` and
 # `{token}` (`{prompt}` in run_command), and the (pattern, cause, retry) triples of a stopped turn (`PaseoHost.paused`).
 HARNESS_KEYS = ("skill_prompt", "stop_patterns")
+# The optional key of a `[harnesses.NAME]` table: the text that starts the skill `decide`, with `{key}` and `{token}` both (the
+# decider takes the `Decider:` line with its own token for its start: agents/decider.md "Before you read" step 3). A harness
+# with none runs no decider: a `decide` cell on its profile stops the load.
+HARNESS_OPTIONAL = ("decide_prompt",)
 PROMPT_PLACES = ("key", "token")
 
 
@@ -449,7 +465,7 @@ def load_config(path: Path) -> Config:
     if bool(text("github", "conflict_comment")) != bool(text("github", "conflict_author")):
         raise ConfigError(f"{path}: [github] conflict_comment and conflict_author go together: set both, or neither")
     profile = text("", "inference_profile")
-    cells, key_check, permission, harness, credential, review, cell_profiles, cell_runs = _profile(
+    cells, key_check, permission, harness, credential, review, cell_profiles, cell_runs, decide = _profile(
         path, profiles, profile, _harnesses(path, harnesses))
     # The command of the profile in force takes an effort level when its own cells name one (a cell on another profile
     # gets its own command at its start: `cell_config`).
@@ -486,15 +502,29 @@ def load_config(path: Path) -> Config:
         install_dir=text("service", "install_dir"), clone=text("service", "clone"),
         app_client_id=service_app(path, data.get("service") or {}),
         queue_issue=queue_issue, queue_write_minutes=whole("", "queue_write_minutes", 0),
+        notify_command=notify_command(path, text("", "notify_command") if "notify_command" in data else ""),
         halt_check_minutes=whole("", "halt_check_minutes", 1), halt_notice_area=text("linear", "halt_notice_area"),
         close_after_hours=whole("", "close_after_hours", 0), canceled=text("linear", "canceled"),
         cancel_grace_minutes=whole("", "cancel_grace_minutes", 0),
         judgment_label=text("run_settings", "judgment_label"), intricate_label=text("run_settings", "intricate_label"), run_cells=cells,
         inference_profile=profile, profile_key_check=key_check, permission_mode=permission, credential=credential,
         review=review, products=products, endpoint=endpoint, agent_user=text("", "agent_user") if "agent_user" in data else "",
-        harness=harness[0], skill_prompt=harness[1], stop_patterns=harness[2],
+        harness=harness[0], skill_prompt=harness[1], stop_patterns=harness[2], decide_prompt=harness[3],
         cell_profiles=cell_profiles if any(name != profile for name in cell_profiles) else (), cell_runs=cell_runs,
+        decide_cell=decide,
     )
+
+
+def notify_command(path: Path, command: str) -> str:
+    """The `notify_command` key: empty (off), or one line that splits into a program and its arguments."""
+    if command:
+        try:
+            ok = bool(shlex.split(command)) and "\n" not in command
+        except ValueError:
+            ok = False
+        if not ok:
+            raise ConfigError(f"{path}: notify_command must be one command line (a program and its arguments)")
+    return command
 
 
 def _harnesses(path: Path, found: object) -> dict[str, Harness]:
@@ -509,7 +539,7 @@ def _harnesses(path: Path, found: object) -> dict[str, Harness]:
         if not SETTING_SHAPE.fullmatch(harness):
             raise ConfigError(f"{path}: {where}: a harness's name is letters, digits, . _ - / : or @")
         missing = [k for k in HARNESS_KEYS if k not in table]
-        unknown = sorted(set(table) - set(HARNESS_KEYS))
+        unknown = sorted(set(table) - set(HARNESS_KEYS) - set(HARNESS_OPTIONAL))
         if missing or unknown:
             pasted = [f"  {where} {lines.get((f'harnesses.{harness}', k), f'{k} = ?  (see {EXAMPLE})')}" for k in missing]
             raise ConfigError("\n".join(([f"missing in {path}:", *pasted] if missing else [])
@@ -518,6 +548,10 @@ def _harnesses(path: Path, found: object) -> dict[str, Harness]:
         if (not isinstance(prompt, str) or "{key}" not in prompt
                 or set(re.findall(r"\{([^{}]*)\}", prompt)) - set(PROMPT_PLACES) or "\n" in prompt):
             raise ConfigError(f"{path}: {where} skill_prompt must be one line of text with {{key}}, and no place but {{key}} and {{token}}")
+        decide = table.get("decide_prompt", "")
+        if "decide_prompt" in table and (not isinstance(decide, str) or "\n" in decide
+                                         or set(re.findall(r"\{([^{}]*)\}", decide)) != set(PROMPT_PLACES)):
+            raise ConfigError(f"{path}: {where} decide_prompt must be one line of text with {{key}} and {{token}}, and no other place")
         stops = table["stop_patterns"]
         if not isinstance(stops, list) or not all(isinstance(x, list) and len(x) in (2, 3)
                                                   and all(isinstance(v, str) and v for v in x[:2])
@@ -529,7 +563,7 @@ def _harnesses(path: Path, found: object) -> dict[str, Harness]:
                 re.compile(pattern)
             except re.error as e:
                 raise ConfigError(f"{path}: {where} stop_patterns: {pattern!r} is no regular expression ({e})") from None
-        read[harness] = (harness, prompt, tuple((x[0], x[1], x[2] if len(x) == 3 else True) for x in stops))
+        read[harness] = (harness, prompt, tuple((x[0], x[1], x[2] if len(x) == 3 else True) for x in stops), decide)
     return read
 
 
@@ -609,7 +643,7 @@ def _cell(path: Path, where: str, cell: str, value: object, own: str, profiles: 
 
 
 Profile = tuple[tuple[tuple[str, str], ...], str, str, Harness, str, tuple[str, str], tuple[str, ...],
-                tuple[tuple[str, ProfileRun], ...]]
+                tuple[tuple[str, ProfileRun], ...], tuple[str, str, str] | tuple[()]]
 
 
 def _profile(path: Path, found: object, name: str, harnesses: Mapping[str, Harness]) -> Profile:
@@ -622,7 +656,8 @@ def _profile(path: Path, found: object, name: str, harnesses: Mapping[str, Harne
     and effort are checked against that profile's provider and harness, and get that provider's prefix. Only one level: the
     named table's own cells play no part. `permission_mode` is optional ("" when it is left out), and so is `credential`
     (`keychain`). The file uses catalog model IDs for runs and reviews. This function returns the names the harness sees,
-    including the provider prefix for pi."""
+    including the provider prefix for pi. Last, the decider's cell (`decide`, optional): (model, effort, the profile that
+    runs it), checked as a cell is; its profile's harness needs a `decide_prompt`. Empty when the table has none."""
     if isinstance(found, dict) and "ollama" in found:
         raise ConfigError(f"{path}: remove [profiles.ollama]; use [profiles.pi-ollama] instead: `owlcode install` does it")
     if name == "ollama":
@@ -670,10 +705,18 @@ def _profile(path: Path, found: object, name: str, harnesses: Mapping[str, Harne
                           for cell, (model, effort, other) in zip(CELLS, cells, strict=True))
         review = (_catalog_cell(where, routes[profile], "review_model", "review_effort", table["review_model"],
                                 table["review_effort"]), table["review_effort"])
+        decide: tuple[str, str, str] | tuple[()] = ()
+        if "decide" in table:
+            model, effort, other = _cell(path, f"[profiles.{profile}]", "decide", table["decide"], profile, found)
+            if not runs[other].harness[3]:
+                raise ConfigError(f"{where} decide runs on the harness {runs[other].harness[0]}, whose "
+                                  f"[harnesses.{runs[other].harness[0]}] has no decide_prompt (see {EXAMPLE})")
+            decide = (_catalog_cell(where if other == profile else f"{where} (on [profiles.{other}])", routes[other],
+                                    "decide model", "decide effort", model, effort), effort, other)
         own = runs[profile]
-        used = tuple(dict.fromkeys(other for _, _, other in cells if other != profile))
+        used = tuple(dict.fromkeys(other for _, _, other in (*cells, *([decide] if decide else [])) if other != profile))
         read[profile] = (run_cells, own.key_check, own.permission, own.harness, own.credential, review,
-                         tuple(other for _, _, other in cells), tuple((other, runs[other]) for other in used))
+                         tuple(other for _, _, other in cells), tuple((other, runs[other]) for other in used), decide)
     if name not in read:
         raise ConfigError(f"{path}: inference_profile {name!r} has no [profiles.{name}] table: one of {', '.join(sorted(read))}")
     return read[name]
@@ -1091,6 +1134,8 @@ def rerun_pending(pr: Mapping[str, Any], why: str, since: float, now: float, cfg
     return False
 
 
+BUSY_WAIT = "fix waits: its session is busy"  # the plan's reason for a fix that no session took while a session of the key works
+SLOT_WAIT = "fix waits: a slot"  # ... and while no free slot is the only thing that a new session lacks
 ESCALATION = "This issue waits for a fix"  # the first words of the orchestrator's escalation comment
 
 
@@ -1143,7 +1188,7 @@ def cell_config(cfg: Config, profile: str, effort: str) -> Config:
     other = dict(cfg.cell_runs)[profile]
     return replace(cfg, inference_profile=profile, profile_key_check=other.key_check, permission_mode=other.permission,
                    credential=other.credential, harness=other.harness[0], skill_prompt=other.harness[1],
-                   stop_patterns=other.harness[2], cell_profiles=(), cell_runs=(),
+                   stop_patterns=other.harness[2], decide_prompt=other.harness[3], cell_profiles=(), cell_runs=(),
                    run_command=run_template(cfg.session_host, other.harness[0], Path(f"[profiles.{profile}]"), effort=bool(effort)))
 
 
@@ -1165,11 +1210,15 @@ def run_line(model: str, effort: str, review: tuple[str, str] = ("", ""), token:
     return f"{line} (start {token})" if token else line
 
 
+def token_host(host_name: str) -> str:
+    """The host's name as a start token holds it: characters outside the token's set become `-`, then a cut."""
+    return re.sub(r"[^A-Za-z0-9.-]+", "-", host_name).strip(".-")[:63] or "host"
+
+
 def start_token(at: float, host_name: str) -> str:
     """The token of one start: its UTC time to the second and the host's name, so two starts of one key never
     share it. The orchestrator writes it in its run line and gives it to the session in its start prompt (`{token}`)."""
-    name = re.sub(r"[^A-Za-z0-9.-]+", "-", host_name).strip(".-")[:63] or "host"
-    return f"{datetime.fromtimestamp(at, UTC):%Y%m%dT%H%M%SZ}-{name}"
+    return f"{datetime.fromtimestamp(at, UTC):%Y%m%dT%H%M%SZ}-{token_host(host_name)}"
 
 
 RUN_TOKEN = re.compile(r"^Run: [^\n]*\(start ([0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]{1,63})\)")
@@ -1186,6 +1235,69 @@ def pending_start(issue: Mapping[str, Any], now: float, window: int) -> tuple[st
     made, body = max(runs, key=lambda run: run[0])
     found = RUN_TOKEN.match(body)
     return (found.group(1), made) if found and now - made < window else None
+
+
+NO_CLAIM = "No session claimed this issue after "  # the first words of the note on an issue whose starts all failed
+UNCLAIMED_REASON = "no session claimed it after 2 starts"  # the plan's row `yours`
+
+
+def start_times(issue: Mapping[str, Any]) -> list[float]:
+    """When each start from Todo was written on the issue, oldest first: the run lines that carry a start token. A restart of
+    the service keeps them, as `fix_started_at` keeps the fix lines."""
+    return sorted(made for c in issue.get("comments") or [] if RUN_TOKEN.match(str(c.get("body") or ""))
+                  and (made := _seconds(c.get("created"))) is not None)
+
+
+def error_line(tail: str) -> str:
+    """The last line of an agent's output that names an error, cut to 200 characters. A line with a long token in it (a key) and
+    any other line give nothing: the note on the issue holds no key and no prompt."""
+    for line in reversed(tail.splitlines()):
+        line = line.strip()
+        if "error" in line.lower():
+            return "" if re.search(r"[A-Za-z0-9_-]{32,}", line) else line[:200]
+    return ""
+
+
+def no_claim_note(starts: int, error: str) -> str:
+    """The comment on an issue that `starts` sessions did not claim: what the owner reads, with the last agent's error line."""
+    why = f"The last agent's error: {error.rstrip('.')}." if error else "The last agent left no error line."
+    return f"{NO_CLAIM}{starts} starts. {why} Run owlcode check, then move the issue to Todo again."
+
+
+DECIDER = "Decider:"  # the first word of a decider's claim line (agents/decider.md "Before you read" step 3)
+
+
+def decider_line(model: str, effort: str, token: str) -> str:
+    """The line that the orchestrator writes on an issue in Decide before it starts the issue's decider: the decider takes a
+    `Decider:` line with its own token for its start, and any other line newer than the stay's start for another's claim."""
+    return f"{DECIDER} {model}, effort {effort or 'none'} (start {token})"
+
+
+DECIDER_REFUSED = "Decider start refused:"  # the first words of a decider line after the host refused its start: no claim
+
+
+def retired_line(body: str, token: str) -> str | None:
+    """The body of a `Decider:` line of start `token` as a refused start's line (`Decider start refused: ...`), or None when the
+    body is not such a line. No reader takes the new first words for a claim (`decider_said`, agents/decider.md step 3)."""
+    first = body.partition("\n")[0]
+    found = DECIDER_TOKEN.search(first)
+    if not first.startswith(DECIDER) or not found or found.group(1) != token:
+        return None
+    return DECIDER_REFUSED + body[len(DECIDER):]
+
+
+DECIDER_TOKEN = re.compile(r"\(start ([0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]{1,63})\)")
+
+
+def decider_said(issue: Mapping[str, Any], refused: Collection[str] = ()) -> float | None:
+    """When the newest `Decider:` line of the issue was written (an orchestrator's or a session's own), or None. A line whose
+    start token is in `refused` (a start that the host refused: no session exists for it) is no line."""
+    def counts(body: str) -> bool:
+        found = DECIDER_TOKEN.search(body.partition("\n")[0])
+        return body.startswith(DECIDER) and not (found and found.group(1) in refused)
+
+    return max((made for c in issue.get("comments") or [] if counts(str(c.get("body") or ""))
+                and (made := _seconds(c.get("created"))) is not None), default=None)
 
 
 # `{env}` is ` --env VAR=` for the key variable of each other profile of the catalog: the daemon holds the keys
@@ -1272,7 +1384,7 @@ def command_for(template: str, key: str, mode: str, model: str = "", effort: str
         raise ValueError(f"refused to start {key!r} with {workers!r} workers")
     if bad := next((name for name in hide if not ENV_NAME.fullmatch(name)), None):
         raise ValueError(f"refused to start {key!r} with the variable {bad!r}")
-    if "{label}" in template and not SESSION_LABEL.fullmatch(label):
+    if "{label}" in template and not (SESSION_LABEL.fullmatch(label) or DECIDER_LABEL.fullmatch(label)):
         raise ValueError(f"refused to start {key!r} with the label {label!r}")
     if "{cwd}" in template and not cwd:
         raise ValueError(f"refused to start {key!r} with no folder")
@@ -1296,6 +1408,38 @@ SESSION_LABEL = re.compile(r"^([A-Z][A-Z0-9]{0,9}-[0-9]{1,7}) ·(?: #[0-9]{1,3})
 BUSY = {"working", "blocked"}  # herdr's agent states of a session that has not finished
 FINISHED = {"idle", "done"}  # herdr's agent states of a session that may close: "unknown" stays open too
 HOUR = 3600
+# A session that the host shows idle holds its slot this long (OWL-134): a session that waits for its own background test run
+# shows idle while its tests use the CPUs. A constant, not a config key: an installed config needs no new key.
+IDLE_SLOT_SECONDS = 600
+
+
+@dataclass
+class Sessions:
+    """What the host's list showed at its last read, for the slots (OWL-134): the keys that have a busy session, and for each
+    key with an idle session and no busy one, when this process first saw it idle (the list has no time of its own). A key whose
+    sessions are all done, or that has none, is in neither (on herdr a `done` session is an idle one: `done_is_idle`, which follows the
+    host in force, so during a switch from Paseo an old Paseo `done` session counts as idle for at most `IDLE_SLOT_SECONDS`). Memory only: a restart sees each idle session as new, so it holds
+    its slot for another `IDLE_SLOT_SECONDS`. A list that failed to read leaves the last read as it was and sets `ok` to False:
+    the slots are then not told from it."""
+
+    busy: set[str] = field(default_factory=set)
+    idle: dict[str, float] = field(default_factory=dict)
+    ok: bool = True
+
+    def read(self, spaces: Iterable[tuple[str, str]], now: float, done_is_idle: bool = False) -> None:
+        """Take one read of the list: each (issue key, agent status) of a session that carries the orchestrator's label. With
+        `done_is_idle` (herdr: a pane at rest after a turn shows `done`, OWL-146) a `done` session counts as an idle one; on Paseo
+        `done` is an agent in error or closed, which holds no slot."""
+        listed = list(spaces)
+        rest = {"idle", "done"} if done_is_idle else {"idle"}
+        self.busy = {k for k, status in listed if status in BUSY}
+        self.idle = {k: self.idle.get(k, now) for k in {k for k, status in listed if status in rest} - self.busy}
+        self.ok = True
+
+    def working(self, now: float) -> dict[str, str]:
+        """The keys whose sessions work, with why: `busy`, or `idle N min` for an idle one younger than `IDLE_SLOT_SECONDS`."""
+        return {**{k: f"idle {int((now - since) // 60)} min" for k, since in self.idle.items() if now - since < IDLE_SLOT_SECONDS},
+                **{k: "busy" for k in self.busy}}
 
 
 def key_variable(profile: str) -> str:
@@ -1334,19 +1478,37 @@ def pytest_workers(max_runs: int, cpus: int | None = None) -> int:
     for all products, so the products of one endpoint can hold every slot of it: the products on one machine share its CPUs,
     and a product on another machine uses that machine's count. A count of the slots that the endpoint holds now would give
     the first run all CPUs, and the runs that start after it would overload the machine. Without the share each run starts one
-    worker per CPU, and `max_runs` runs overload the Mac (OWL-34: a load average of 21 on 14 cores)."""
+    worker per CPU, and `max_runs` runs overload the Mac (OWL-34: a load average of 21 on 14 cores). The share is a floor:
+    the plugin `.workflow/pytest_workers.py` raises a run's count while the machine's load average shows idle CPUs."""
     return max(2, (cpus or os.cpu_count() or 1) // max(1, max_runs))
 
 
 def format_run(cfg: Config, key: str, mode: str, model: str, effort: str, label: str, cwd: str, token: str,
-               profile: str = "") -> str:
+               profile: str = "", decide: bool = False) -> str:
     """The run's command on the cell's profile (`cell_config`), the profile in force when `profile` is empty. On
-    Paseo each agent also empties the key variables of every other profile (`hidden_keys`)."""
+    Paseo each agent also empties the key variables of every other profile (`hidden_keys`). With `decide`, the decider's
+    command: the harness's `decide_prompt` in place of its `skill_prompt`, and no pytest workers (a decider changes no file)."""
     in_force = cfg.inference_profile
     hide = hidden_keys(cfg, profile or in_force) if cfg.session_host == "paseo" else ()
     cfg = cell_config(cfg, profile or in_force, effort)
     return command_for(cfg.run_command, key, mode, model, effort, label, cwd, token, cfg.inference_profile,
-                       cfg.permission_mode, cfg.skill_prompt, in_force, hide, pytest_workers(cfg.max_runs, cfg.endpoint.cpus))
+                       cfg.permission_mode, cfg.decide_prompt if decide else cfg.skill_prompt, in_force, hide,
+                       0 if decide else pytest_workers(cfg.max_runs, cfg.endpoint.cpus))
+
+
+# A decider's session (`decider_label`: `ABC-668 · decide`) has a label of its own, which `own_key` does not read: a wake
+# for the key, the busy and idle sessions of a start and a fix, the slots and the stops never see it. `decider_key` reads it.
+DECIDER_LABEL = re.compile(r"^([A-Z][A-Z0-9]{0,9}-[0-9]{1,7}) · decide$")
+
+
+def decider_label(key: str) -> str:
+    return f"{key.upper()} · decide"
+
+
+def decider_key(label: object) -> str | None:
+    """The issue key of a decider's session that the orchestrator labelled, else None."""
+    found = DECIDER_LABEL.match(str(label or ""))
+    return found.group(1) if found else None
 
 
 def session_label(key: str, start: int = 1) -> str:
@@ -1487,13 +1649,14 @@ def drop_comment(key: str) -> str:
 
 # -- The round's plan: what the terminal, the log and the state file show. A GUI reads the state file, never the text.
 
-PLAN_VERSION = 7  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
+PLAN_VERSION = 9  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
 # `yours` is a list of what waits on the owner, no longer a count; 4: no key `session`; 5: `pause`; 6: `pause` is a list, a row for each profile with a stop
-# 7: the state file's `hosts`, each session's host (`Hosts.record`)
+# 7: the state file's `hosts`, each session's host (`Hosts.record`); 8: `deciding`, the issues in Decide with a decider at work;
+# 9: `no_session`, the issues in In Progress that hold no slot
 AREA_WAIT = "area "  # the first word of `pick_starts`' reason for the Area rule: such an issue waits in its Area's queue
 NO_SLOT = "no free slot"  # an issue with an Area that waits for a slot waits in its Area's queue too: the round's line has the count
 STARTS = ("started", "would_start")
-QUIET = ("would_start", "would_start_fix", "would_escalate", "would_wake")  # a dry run's events that repeat each round: the loop prints them when they change
+QUIET = ("would_start", "would_start_fix", "would_escalate", "would_wake", "would_start_decider")  # a dry run's events that repeat each round: the loop prints them when they change
 HEARTBEAT_SECONDS = 900  # a quiet loop prints one `no change since` line after this long
 # The time limits of a stale pull request. Constants, not config keys: an installed config needs no new key.
 NO_REVIEW_SECONDS = 20 * 60  # ready, and no `verdict` run on its head this long after its last commit: no review started
@@ -1525,8 +1688,8 @@ OWNER_REASONS = (
 @dataclass(frozen=True)
 class Event:
     """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
-    escalation_failed, closed, would_close, close_failed, closed_pr, would_close_pr or close_pr_failed. A start carries the
-    run's model and effort level.
+    escalation_failed, no_claim, no_claim_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
+    would_start_decider, decider_line_failed, decider_read_failed or draft_read_failed. A start carries the run's model and effort level.
     `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text."""
 
     kind: str
@@ -1654,12 +1817,18 @@ def pr_status(issue: Mapping[str, Any], pr: Mapping[str, Any], cfg: Config, now:
 def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], cfg: Config, *, stamp: str,
                slots: Mapping[str, str], running: Sequence[str], areas: Mapping[str, str | None], events: Sequence[Event],
                waits: Sequence[Wait], stacks: Sequence[tuple[str, str]], by_hand: Sequence[Dropped] = (),
-               busy: Collection[str] | None = None, pause: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+               busy: Collection[str] | None = None, pause: Sequence[Mapping[str, Any]] = (),
+               deciding: Collection[str] = (), unclaimed: Collection[str] = (), no_session: Collection[str] = ()) -> dict[str, Any]:
     """The round as data: the counts, `pause` (a row for each profile with a stop: its retry's wait or its pause, with the key, cause and phase), one queue per Area (the issues that hold it, then its issues in Todo in the order they
     start: those that wait for the Area or for a slot, and the blocked ones), the slots in use with why each counts
     (`Runner.held`), the other waits, the count of the issues in Todo that a skip label holds back (`hands_off`), the events, the draft stacks, and the open pull requests of canceled issues
     that the owner closes by hand (`close_by_hand`). Each open pull request of an issue with its state (`prs`,
-    `pr_status`; `busy` as it takes it), and what waits on the owner (`yours`: each key, its pull request and the reason). Keys, Area names, states and reasons only: no issue text."""
+    `pr_status`; `busy` as it takes it), and what waits on the owner (`yours`: each key, its pull request and the reason).
+    `deciding`: the issues in Decide whose decider session is at work; such an issue is not in `yours` (the decider may answer
+    it), and every other issue in Decide is: a `For the owner` comment, a decider that ended with no comment, or no decider.
+    `unclaimed`: the issues in Todo that two starts did not get claimed; each is in `yours` too.
+    `no_session`: the issues in In Progress that hold no slot because no session of them works (`Runner.silent`), each with its reason.
+    Keys, Area names, states and reasons only: no issue text."""
     by_key = {str(i["identifier"]): i for i in issues}
     now = _seconds(stamp) or 0.0
     states: list[dict[str, Any]] = []
@@ -1669,10 +1838,11 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
         if found is not None:
             state, reason, since = pr_status(i, found, cfg, now, busy)
             states.append({"key": key, "number": int(found.get("number") or 0), "state": state, "reason": reason, "since": _stamp(since)})
-            if state == PR_OWNER:
+            if state == PR_OWNER and key not in deciding:
                 yours.append({"key": key, "pr": states[-1]["number"], "reason": reason})
-        elif waits_on_owner(i, cfg) and (owner := owner_wait(i, None, cfg)):
+        elif waits_on_owner(i, cfg) and key not in deciding and (owner := owner_wait(i, None, cfg)):
             yours.append({"key": key, "pr": None, "reason": owner[0]})
+    yours += [{"key": key, "pr": None, "reason": UNCLAIMED_REASON} for key in sorted(unclaimed) if key in by_key]
     with_pr = open_pr_keys(issues, prs)
     started = [e.key for e in events if e.kind in STARTS]
     holders = [k for k in running if k in by_key] + [k for k in started if k not in running]
@@ -1712,7 +1882,8 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     return {
         "version": PLAN_VERSION, "time": stamp, "poll_seconds": cfg.poll_seconds, "building": len(slots), "max_runs": cfg.max_runs,
         "reviewing": len(reviewing),
-        "yours": yours, "prs": sorted(states, key=lambda p: p["number"]),
+        "no_session": [{"key": k, "reason": f"{cfg.in_progress}, no session works"} for k in sorted(no_session)],
+        "yours": yours, "deciding": sorted(deciding), "prs": sorted(states, key=lambda p: p["number"]),
         "slots": [{"key": k, "reason": why} for k, why in slots.items()], "areas": queues,
         "other_waits": [{"key": w.key, "reason": w.reason} for w in other],
         "hands_off": hands_off,
@@ -1731,7 +1902,8 @@ def shown_state(plan: Mapping[str, Any]) -> dict[str, Any]:
     return {"counts": counts_text(plan), "slots": [s["key"] for s in plan["slots"]], "pause": plan.get("pause"),
             "quiet": [e for e in plan["events"] if e["event"] in QUIET], **{k: plan[k] for k in ("areas", "other_waits", "stacks")},
             "hands_off": plan.get("hands_off") or 0, "close_by_hand": plan.get("close_by_hand") or [],
-            "yours": plan.get("yours"), "prs": [{k: p[k] for k in ("key", "number", "state", "reason")} for p in plan.get("prs") or []]}
+            "no_session": plan.get("no_session") or [],
+            "yours": plan.get("yours"), "deciding": plan.get("deciding") or [], "prs": [{k: p[k] for k in ("key", "number", "state", "reason")} for p in plan.get("prs") or []]}
 
 
 def by_hand_text(close: Mapping[str, Any]) -> str:
@@ -1791,9 +1963,9 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     """The grouped lines: the round's line (the full UTC time, then the counts), the slots in use with why each counts
     (when a slot is held), `pause`'s retrying or paused line, the events, then one line per Area
     (`docs  ABC-602 ▸ ABC-636, ABC-639`), the other waits, the draft stacks, one row
-    per open pull request with its state (`#897  ABC-943 in review`; the ones that wait on the owner are in `yours` only), and
-    the row `yours`: what waits on the owner with its reason, the count of the `hands-off` issues and the pull
-    requests of canceled issues that the owner closes by hand."""
+    per open pull request with its state (`#897  ABC-943 in review`; the ones that wait on the owner are in `yours` only), the
+    row `deciding` (the issues in Decide with a decider at work), and the row `yours`: what waits on the owner with its
+    reason, the count of the `hands-off` issues and the pull requests of canceled issues that the owner closes by hand."""
     lines = [f"{plan['time']} {counts_text(plan)}"]
     if plan["slots"]:
         lines.append("slots: " + " · ".join(f"{s['key']} ({s['reason']})" for s in plan["slots"]))
@@ -1816,9 +1988,13 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
         rows.append((q["area"], " ▸ ".join(p for p in (held, queue) if p) if held else f"▸ {queue}"))
     if plan["other_waits"]:
         rows.append(("other waits", " · ".join(f"{w['key']} {w['reason']}" for w in plan["other_waits"])))
+    if plan.get("no_session"):
+        rows.append(("waits", " · ".join(f"{w['key']} ({w['reason']})" for w in plan["no_session"])))
     if plan["stacks"]:
         rows.append(("draft stacks", ", ".join(f"{s['key']} on {s['on']}" for s in plan["stacks"]) + " (by hand: /implement)"))
     rows += [(f"#{p['number']}", pr_text(p)) for p in shown_prs(plan)]
+    if plan.get("deciding"):
+        rows.append(("deciding", ", ".join(plan["deciding"])))
     listed = [your_text(y) for y in plan["yours"]] if isinstance(plan.get("yours"), list) else []
     if yours := listed + [hands_off_text(plan)] * bool(plan.get("hands_off")) + [by_hand_text(c) for c in plan.get("close_by_hand") or []]:
         rows.append(("yours", " · ".join(yours)))
@@ -1829,8 +2005,21 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     return lines
 
 
+# A halt whose cause an unlock clears: after a restart of the Mac the step is `owlcode up`. The cause that the orchestrator
+# writes for a start that failed on a keychain error is `credential failure` (`Halt.stop`; it also covers a key that the host
+# refuses, which `owlcode up` does not clear: a known imprecision). `Paseo daemon not started on NAME: exit N` is no such cause:
+# `daemon_step` drives the service's own daemon, which `owlcode up` does not start. `Tailscale is not connected` is none (`up`
+# does not connect Tailscale), and a key missing from the keychain is none either (OWL-145).
+HALT_AFTER_RESTART = re.compile(r"credential failure", re.IGNORECASE)
+
+
 def halt_banner(plan: Mapping[str, Any]) -> list[str]:
-    return [f"halted: {plan['halted']}"] if plan.get("halted") else []
+    """The banner line of a halt. A cause that a restart of the Mac leaves (a start that failed on a locked keychain) names
+    `owlcode up` as the step (OWL-139)."""
+    if not plan.get("halted"):
+        return []
+    cause = str(plan["halted"])
+    return [f"halted: {cause}" + (": run owlcode up" if HALT_AFTER_RESTART.search(cause) else "")]
 
 
 def event_json(plan: Mapping[str, Any]) -> list[str]:
@@ -1947,10 +2136,17 @@ def _one_line(items: Sequence[str], width: int, first: str) -> str:
     return first  # not reached: shown == 0 returns
 
 
+def _clip(line: str, width: int) -> str:
+    return line if len(line) <= width else line[:max(1, width - 1)] + "…"
+
+
 def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None, commit: str = "") -> list[str]:
     """The plan as the lines of a screen `width` wide and `height` tall: the round's local time, the counts and the plan's
-    age (in a narrow pane `updated` goes first, then the counts' names `b` and `r`, then the age); each Area in bold with the issues that hold it (`●` building, `◐` in review) and its Todo queue after
-    `▸`, wrapped; then `yours`: what waits on the owner with its reason (bold yellow), `pull requests`: each other open
+    age (in a narrow pane `updated` goes first, then the counts' names `b` and `r`, then the age); then the slots with the session of each
+    (`slots  2 of 4: ABC-12 (busy), XYZ-7 (idle 3 min)`) and the issues in In Progress that no session works on
+    (`waits  ABC-9 (In Progress, no session works)`); each Area in bold with the issues that hold it (`●` building, `◐` in review) and its Todo queue after
+    `▸`, wrapped; then `yours`: what waits on the owner with its reason (bold yellow), `deciding`: the issues in Decide with a
+    decider at work, `pull requests`: each other open
     pull request on one line with its age and state (a stale one red), and `other`: the count of the `hands-off` issues, the other waits, the draft stacks,
     the closes by hand and, while two hosts are in use, the keys of each host's sessions (`hosts_text`).
     When the plan is taller than the screen, each queue takes one line ending in `+N more`; when it is still taller, the
@@ -1985,6 +2181,10 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
         top.append(head + paint(you, BOLD_YELLOW if mark else "") + (" · " + paint(tail, RED if old else GRAY) if tail else "") + (paint(mine, GRAY) if mine else ""))
     elif not top:
         top.append("no round yet")
+    if slots := plan.get("slots") or []:  # the sessions that hold the slots, then the issues in In Progress that have none (OWL-134)
+        top.append(_clip(f"slots  {len(slots)} of {plan['max_runs']}: " + ", ".join(f"{s['key']} ({s['reason']})" for s in slots), width))
+    if silent := plan.get("no_session") or []:
+        top.append(_clip("waits  " + ", ".join(f"{w['key']} ({w['reason']})" for w in silent), width))
 
     def areas(compact: bool, queues: bool = True) -> list[str]:
         lines: list[str] = []
@@ -2012,7 +2212,9 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
         return f" ({_ago(now - _utc(str(item['since']), '%Y-%m-%dT%H:%M:%SZ'))})" if item.get("since") else ""
     yours = [(cut(f"  {your_text(y)}"), BOLD_YELLOW) for y in plan["yours"]] if isinstance(plan.get("yours"), list) else []
     prs = [(cut(f"  #{p['number']} {p['key']}{aged(p)} {pr_text(p)[len(str(p['key'])) + 1:]}"), RED if p["state"] == PR_STALE else "") for p in shown_prs(plan)]
-    sections = [(name, lines) for name, lines in (("yours", yours), ("pull requests", prs), ("other", [(cut(x), "") for x in other])) if lines]
+    deciding = [(cut(f"  {key}"), "") for key in plan.get("deciding") or []]
+    sections = [(name, lines) for name, lines in (("yours", yours), ("deciding", deciding), ("pull requests", prs),
+                                                  ("other", [(cut(x), "") for x in other])) if lines]
     rest = [line for name, lines in sections for line in [(name, BOLD, True), *((text, code, False) for text, code in lines)]]
     body = areas(compact=False)
     if len(top) + len(body) + len(rest) > height:
@@ -2254,6 +2456,8 @@ class HerdrHost:
     it as a machine, and the owner answers or takes over the run there. The pane belongs to the herdr server, so a restart
     of the orchestrator does not end it. Checked by hand as the agents' user, 2026-11-10."""
 
+    done_is_idle = True  # a pane at rest after a turn shows `done`: the slots count it as an idle session (OWL-146)
+
     def __init__(self, run: Run = run_quiet) -> None:
         self.run = run
 
@@ -2417,11 +2621,13 @@ class PaseoHost:
         return self.run(argv, env={PASSWORD_VARIABLE: self.password(self.endpoint.password_item)})
 
     def start(self, label: str, command: str, cwd: str) -> str:
-        key = own_key(label)
+        """A decider's agent gets a workspace of its own title (`KEY decide`): the close of a run's workspace never takes it."""
+        key = own_key(label) or decider_key(label)
         argv = shlex.split(command)
         if not key or argv[:2] != ["paseo", "run"]:
             raise ValueError("invalid Paseo start")
-        made = self.call("workspace", "create", "--isolation", "local", "--path", cwd, "--title", key, "-q")
+        title = key if own_key(label) else f"{key} decide"
+        made = self.call("workspace", "create", "--isolation", "local", "--path", cwd, "--title", title, "-q")
         space = made.stdout.strip()
         if made.returncode or not AGENT_ID.fullmatch(space):
             raise RuntimeError("Paseo did not return a new workspace ID")
@@ -2635,10 +2841,16 @@ class PaseoHost:
         if not AGENT_ID.fullmatch(workspace):
             raise RuntimeError(f"refused to archive the agent {workspace!r}")
         agents = self._agents()  # before the archive: an archived agent leaves the list
-        key = next((own_key(a.get("name")) for a in agents if workspace in (a.get("id"), a.get("shortId"))), None)
+        name = next((a.get("name") for a in agents if workspace in (a.get("id"), a.get("shortId"))), None)
+        key = own_key(name)
         done = self.call("archive", workspace)
         if done.returncode != 0:
             raise RuntimeError(f"paseo archive failed: {(done.stderr or done.stdout).strip()[:300]}")
+        if decided := decider_key(name):  # a decider's own workspace, once: a failure leaves an empty workspace for the owner
+            for space in self._workspace_list():
+                if str(space.get("name") or "").upper() == f"{decided} DECIDE":
+                    self._archive_workspace(str(space.get("workspaceId") or ""))
+            return
         if key is None or any(own_key(a.get("name")) == key and a.get("status") == "running"
                               and workspace not in (a.get("id"), a.get("shortId")) for a in agents):
             return
@@ -2676,7 +2888,7 @@ class PaseoEndpoints:
         return next((h for h in self.hosts if not h.endpoint.host), None)
 
     def start(self, label: str, command: str, cwd: str) -> str:
-        host = self.of_key(own_key(label))
+        host = self.of_key(own_key(label) or decider_key(label))
         try:
             session = host.start(label, command, cwd)
         except LaunchUnknown as e:
@@ -2740,6 +2952,8 @@ class ProcessHost:
     """A run is a detached process (a new session: a restart of the orchestrator does not end it), its output in a file.
     For a host with no herdr, and for the tests."""
 
+    reports_status = False  # it lists no session, so no slot is told from a list: each issue in In Progress holds one (OWL-134)
+
     def __init__(self, log_dir: Path) -> None:
         self.log_dir = log_dir
         self.procs: dict[str, subprocess.Popen[bytes]] = {}
@@ -2748,7 +2962,8 @@ class ProcessHost:
         """The session's id is its log file's name, `KEY-YYYYMMDDTHHMMSS` (`-N` when two starts of a key share a second): the
         label is the same for two starts of a key, so it cannot name a file."""
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        base = f"{(own_key(label) or 'run')}-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}"
+        name = own_key(label) or (f"{decided}-decide" if (decided := decider_key(label)) else "run")
+        base = f"{name}-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}"
         session, n = base, 1
         while session in self.procs or (self.log_dir / f"{session}.out").exists():
             n += 1
@@ -2903,6 +3118,8 @@ class Hosts:
                  clock: Callable[[], float] = time.time, drop_after: float = 12 * HOUR,
                  endpoints: Collection[str] | None = None, make_endpoint: Callable[[Endpoint], Host] | None = None) -> None:
         self.name, self.primary, self.make, self.clock, self.drop_after = name, primary, make, clock, drop_after
+        self.done_is_idle = getattr(primary, "done_is_idle", False)
+        self.reports_status = getattr(primary, "reports_status", True)  # the host in force starts the sessions: its list tells the slots
         self.seen: dict[str, list[tuple[str, str, float]]] = {name: []}  # host -> (key, id, first seen) of its sessions
         self.unreached: dict[str, float] = {}  # old host -> when its list first failed
         self.where: dict[str, str] = {}  # workspace id -> its host, from the last list: `close`
@@ -3045,6 +3262,8 @@ class Reads:
     labels: Callable[[str], list[str]] | None = None  # one issue's labels: the Area of a closed issue a follow-up came from
     branch: Callable[[int], str] | None = None  # one pull request's branch: the issue of a closed pull request a follow-up came from
     final: Final | None = None  # one issue's state, when it entered it if final, and its labels
+    entered: Callable[[str, str], float | None] | None = None  # when an issue last moved into a state: a stay in Decide's start
+    left_draft: Callable[[int], float | None] | None = None  # when one pull request last left draft (its ready mark): a fix wait counts from it
 
 
 def read_linear(cfg: Config, environ: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
@@ -3083,11 +3302,28 @@ def read_github(cfg: Config) -> list[dict[str, Any]]:
     return found
 
 
+READY_MARK_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) "
+                    "{ timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) { nodes { ... on ReadyForReviewEvent { createdAt } } } } } }")
+
+
+def read_left_draft(cfg: Config, number: int) -> float | None:
+    """When pull request `number` last left draft: the time of its newest ready mark, through `gh`. None when it has none.
+    `gh pr list` has no such field, so a fix wait reads it only for a pull request that has waited `claim_wait_seconds`."""
+    owner, _, name = cfg.repo.partition("/")
+    command = ["gh", "api", "graphql", "-f", f"query={READY_MARK_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
+               "--jq", ".data.repository.pullRequest.timelineItems.nodes[0].createdAt // empty"]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=GH_TIMEOUT, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(f"gh api graphql failed: {done.stderr.strip()[:300]}")
+    return _seconds(done.stdout.strip()) if done.stdout.strip() else None
+
+
 def real_reads(cfg: Config) -> Reads:
     """The reads of one team through its Linear module and its repository."""
     return Reads(issues=lambda: read_linear(cfg), prs=lambda: read_github(cfg),
                  labels=lambda key: list(linear_api(cfg).issue(key)["labels"]), branch=lambda number: read_branch(cfg, number),
-                 final=lambda key: read_final(cfg, key))
+                 final=lambda key: read_final(cfg, key), entered=lambda key, state: _seconds(linear_api(cfg).entered(key, state)),
+                 left_draft=lambda number: read_left_draft(cfg, number))
 
 
 @dataclass(frozen=True)
@@ -3099,6 +3335,7 @@ class Writes:
     comment: Callable[[str, str], None]
     move: Callable[[str, str], None]
     close: Callable[[int, str], None] | None = None  # (number, comment); None: no pull request closes
+    retire: Callable[[str, str], None] | None = None  # (key, token): the service's own `Decider:` line of that start stops being one
     notice: Callable[[str | None, float], None] | None = None
     alert: Callable[[str, str], str] | None = None  # (title, body) -> the key of the issue in the failing team
     alert_comment: Callable[[str, str], None] | None = None  # (key, comment) on an alert issue
@@ -3138,8 +3375,23 @@ def real_writes(cfg: Config) -> Writes:
         if done.returncode != 0:
             raise RuntimeError(f"gh pr close failed: {done.stderr.strip()[:300]}")
 
+    def retire(key: str, token: str) -> None:
+        query = """query Comments($id: String!) { issue(id: $id) { comments(first: 100) { nodes { id body user { isMe } } } } }"""
+        api = linear_api(cfg)
+        found = api.post(query, {"id": key}).get("issue")
+        if not isinstance(found, dict):
+            raise RuntimeError(f"no issue {key}")
+        own = [c for c in (found.get("comments") or {}).get("nodes") or [] if (c.get("user") or {}).get("isMe")
+               and retired_line(str(c.get("body") or ""), token) is not None]
+        if not own:
+            raise RuntimeError(f"no own Decider line of start {token} on {key}")
+        mutation = "mutation Edit($id: String!, $body: String!) { commentUpdate(id: $id, input: { body: $body }) { success } }"
+        for c in own:
+            if not api.post(mutation, {"id": c["id"], "body": retired_line(str(c["body"]), token)}).get("commentUpdate", {}).get("success"):
+                raise RuntimeError("commentUpdate refused")
+
     return Writes(label=label, comment=lambda key, body: linear_api(cfg).comment(key, body),
-                  move=lambda key, state: linear_api(cfg).move(key, state), close=close,
+                  move=lambda key, state: linear_api(cfg).move(key, state), close=close, retire=retire,
                   notice=lambda cause, at: halt_notice(cfg, linear_api(cfg), cause, at),
                   alert=lambda title, body: alert_issue(cfg, linear_api(cfg), title, body),
                   alert_comment=lambda key, body: linear_api(cfg).comment(key, body),
@@ -3392,6 +3644,7 @@ class Halt:
 class Started:
     session: str
     at: float
+    label: str = ""  # the label of the start's workspace: the list shows its state (`ended`)
 
 
 @dataclass(frozen=True)
@@ -3403,6 +3656,8 @@ class StartRound:
     areas: dict[str, str | None]
     busy: frozenset[str] = frozenset()  # the keys of the busy sessions of the one list read
     listed: bool = True  # False: the list read failed, so `busy` knows nothing (then no pull request is stale for want of a session)
+    deciders: Mapping[str, bool] = field(default_factory=dict)  # key -> True when a decider's session of the key is busy in the list
+    unclaimed: tuple[str, ...] = ()  # the keys in Todo that two starts did not get claimed: they wait for the owner
 
 
 @dataclass
@@ -3571,9 +3826,13 @@ class Runner:
     halt: Halt = field(default_factory=Halt)
     confirm_launch: Callable[[], list[Event]] | None = None
     confirmed_slot: str | None = None  # reserve the slot until the next successful plan read
+    confirmed_at: float = 0.0  # when `confirmed_slot` was confirmed: it holds the other teams' slot only while its session is listed, or within `claim_grace_seconds` (OWL-146)
     woke: dict[str, float] = field(default_factory=dict)  # key -> the wait's start (`waiting_since`) whose session was woken: one wake
     # for each event, in memory only (a restart may wake once more: the draft claim still guards the fix round)
     todo_wake: dict[str, bool] = field(default_factory=dict)  # key in Todo -> True: its idle session was woken, False: the wake found none
+    woke_at: dict[str, float] = field(default_factory=dict)  # key -> when its wake went out: no new session for `claim_grace_seconds` after it (memory only)
+    fix_waits: dict[str, str] = field(default_factory=dict)  # key -> why this round's fix wait neither starts nor escalates (BUSY_WAIT, SLOT_WAIT): the plan's `other_waits`
+    draft_said: set[tuple[str, float, str]] = field(default_factory=set)  # (key, wait's start, error type) of a draft_read_failed already printed
     wake_said: set[tuple[str, float, str]] = field(default_factory=set)  # (key, wait's start, error type) of a wake_failed already printed
     shown: dict[str, Any] | None = None  # the state the loop printed last (`shown_state`); None after a failed round
     said_at: float | None = None  # when the loop printed last: a round or a heartbeat
@@ -3587,8 +3846,9 @@ class Runner:
     told: set[str] = field(default_factory=set)  # the workspaces a dry run printed `would close` for: once each
     told_prs: set[int] = field(default_factory=set)  # the pull requests a dry run printed `would close PR` for: once each
     by_hand: list[Dropped] = field(default_factory=list)  # this round's pull requests of canceled issues that are the owner's
-    elsewhere: Callable[[], int] = field(default=lambda: 0)  # the slots that the other teams' runs hold: `max_runs` is one number for all teams
+    elsewhere: Callable[[], int] = field(default=lambda: 0)  # the slots that the other teams' working sessions hold (`slots_elsewhere`): `max_runs` is one number for all teams
     host_name: str = field(default_factory=socket.gethostname)  # the second half of each start token
+    refused_deciders: set[str] = field(default_factory=set)  # the tokens of decider starts that the host refused: their lines hold no stay
     own_tokens: set[str] = field(default_factory=set)  # the start tokens of this process: its own run line never blocks its retry
     prestart: Callable[[], Sequence[Line]] = field(default=lambda: [])  # the setup preflight before a start
     streak: dict[str, Any] = field(default_factory=dict)  # failed rounds in a row: {"first": time, "count": n}; empty after a passed round
@@ -3596,6 +3856,18 @@ class Runner:
     passed_at: str | None = None  # the time of the last passed round that the state file held at the start: a failed round keeps it
     alerts_read: bool = False  # `restore_alerts` read the state file's streak and alerts
     stops: Stops = field(default_factory=Stops)  # the stop and its one retry, shared by every team's Runner
+    decided: dict[str, float] = field(default_factory=dict)  # key in Decide -> when this process started its decider: kept while
+    # the rounds see the issue in Decide, so its own line, which Linear may not show yet, never gets a second start
+    stays: dict[str, float] = field(default_factory=dict)  # key in Decide -> when its stay began (`Reads.entered`): one read a stay
+    deciders: dict[str, Started] = field(default_factory=dict)  # key in Decide -> the decider's session that this process started
+    unclaimed: dict[str, Started] = field(default_factory=dict)  # key -> its newest start from Todo, until the list shows it at rest:
+    # `live` loses a start that is not running (`fix_events`) before `start_decide` reads the list, so the ended start needs its own table
+    errors: dict[str, str] = field(default_factory=dict)  # key -> the error line of its last start's agent that ended before its claim
+    discounted: dict[str, int] = field(default_factory=dict)  # key -> starts whose run line stays on the issue, but that no try counts (a setup failure)
+    todo_entered: dict[str, float | None] = field(default_factory=dict)  # key in Todo -> when its stay began: one read a stay
+    no_claim_said: set[str] = field(default_factory=set)  # keys whose note of a start that no session claimed is on the issue
+    rest: Sessions = field(default_factory=Sessions)  # the host's list as the last read showed it: busy sessions, and when each key began to show idle
+    states: dict[str, str] = field(default_factory=dict)  # key -> its Linear state in this team's last good round: the other teams' count of slots reads it
 
     @property
     def resumed_at(self) -> float | None:
@@ -3642,7 +3914,7 @@ class Runner:
         def remember(session: str) -> None:
             self.last_start[key] = self.clock()
             self.own_tokens.add(token)
-            self.live[key] = Started(session, self.last_start[key])
+            self.live[key] = self.unclaimed[key] = Started(session, self.last_start[key], label)
 
         try:
             remember(self.host.start(label, command, cwd))
@@ -3715,7 +3987,9 @@ class Runner:
             if not failed:
                 continue
             del self.live[key]
+            self.unclaimed.pop(key, None)
             self.tries.pop(key, None)  # no try is counted
+            self.discounted[key] = self.discounted.get(key, 0) + 1  # its run line stays on the issue: the line count skips it too
             try:
                 self.host.close(started.session)  # an archive keeps the agent's history for the owner to read
             except Exception:
@@ -3727,8 +4001,9 @@ class Runner:
             events.append(Event("halted", key, f"start failed for {key}: the agent is in error before its claim", cause))
         return events
 
-    def fix_round(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool) -> list[str]:
-        return [e.text for e in self.fix_events(issues, prs, dry)]
+    def fix_round(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
+                  left_draft: Callable[[int], float | None] | None = None) -> list[str]:
+        return [e.text for e in self.fix_events(issues, prs, dry, left_draft)]
 
     def pause_plan(self) -> list[dict[str, Any]]:
         """The plan's `pause`: one row for each profile with a stop: the stopped session's key and cause, and whether the row
@@ -3758,7 +4033,9 @@ class Runner:
         try:
             listed = [(k, str(s.get("agent_status") or "")) for s in self.host.workspaces() if (k := own_key(s.get("label")))]
         except Exception:
+            self.rest.ok = False
             return None
+        self.rest.read(listed, self.clock(), getattr(self.host, "done_is_idle", False))
         shown = {k for k, _ in listed}
         beside = {k for k, status in listed if status in BUSY} | {k for k in self.live if k not in shown}
         return beside, {k for k, status in listed if status in FINISHED} - beside
@@ -3770,7 +4047,7 @@ class Runner:
         tries again, until the session is idle or the wait ends. A host that finds no session or a busy one answers False: no
         event, and the ladder goes on. A host that fails raises: one `wake_failed` for each wait and error type. A dry run
         sends nothing and says `would wake` for a key whose session the list shows finished. No Linear comment. `fix_events`
-        calls it only while the event is younger than `claim_wait_seconds`."""
+        calls it in every round while the fix waits, until the event has its one wake."""
         found = sessions()
         if found is None or key in found[0]:
             return []
@@ -3791,15 +4068,22 @@ class Runner:
         self.woke[key] = since
         return [Event("woke", key, f"woke the session of {key} ({why})", why)]
 
-    def fix_events(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool) -> list[Event]:
+    def fix_events(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
+                   left_draft: Callable[[int], float | None] | None = None) -> list[Event]:
         """A fix that no session took: the issue waits for a fix (`can_resume`, not the restart label) and its pull request is
-        still ready `claim_wait_seconds` after it began to wait. The session that opened the pull request runs its own fix round
-        and claims it with the draft mark. At once, when the round sees the event, the orchestrator wakes that session with a
-        message, if the host shows it idle (`wake_events`). When none claimed, the orchestrator starts one new session for the issue, once (the owner's
+        still ready `claim_wait_seconds` after it began to wait. The wait counts from the review (or the failed check, or the
+        conflict comment), or from the last time the pull request left draft (`left_draft`) when that is later: a session that
+        claimed the round and went back to ready has its time. The session that opened the pull request runs its own fix round
+        and claims it with the draft mark. When the round sees the event, and at any later round while the fix waits (the session
+        may turn idle late), the orchestrator wakes that session with a message, if the host shows it idle (`wake_events`); a
+        round that woke it starts nothing, and no session starts for `claim_grace_seconds` after a wake. When none claimed, the orchestrator starts one new session for the issue, once (the owner's
         call, 2026-11-16: `fix_began` keeps the start, so a restart or a later round starts no second one), within
         `max_runs` and never beside a busy session of the key in the host's list (or one that this process started and the list does not show). It escalates when that session
         took the fix neither within a second `claim_wait_seconds`, or when the pull request waits again after it. A wait that
-        could not start a session (a session beside it, no free slot, no list) escalates after two `claim_wait_seconds`.
+        could not start a session because the session list cannot be read escalates after two `claim_wait_seconds`. It never
+        escalates while no session was started for the wait and a session of the key is busy, or while a free slot is all that
+        a new session lacks (the owner's call, 2026-12-06): `fix_waits` holds the reason, `fix waits: its session is busy` or `fix waits:
+        a slot`, and the plan shows it in `other_waits`. The session may still take the fix, and a slot may free.
         The times come from GitHub, so a restart loses nothing, except the pause floor: `resumed_at` is kept in memory, so a restart
         within `claim_wait_seconds` after a resume counts from GitHub's times again. While the host's pause of a profile holds
         (`Stops.pause`) the round wakes, starts and escalates nothing for an issue whose cell runs on that profile (a pause of a session with no profile label holds every issue): after the pause, a wait counts from the pause's end
@@ -3807,6 +4091,7 @@ class Runner:
         nothing while a rerun can still come (`rerun_pending`)."""
         lines: list[Event] = []
         now, wait = self.clock(), self.cfg.claim_wait_seconds
+        self.fix_waits = {}
         for key, started in list(self.live.items()):
             if not self.host.alive(started.session):
                 del self.live[key]
@@ -3839,34 +4124,57 @@ class Runner:
                 if began is not None and began >= since:
                     began = max(began, floor)
                 since = max(since, floor)
-            if now - since < wait or self.halted(profile):
-                # A halt stops new sessions and escalations, not wakes of an existing session.
-                if (began is None or began < since) and self.woke.get(key) != event_at:
-                    lines += self.wake_events(key, pr, why, event_at, dry, sessions)
-                continue
+            # The wake goes at any time while the fix waits (the session may turn idle late), once for each event. A wake that
+            # was sent ends this round's turn: that session is on the fix, and a new session beside it would be a second one.
+            if (began is None or began < since) and self.woke.get(key) != event_at:
+                woke = self.wake_events(key, pr, why, event_at, dry, sessions)
+                lines += woke
+                if any(e.kind in ("woke", "would_wake") for e in woke):
+                    self.woke_at[key] = now
+                    continue
+            # The wait counts from the later of: the review (or the failed check, or the conflict), and the last time the pull
+            # request left draft (a session that claimed the round and went back to ready).
+            counted = since
+            if now - counted >= wait and not self.halted(profile) and left_draft is not None:
+                try:
+                    mark = left_draft(int(pr["number"]))
+                except Exception as e:  # no time for the mark: nothing starts or escalates for this wait in this round
+                    if (key, event_at, type(e).__name__) not in self.draft_said:
+                        self.draft_said.add((key, event_at, type(e).__name__))
+                        lines.append(Event("draft_read_failed", key, f"read of the draft marks of PR {pr['number']} failed: {type(e).__name__}: {e}", type(e).__name__))
+                    continue
+                counted = max(counted, mark) if mark is not None else counted
+            if now - counted < wait or self.halted(profile):
+                continue  # a halt stops new sessions and escalations, not the wakes above
             reason = ""  # why no session was started for this wait
             if began is None and not escalated_since(issue, event_at):  # an escalation that failed to move the issue is tried again, not started
                 found = sessions()
                 beside = found[0] if found is not None else None
-                recent = now - self.last_start.get(key, -math.inf) < self.cfg.claim_grace_seconds
+                # a session that was started or woken a moment ago may not show busy in the list yet
+                recent = now - max(self.last_start.get(key, -math.inf), self.woke_at.get(key, -math.inf)) < self.cfg.claim_grace_seconds
                 if beside is None:
                     reason = "the session list could not be read"
                 elif key in beside or recent:
-                    reason = "a session of the key was still busy"
+                    self.fix_waits[key] = BUSY_WAIT  # no escalation while a session of the key works: it may take the fix
+                    continue
                 elif len((self.used(issues, prs, beside) - {key}) | planned) + self.elsewhere() >= self.cfg.max_runs:  # its new session takes the slot of its old one
-                    reason = "no slot was free"
+                    self.fix_waits[key] = SLOT_WAIT  # a free slot is all that is missing: the start comes when one frees
+                    continue
                 else:
                     planned.add(key)
                     lines += self.start_fix(issue, pr, why, dry)
                     continue
-                if now - since < 2 * wait:
+                if now - counted < 2 * wait:
                     continue  # it waits: the session beside it may still claim, and a slot may free
             elif began is not None and began >= since:
-                if now - began < wait:
+                if now - max(began, counted) < wait:
                     continue  # the session that was started has its time
+            if (began is None or began < since) and not escalated_since(issue, event_at) and (found := sessions()) is not None and key in found[0]:
+                self.fix_waits[key] = BUSY_WAIT  # a session of the key works, and none was started for this wait: it may take the fix
+                continue
             if retry_fix:
                 continue  # allow the failed start to retry, but do not shorten the time before escalation
-            minutes = int((now - (began if began is not None and began >= since else since)) // 60)
+            minutes = int((now - (max(began, counted) if began is not None and began >= since else counted)) // 60)
             if began is None:
                 said = f"{why}: no session took the fix in {minutes} min"
             elif began >= since:
@@ -3934,26 +4242,49 @@ class Runner:
 
     def held(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]],
              busy: Collection[str] = ()) -> dict[str, str]:
-        """Each slot in use, key -> why it counts: each issue in In Progress, as the state's name, whatever its pull request
-        and its session show. A fix round counts too: its pull request still says "changes requested", and its session
-        is at rest between two turns or before the wake, so any signal of the pull request or the session would free its slot
-        for a moment, and a new start would take it (`build 5/3`, 2026-11-24). Then each key this process started less than
-        `claim_grace_seconds` ago whose issue is still in Todo (its claim may not show yet): `started N min ago, not claimed
-        yet`. Then each key of `busy` (the busy sessions of the round's one list read) whose issue is in Todo: `session busy,
-        not claimed yet`; a restart loses `last_start`, and without this a busy session of a Todo issue would hold no slot. A
-        run in review holds no slot, whoever started it: its issue is not In Progress, and its session only waits for the
-        verdict. The count can pass `max_runs` by a review that sends a pull request back while all slots are full: the wake of
-        a fix round's session waits for no slot. A new session for a fix still needs a free slot (`fix_events`: it counts the
-        other In Progress issues, not its own). Keys and reasons only: no issue text."""
+        """Each slot in use, key -> why it counts. A slot stands for a session that works (OWL-134, the owner's call, 2026-12-06).
+        An issue in In Progress holds one while a session of its key is busy (`busy`), or idle for less than `IDLE_SLOT_SECONDS`
+        (`idle N min`: a session that waits for its own background test run shows idle while its tests use the CPUs), or this
+        process started or woke it less than `claim_grace_seconds` ago (`started N min ago`, `woken N min ago`: the list may not
+        show it yet). An issue in In Progress with no such session holds none: a session that stopped on an error, one that waits
+        for a wake it will not get, and an approved head that `gates-failed` sent back before a session took it (`silent`
+        lists them). A fix round holds its slot as any such issue does: while its session works. Its pull request still says
+        "changes requested" at rest, so no signal of the pull request counts. A host that lists no session (a plain process),
+        or a list that the last read could not get, keeps the older count: each issue in In Progress, as the state's name.
+        Then each key this process started less than `claim_grace_seconds` ago whose issue is still in Todo (its claim may not
+        show yet): `started N min ago, not claimed yet`. Then each key of `busy` (the busy sessions of the round's one list read)
+        whose issue is in Todo: `session busy, not claimed yet`; a restart loses `last_start`, and without this a busy session
+        of a Todo issue would hold no slot. A run in review holds no slot, whoever started it: its issue is not In Progress, and
+        its session only waits for the verdict. The count can pass `max_runs` by a review that sends a pull request back while
+        all slots are full: the wake of a fix round's session waits for no slot. A new session for a fix still needs a free
+        slot (`fix_events`: it counts the other In Progress issues, not its own). Keys and reasons only: no issue text."""
         now = self.clock()
         todo = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
-        slots = {str(i["identifier"]): self.cfg.in_progress for i in issues if i.get("state") == self.cfg.in_progress}
+        slots = {str(i["identifier"]): why for i in issues if i.get("state") == self.cfg.in_progress
+                 and (why := self.session_slot(str(i["identifier"]), busy, now))}
         for key, at in self.last_start.items():
-            if now - at < self.cfg.claim_grace_seconds and key in todo:
+            if now - at < self.cfg.claim_grace_seconds and key in todo and key in self.unclaimed:  # a start that ended holds no slot
                 slots[key] = f"started {max(1, math.ceil((now - at) / 60))} min ago, not claimed yet"
         for key in sorted(todo & set(busy)):
             slots.setdefault(key, "session busy, not claimed yet")
         return slots
+
+    def session_slot(self, key: str, busy: Collection[str], now: float) -> str:
+        """Why the issue in In Progress holds a slot (`held`), or an empty text when no session of it works."""
+        if not getattr(self.host, "reports_status", True) or not self.rest.ok:
+            return self.cfg.in_progress
+        if key in busy:
+            return "busy"
+        if why := self.rest.working(now).get(key):
+            return why
+        for table, word in ((self.last_start, "started"), (self.woke_at, "woken")):
+            if (at := table.get(key)) is not None and now - at < self.cfg.claim_grace_seconds:
+                return f"{word} {max(1, math.ceil((now - at) / 60))} min ago"
+        return ""
+
+    def silent(self, issues: Sequence[Mapping[str, Any]], slots: Mapping[str, str]) -> list[str]:
+        """The keys in In Progress that hold no slot because no session of them works (the plan's `no_session`)."""
+        return sorted(str(i["identifier"]) for i in issues if i.get("state") == self.cfg.in_progress and str(i["identifier"]) not in slots)
 
     def origin_areas(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]],
                      labels: Callable[[str], list[str]] | None, branch: Callable[[int], str] | None
@@ -3986,7 +4317,8 @@ class Runner:
         return [item.text for item in self.start_decide(issues, prs, dry, labels, branch).items]
 
     def start_decide(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
-                     labels: Callable[[str], list[str]] | None = None, branch: Callable[[int], str] | None = None) -> StartRound:
+                     labels: Callable[[str], list[str]] | None = None, branch: Callable[[int], str] | None = None,
+                     entered: Callable[[str, str], float | None] | None = None) -> StartRound:
         """Start the issues that `pick_starts` picks, within `max_runs`. An issue runs when it is In Progress, or in
         review with its pull request open (agents/README.md "What can start now"), or when this process started it, unless
         it is in Escalated or Decide: an interactive session stays alive after its run ends, and an issue that waits for the owner holds
@@ -4000,11 +4332,17 @@ class Runner:
         With cells on one profile only, or after a stop with no profile label or a halt of every start, nothing starts and no
         issue gets a line, as before. The third guard is the run line of another starter: an issue
         in Todo whose newest run line carries a start token that this process did not make, younger than
-        `started_elsewhere_seconds`, waits (`started elsewhere`). After a restart this process's own tokens are lost, so its
-        own unclaimed start waits too, for that time at most. Just before the round's real starts, the setup preflight runs
+        `started_elsewhere_seconds`, waits (`started elsewhere`). A token that ends with this host's name is this service's own,
+        after a restart too (`own_token`): its unclaimed start is retried as before. Just before the round's real starts, the setup preflight runs
         once (`prestart`): a FAIL enters the halt, so a setup that changed under the running service costs no start, and a
         round with no start to make calls no preflight. A failed check of one profile halts only its cells
-        (`setup_halt`).""" 
+        (`setup_halt`).
+
+        A start whose session the list shows at rest (`FINISHED`, an agent in error or closed) while its issue is still in Todo
+        ended before its claim: its key leaves `recent` at once and the next start comes in this round, with no
+        `claim_grace_seconds` wait. A session that the list does not show as at rest keeps the wait. The tries of a key are the
+        starts on its issue since its last move to Todo (`start_count`), so a restart keeps them. After the second one
+        the key is `unclaimed`: it gets one note on its issue with the last agent's error line and shows in the plan's `yours`.""" 
         lines: list[Event | Wait] = [] if dry else self.write_again(issues)
         now = self.clock()
         alive = {k for k, started in self.live.items() if self.host.alive(started.session)}
@@ -4012,14 +4350,35 @@ class Runner:
         busy: set[str] = set()
         idle: set[str] = set()
         no_list = False
+        deciders: dict[str, bool] = {}
+        ended: set[str] = set()
         try:
-            spaces = [(k, str(s.get("agent_status") or "")) for s in self.host.workspaces() if (k := own_key(s.get("label")))]
+            listed = self.host.workspaces()
+            spaces = [(k, str(s.get("agent_status") or "")) for s in listed if (k := own_key(s.get("label")))]
+            for s in listed:
+                if decided := decider_key(s.get("label")):
+                    deciders[decided] = deciders.get(decided, False) or str(s.get("agent_status") or "") in BUSY
+            self.rest.read(spaces, now, getattr(self.host, "done_is_idle", False))
             busy = {k for k, status in spaces if status in BUSY}
             idle = {k for k, status in spaces if status == "idle"} - busy
             recent |= busy
+            todo_now = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
+            # The start's own workspace, found by its id, else by a label that only it has (a restart numbers the labels again): an
+            # older session of the key may stand at rest.
+            ended = {k for k, started in self.unclaimed.items() if k in todo_now and k not in busy and started.session
+                     and self.at_rest(started, listed)}
         except Exception as e:
             no_list = True
+            self.rest.ok = False
             lines.append(Event("start_failed", "", f"no start this round: the session list failed: {type(e).__name__}", type(e).__name__))
+        for key in ended:  # its start holds no slot and no Area any more: the next start comes in this round
+            started = self.unclaimed.pop(key)
+            self.live.pop(key, None)
+            try:
+                self.errors[key] = error_line(self.host.tail(started.session))
+            except Exception:
+                self.errors[key] = ""  # no line: the note says so
+        recent -= ended
         running = [i for i in issues if i.get("state") == self.cfg.in_progress
                    or (str(i["identifier"]) in recent and not waits_on_owner(i, self.cfg))
                    or (i.get("state") in self.cfg.review_states and pr_for(str(i["identifier"]), prs) is not None)]
@@ -4030,13 +4389,21 @@ class Runner:
         for key in [k for k in self.tries if all(str(i["identifier"]) != k or i.get("state") != self.cfg.todo
                                                  or self.claimed_since_start(i) for i in issues)]:
             del self.tries[key]  # claimed (or gone): its starts no longer count
-        # A start whose session ended before its claim (a locked keychain, a wrong command) is tried once more, then the
-        # key waits for the owner: each start opens a new workspace, and the owner reads the last one.
-        stuck = sorted(k for k, n in self.tries.items() if n >= 2 and k not in recent)
-        lines += [Wait(k, "started twice and never claimed: read its last session; to start it again, run "
-                          "`owlcode restart` or move it out of Todo and back") for k in stuck]
-        candidates = [i for i in issues if can_start(i, self.cfg) and str(i["identifier"]) not in recent | set(stuck)]
+            self.discounted.pop(key, None)
         in_todo = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
+        for table in (self.todo_entered, self.errors, self.unclaimed):
+            for key in [k for k in table if k not in in_todo]:
+                del table[key]
+        self.no_claim_said &= in_todo
+        # A start whose session ended before its claim (a locked keychain, a wrong command) is tried again in the next round,
+        # and once more; after two starts the key waits for the owner, who reads one note on the issue.
+        counts = {str(i["identifier"]): self.start_count(i, entered) for i in issues
+                  if i.get("state") == self.cfg.todo and can_start(i, self.cfg)}
+        stuck = sorted(k for k, n in counts.items() if n >= 2 and k not in recent)
+        if not dry:
+            for key in stuck:
+                lines += self.say_no_claim(next(i for i in issues if str(i["identifier"]) == key), counts[key])
+        candidates = [i for i in issues if can_start(i, self.cfg) and str(i["identifier"]) not in recent | set(stuck)]
         for key in [k for k in self.todo_wake if k not in in_todo]:
             del self.todo_wake[key]
         # A follow-up waits for the merge of its pull request: main does not hold the change before it.
@@ -4049,7 +4416,7 @@ class Runner:
         elsewhere: dict[str, float] = {}
         for issue in candidates:
             found = pending_start(issue, now, self.cfg.started_elsewhere_seconds)
-            if found is not None and found[0] not in self.own_tokens:
+            if found is not None and not self.own_token(found[0]):
                 elsewhere[str(issue["identifier"])] = found[1]
         # The start's time, not its age: the reason stays the same from round to round, so the loop prints no new plan for it.
         lines += [Wait(k, f"started elsewhere at {datetime.fromtimestamp(at, UTC):%H:%M} UTC, not claimed yet") for k, at in elsewhere.items()]
@@ -4108,7 +4475,111 @@ class Runner:
                     break
                 lines += self.record_start(key, model, effort, token, profile=profile)
         return StartRound(lines, [str(i["identifier"]) for i in running], {str(i["identifier"]): area(i) for i in issues},
-                          frozenset(busy), not no_list)
+                          frozenset(busy), not no_list, deciders, tuple(stuck))
+
+    def decide_events(self, issues: Sequence[Mapping[str, Any]], dry: bool,
+                      entered: Callable[[str, str], float | None] | None) -> list[Event]:
+        """Start one decider session for each stay of an issue in Decide (agents/decider.md), on the profile in force's
+        `decide` cell; none with no such cell. An issue with a skip label (`hands-off`) gets none. A stay gets its start when
+        no `Decider:` line is newer than its start (`entered`, the issue's history, read once a stay; an issue made in Decide
+        counts from its creation): a line of this stay, whoever wrote it (this process before a restart, another
+        orchestrator, a session started by hand), ends the stay's starts, whatever its age, so a decider that ended with no
+        answer gets no second start and the issue waits for the owner. So `started_elsewhere_seconds` adds nothing here. This
+        process's own start is kept in `decided` for the whole stay, longer than `claim_grace_seconds`: Linear may not show
+        its line yet. The line comes first (`decider_line`, with the start's token), then the session: a failed write starts
+        nothing, and the next round tries again. A halt, a pause of the cell's profile and the owner's pause hold the start
+        (`blocked`), and the setup preflight runs once before the round's first real start, as for a run. A decider holds
+        no slot of `max_runs` and gets no pytest workers: it changes no file. Its session carries its own label
+        (`decider_label`), so a wake for the key never reaches it. A stay that ends and starts again between two rounds is
+        not seen: the issue then waits for the owner. A start that the host refuses with no session created (not
+        `LaunchUnknown`) frees the stay once the start's own line is edited to `Decider start refused: ...` (`retire_line`: no
+        reader takes it for a claim, in this process or another); the start then comes again when the halt ends. A start that may
+        have made a session, or a line that cannot be edited, keeps the hold. A dry run writes nothing and starts nothing: `would start a decider`."""
+        in_decide = {str(i["identifier"]): i for i in issues if i.get("state") == self.cfg.decide}
+        for table in (self.decided, self.stays, self.deciders):
+            for key in [k for k in table if k not in in_decide]:
+                del table[key]
+        if not self.cfg.decide_cell:
+            return []
+        model, effort, profile = self.cfg.decide_cell
+        events: list[Event] = []
+        checked = False
+        for issue in sorted(in_decide.values(), key=_order):
+            key = str(issue["identifier"])
+            if key in self.decided or set(issue.get("labels") or []) & set(self.cfg.skip_labels) or self.blocked(profile):
+                continue
+            if (said := decider_said(issue, self.refused_deciders)) is not None:
+                try:
+                    stay = self.stay_start(issue, entered)
+                except Exception as e:  # one issue that cannot be read waits; the others go on
+                    events += self.failure("entered", key, e, Event("decider_read_failed", key, f"the stay in Decide of {key} "
+                                                                    f"could not be read: {type(e).__name__}", type(e).__name__))
+                    continue
+                if stay is None or said >= stay:
+                    continue
+            cell = f"({model}, {effort or 'none'})"
+            if dry or self.writes is None:
+                events.append(Event("would_start_decider", key, f"would start a decider for {key} {cell}", model=model, effort=effort))
+                continue
+            if not checked:
+                checked = True
+                if setup := self.setup_halt(profile)[0]:
+                    events.append(Event("halted", key, "no decider start this round: the setup preflight failed", setup))
+                    break
+            token = start_token(self.clock(), self.host_name)
+            label, cwd = decider_label(key), str(Path(self.cfg.run_cwd).expanduser())
+            try:
+                command = format_run(self.cfg, key, "start", model, effort, label, cwd, token, profile, decide=True)
+                self.writes.comment(key, decider_line(model, effort, token))
+            except Exception as e:
+                events += self.failure("decider_line", key, e, Event("decider_line_failed", key, f"Decider line of {key} failed: "
+                                                                     f"{type(e).__name__}", type(e).__name__))
+                continue
+            self.failed.pop(("decider_line", key), None)
+            self.decided[key] = self.clock()
+            try:
+                session = self.host.start(label, command, cwd)
+            except Exception as e:  # the halt stops the next starts; the line holds the stay unless the host refused with no session
+                if not isinstance(e, LaunchUnknown) and self.retire_line(key, token):  # a definite refusal and the line is no claim now
+                    del self.decided[key]
+                events.append(self.halt.stop(self.cfg, self.clock(), key, model, e))
+                break
+            self.deciders[key] = Started(session, self.clock())
+            events.append(Event("started_decider", key, f"started a decider for {key} {cell}", model=model, effort=effort))
+        return events
+
+    def retire_line(self, key: str, token: str) -> bool:
+        """Edit this start's own `Decider:` line so that it is no claim (`retired_line`): the stay's next start then reads no
+        line, whoever reads (a restarted service, another orchestrator, the decider's own step 3). True when the edit is done; the
+        token also goes to `refused_deciders`, for the rounds before Linear shows the edit. False keeps the stay's hold."""
+        if self.writes is None or self.writes.retire is None:
+            return False
+        try:
+            self.writes.retire(key, token)
+        except Exception:  # the line stays a claim: the hold keeps the stay for the owner, as before
+            return False
+        self.refused_deciders.add(token)
+        return True
+
+    def stay_start(self, issue: Mapping[str, Any], entered: Callable[[str, str], float | None] | None) -> float | None:
+        """When the issue's stay in Decide began: the history's move into Decide, else the issue's creation; None with no
+        reader of the history (no start: a line of this stay cannot be told from an older one). Read once a stay (`stays`)."""
+        key = str(issue["identifier"])
+        if key not in self.stays:
+            if entered is None:
+                return None
+            at = entered(key, self.cfg.decide)
+            self.stays[key] = at if at is not None else (_seconds(issue.get("created")) or 0.0)
+            self.failed.pop(("entered", key), None)
+        return self.stays[key]
+
+    def deciding(self, issues: Sequence[Mapping[str, Any]], listed: Mapping[str, bool] | None) -> set[str]:
+        """The issues in Decide whose decider's session is at work: the round's list shows it busy, or this process started it,
+        the list does not show it (a plain process lists nothing) and it still runs. `listed` None: the list failed."""
+        keys = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.decide}
+        shown = listed or {}
+        return ({k for k, busy in shown.items() if busy}
+                | {k for k, started in self.deciders.items() if k not in shown and self.host.alive(started.session)}) & keys
 
     def wake_todo(self, key: str, idle: set[str], dry: bool) -> list[Event | Wait] | None:
         """The pick `key` is an issue in Todo that a start would take (every wait and limit of `start_decide` held first).
@@ -4163,6 +4634,68 @@ class Runner:
             self.failed.pop(("run_line", key), None)
             lines.append(Event("run_line_written", key, f"run line of {key} written on a second try"))
         return lines
+
+    @staticmethod
+    def at_rest(started: Started, listed: Sequence[Mapping[str, Any]]) -> bool:
+        """The list shows the start's own workspace at rest: the one whose id is the session, else the only one with its label."""
+        mine = [s for s in listed if s.get("workspace_id") == started.session]
+        mine = mine or ([s for s in listed if s.get("label") == started.label] if started.label else [])
+        return len(mine) == 1 and mine[0].get("agent_status") in FINISHED
+
+    def own_token(self, token: str) -> bool:
+        """A start token that this process made, or that an earlier process of this host made (it ends with `-HOST`: `start_token`,
+        so a restart of the service keeps its own start from waiting on itself)."""
+        return token in self.own_tokens or token.partition("Z-")[2] == token_host(self.host_name)
+
+    def todo_since(self, key: str, entered: Callable[[str, str], float | None] | None) -> float | None:
+        """When the issue's stay in Todo began, read once for each stay (`entered`, the issue's history). None for an issue made in
+        Todo, with no reader, or after a failed read, which is tried again after an hour (`backing_off`)."""
+        if key in self.todo_entered:
+            return self.todo_entered[key]
+        if entered is None or self.backing_off("todo_entered", key):
+            return None
+        try:
+            self.todo_entered[key] = entered(key, self.cfg.todo)
+        except Exception as e:
+            self.failed[("todo_entered", key)] = (self.clock(), type(e).__name__)
+            return None
+        self.failed.pop(("todo_entered", key), None)
+        return self.todo_entered[key]
+
+    def start_count(self, issue: Mapping[str, Any], entered: Callable[[str, str], float | None] | None = None) -> int:
+        """The starts of an issue in Todo that no session claimed: the start lines on the issue since its last move to Todo (as
+        `fix_started_at` reads the fix lines, so a restart keeps the count), without the starts of a setup failure, with this
+        process's own count as the floor (a run line whose write failed is in `tries`, not on the issue). The history is read only
+        for an issue with two start lines or more: fewer cannot make the count two. When that read fails, only the own count stands."""
+        key, starts = str(issue["identifier"]), start_times(issue)
+        if len(starts) >= 2:
+            since = self.todo_since(key, entered)
+            if key not in self.todo_entered:  # no read: the lines may be of earlier stays, so only this process's own count stands
+                return self.tries.get(key, 0)
+            if since is not None:
+                starts = [at for at in starts if at > since]
+                if since > self.last_start.get(key, -math.inf):  # the owner moved it out of Todo and back: a new stay
+                    self.tries.pop(key, None)
+                    self.discounted.pop(key, None)
+        return max(len(starts) + (key in self.unwritten) - self.discounted.get(key, 0), self.tries.get(key, 0))
+
+    def say_no_claim(self, issue: Mapping[str, Any], starts: int) -> list[Event]:
+        """One note on an issue that its starts did not get claimed (`no_claim_note`): none when a note newer than its last start is
+        on it (a restart keeps that), and none without a writer. A failed write is tried again in the next round."""
+        key = str(issue["identifier"])
+        last = max(start_times(issue), default=-math.inf)
+        if self.writes is None or key in self.no_claim_said or any(
+                str(c.get("body") or "").startswith(NO_CLAIM) and (made := _seconds(c.get("created"))) is not None and made >= last
+                for c in issue.get("comments") or []):
+            self.no_claim_said.add(key)
+            return []
+        try:
+            self.writes.comment(key, no_claim_note(starts, self.errors.get(key, "")))
+        except Exception as e:
+            return self.failure("no_claim", key, e, Event("no_claim_failed", key, f"the note on {key} failed: {type(e).__name__}", type(e).__name__))
+        self.failed.pop(("no_claim", key), None)
+        self.no_claim_said.add(key)
+        return [Event("no_claim", key, f"{key}: no session claimed it after {starts} starts: noted on the issue")]
 
     def claimed_since_start(self, issue: Mapping[str, Any]) -> bool:
         """A run claimed the issue and gave it back between two rounds, so no round read it In Progress. The sign:
@@ -4219,17 +4752,23 @@ class Runner:
                      final: Final | None) -> list[Event]:
         """Close the workspaces that `to_close` returns, one event each. A failed list gives an event every round; a failed close
         is tried again after an hour and gives an event, with the error's type, only when that type is new for it (a
-        success clears it). The round goes on. A dry run closes nothing and says `would close` once per workspace."""
-        if self.cfg.close_after_hours <= 0 or final is None:
+        success clears it). The round goes on. A dry run closes nothing and says `would close` once per workspace. First the
+        deciders' sessions (`decider_closes`), whatever `close_after_hours` says."""
+        runs = self.cfg.close_after_hours > 0 and final is not None
+        if not runs and not self.cfg.decide_cell:
             return []
         try:
             spaces = self.host.workspaces()
         except Exception as e:
             return [Event("close_failed", "", f"closing workspaces: the list failed: {type(e).__name__}", type(e).__name__)]
         prefix = f"{self.cfg.team.upper()}-"  # a workspace of another team's key belongs to that team's runner
+        events = self.decider_closes([s for s in spaces if (decider_key(s.get("label")) or "").startswith(prefix)], issues, dry)
+        if not runs or final is None:
+            return events
         spaces = [s for s in spaces if (space_key(s) or "").startswith(prefix)]
         keys = [k for s in spaces if (k := space_key(s)) and str(s.get("agent_status") or "") in FINISHED]
-        states, events = self.issue_states(keys, {str(i["identifier"]): str(i.get("state")) for i in issues}, final)
+        states, failed = self.issue_states(keys, {str(i["identifier"]): str(i.get("state")) for i in issues}, final)
+        events += failed
         for c in to_close(spaces, states, self.clock(), self.cfg.close_after_hours, self.cfg.closed_states):
             why = f"{c.state} {c.hours} h ago"
             if dry or self.writes is None:
@@ -4247,6 +4786,33 @@ class Runner:
                 continue
             self.failed.pop(("close", c.workspace), None)
             events.append(Event("closed", c.key, f"closed the workspace of {c.key} ({why})"))
+        return events
+
+    def decider_closes(self, spaces: Sequence[Mapping[str, Any]], issues: Sequence[Mapping[str, Any]], dry: bool) -> list[Event]:
+        """Close each decider's session (`decider_label`) whose issue left Decide (no longer in the round's issues, or in another
+        state) and that the host shows at rest (idle or done): the answer or the recommendation is on the issue. A failed
+        close is tried again after an hour, as a run's; a dry run says `would close` once."""
+        states = {str(i["identifier"]): i.get("state") for i in issues}
+        events: list[Event] = []
+        for space in spaces:
+            key, workspace = str(decider_key(space.get("label"))), str(space.get("workspace_id") or "")
+            if states.get(key) == self.cfg.decide or str(space.get("agent_status") or "") not in FINISHED or not workspace:
+                continue
+            if dry or self.writes is None:
+                if workspace not in self.told:
+                    self.told.add(workspace)
+                    events.append(Event("would_close", key, f"would close the decider's session of {key} (left Decide)"))
+                continue
+            if self.backing_off("close", workspace):
+                continue
+            try:
+                self.host.close(workspace)
+            except Exception as e:
+                events += self.failure("close", workspace, e, Event(
+                    "close_failed", key, f"close of the decider's session of {key} failed: {type(e).__name__}", type(e).__name__))
+                continue
+            self.failed.pop(("close", workspace), None)
+            events.append(Event("closed", key, f"closed the decider's session of {key} (left Decide)"))
         return events
 
     def drop_events(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
@@ -4320,24 +4886,31 @@ class Runner:
 
     def plan(self, issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], dry: bool,
              labels: Callable[[str], list[str]] | None = None, branch: Callable[[int], str] | None = None,
-             final: Final | None = None, token: object | None = None) -> tuple[dict[str, Any], list[Event]]:
-        """One round's decisions and actions (the setup failures, the host's pause, the escalations, the starts, the closes of
-        workspaces, then the closes of the pull requests of canceled issues), then its plan (`build_plan`) and its events in order.
+             final: Final | None = None, token: object | None = None,
+             entered: Callable[[str, str], float | None] | None = None,
+             left_draft: Callable[[int], float | None] | None = None) -> tuple[dict[str, Any], list[Event]]:
+        """One round's decisions and actions (the setup failures, the host's pause, the escalations, the deciders' starts, the
+        starts, the closes of workspaces, then the closes of the pull requests of canceled issues), then its plan (`build_plan`)
+        and its events in order.
         `token` names the round for the shared stop: a team after the first copies the stop that its round's first team read."""
         events = [] if dry else self.setup_failure_events(issues)
         self.halt.claim_waited(issues, self.clock(), self.cfg.todo)
         events += self.pause_events(dry, token)
-        events += self.fix_events(issues, prs, dry)
-        decided = self.start_decide(issues, prs, dry, labels, branch)
+        events += self.fix_events(issues, prs, dry, left_draft)
+        events += self.decide_events(issues, dry, entered)
+        decided = self.start_decide(issues, prs, dry, labels, branch, entered)
         events += [e for e in decided.items if isinstance(e, Event)]
         events += self.close_events(issues, dry, final)
         events += self.drop_events(issues, prs, dry, final)
         stamp = datetime.fromtimestamp(self.clock(), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         # A session that this process started and that still runs is busy too: a plain process shows in no list (`sessions_read`)
         busy = (decided.busy | {k for k, started in self.live.items() if self.host.alive(started.session)}) if decided.listed else None
-        plan = build_plan(issues, prs, self.cfg, stamp=stamp, slots=self.held(issues, prs, decided.busy), running=decided.running,
-                          areas=decided.areas, events=events, waits=[w for w in decided.items if isinstance(w, Wait)],
-                          stacks=stack_pairs(issues, prs, self.cfg), by_hand=self.by_hand, busy=busy, pause=self.pause_plan())
+        self.states = {str(i["identifier"]): str(i.get("state")) for i in issues}
+        slots = self.held(issues, prs, decided.busy)
+        plan = build_plan(issues, prs, self.cfg, stamp=stamp, slots=slots, running=decided.running, no_session=self.silent(issues, slots),
+                          areas=decided.areas, events=events, waits=[*(w for w in decided.items if isinstance(w, Wait)), *(Wait(k, r) for k, r in self.fix_waits.items())],
+                          stacks=stack_pairs(issues, prs, self.cfg), by_hand=self.by_hand, busy=busy, pause=self.pause_plan(),
+                          deciding=self.deciding(issues, decided.deciders if decided.listed else None), unclaimed=decided.unclaimed)
         return plan, events
 
 
@@ -4452,7 +5025,7 @@ def round_time(state: str | None) -> float | None:
 # agents' user domain. A pane has a session of its own after a restart, so the unlock goes through `launchctl asuser`
 # (`owlcode unlock`); the install's own lines below name an older LaunchDaemon, whose session no unlock reaches.
 KEYCHAIN_LOCKED = ("the service: the agent's keychain is locked in the service's session: from your account, run "
-                   "`owlcode unlock` (an unlock in a pane does not reach the service); when the "
+                   "`owlcode up` (an unlock in a pane does not reach the service); when the "
                    "waiting lines go on, read the line on an older LaunchDaemon below")
 
 
@@ -4614,6 +5187,14 @@ def check_review(cfg: Config) -> Line:
                 "`owlcode restart` writes a change of it beside the installed agent_user.py")
 
 
+def check_decider(cfg: Config) -> Line:
+    """The decider's cell of the profile in force (`decide`): its model, effort level and the profile that runs it, or `off`."""
+    if not cfg.decide_cell:
+        return OK, f"decider: off (the profile {cfg.inference_profile} has no decide cell)"
+    model, effort, profile = cfg.decide_cell
+    return OK, f"decider: {model}, effort {effort or 'none'} (profile {profile})"
+
+
 def _credential_line(what: str, signed_in: bool, has_key: Callable[[], bool]) -> Line:
     """Whether a profile's credential is there (`key_check`: a keychain item, whose value is never read into this process
     or printed, or a sign-in that the harness renews itself). `what` names the profile at the line's start."""
@@ -4638,9 +5219,11 @@ def check_profile(cfg: Config, has_key: Callable[[], bool]) -> list[Line]:
 
 
 def cell_groups(cfg: Config) -> list[tuple[str, list[str]]]:
-    """Each profile other than the one in force that a cell runs on, with its cells in the order of CELLS."""
+    """Each profile other than the one in force that a cell runs on, with its cells in the order of CELLS, then the
+    decider's cell (`decide`): its credential is checked and Paseo's daemon holds its key, as for a run's cell."""
     groups: dict[str, list[str]] = {}
-    for cell, profile in zip(CELLS, cfg.cell_profiles, strict=False):  # empty: no cell on another profile
+    pairs = [*zip(CELLS, cfg.cell_profiles, strict=False), *([("decide", cfg.decide_cell[2])] if cfg.decide_cell else [])]
+    for cell, profile in pairs:  # no cell_profiles: no run cell on another profile
         if profile != cfg.inference_profile:
             groups.setdefault(profile, []).append(cell)
     return list(groups.items())
@@ -4981,6 +5564,8 @@ class Probes:
     visibility: Callable[[str], str] = lambda _: "private"  # a repository's visibility, `gh api repos/OWNER/NAME --jq .visibility`
     app_repos: Callable[[], Sequence[str]] = lambda: ()  # the repositories of the service's app installation (OWNER/NAME)
     paseo_endpoint: Callable[[Endpoint], None] = lambda _: None  # a cheap call to a session endpoint's daemon; raises with its error
+    paseo_daemon_version: Callable[[Endpoint], str] = lambda _: ""  # the version of a session endpoint's daemon; raises with its error
+    paseo_app_version: Callable[[], str] = lambda: ""  # the version of the Paseo app's CLI that the orchestrator's user runs
 
 
 def check_endpoints(cfgs: Sequence[Config], probe: Callable[[Endpoint], None]) -> list[Line]:
@@ -5003,6 +5588,60 @@ def check_endpoints(cfgs: Sequence[Config], probe: Callable[[Endpoint], None]) -
         lines.append((OK, f"{c.team}: Paseo at {c.endpoint.name()} answers") if error is None
                      else (FAIL, f"{c.team}: Paseo at {c.endpoint.name()}: {error}"))
     return lines
+
+
+PASEO_VERSION = re.compile(r"\d+\.\d+\.\d+")
+
+
+def version_key(text: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in text.split("."))
+
+
+def check_daemon_versions(cfgs: Sequence[Config], daemon: Callable[[Endpoint], str], app: Callable[[], str]) -> list[Line]:
+    """On Paseo, one line for each product that has its own user and its own daemon (`agent_user`, `paseo_host`): the
+    daemon's version against the app's. An app update puts new code on disk, and the daemon runs the old code until it
+    starts again. The WARN names the restart that the README gives (OWL-115). A version that cannot be read gives no line:
+    `check_endpoints` already reports a daemon that does not answer."""
+    mine = [c for c in cfgs if c.agent_user and c.agent_user != c.service_user and c.endpoint.host]
+    if not mine or cfgs[0].session_host != "paseo":
+        return []
+    try:
+        found = PASEO_VERSION.search(app())
+        app_v = found.group(0) if found else ""
+    except Exception:
+        app_v = ""
+    if not app_v:
+        return []
+    lines: list[Line] = []
+    for c in mine:
+        try:
+            found = PASEO_VERSION.search(daemon(c.endpoint))
+        except Exception:
+            continue
+        if not found:
+            continue
+        daemon_v = found.group(0)
+        if version_key(daemon_v) < version_key(app_v):
+            lines.append((WARN, f"{c.team}: Paseo daemon {daemon_v} is older than the app {app_v}: when it runs no agent, run "
+                                f"sudo -iu {c.agent_user} paseo daemon stop, then sudo -iu {c.agent_user} /usr/bin/python3 -I "
+                                "agent_user.py paseo-daemon"))
+        else:
+            lines.append((OK, f"{c.team}: Paseo daemon {daemon_v}, the app {app_v}"))
+    return lines
+
+
+def ask_daemon_version(endpoint: Endpoint, run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo,
+                       password: Callable[[str], str] = keychain_password) -> str:
+    """`paseo [--host HOST] daemon status --json`: the daemon's `daemonVersion`; it raises when the call or its answer fails."""
+    done = PaseoHost(run, endpoint=endpoint, password=password).call("daemon", "status", "--json")
+    if done.returncode != 0:
+        raise RuntimeError(f"paseo exited {done.returncode}")
+    return str(json.loads(done.stdout).get("daemonVersion") or "")
+
+
+def ask_app_version(run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo) -> str:
+    done = run(["paseo", "--version"])
+    return done.stdout or "" if done.returncode == 0 else ""
 
 
 def ask_endpoint(endpoint: Endpoint, run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo,
@@ -5029,6 +5668,7 @@ def run_check(cfg: Config, probes: Probes, emit: Callable[[str], None] = print) 
     lines.append(check_token(cfg))
     lines += preflight(cfg, probes.profile_key, probes.model, probes.paseo_profile, probes.cell_key)
     lines += check_endpoints(team_configs(cfg), probes.paseo_endpoint)
+    lines += check_daemon_versions(team_configs(cfg), probes.paseo_daemon_version, probes.paseo_app_version)
     if cfg.harness == "pi":
         try:
             current = probes.provider()
@@ -5038,7 +5678,9 @@ def run_check(cfg: Config, probes: Probes, emit: Callable[[str], None] = print) 
         lines.append((OK, f"{cfg.harness} provider: {name} has no custom provider mismatch") if current else
                      (FAIL, f"{cfg.harness} provider: {name} does not match the catalog; run {ADMIN_COMMAND} to copy the current "
                             "catalog, then `agent_user.py user` to update the provider"))
+    lines.append(check_notify(cfg))
     lines.append(check_review(cfg))
+    lines.append(check_decider(cfg))
     lines.append(check_permission(cfg))
     try:
         state_text = probes.state()
@@ -5188,6 +5830,7 @@ def real_probes(cfg: Config) -> Probes:
                   paseo_profile=lambda: read_paseo_profile(Path.home()),
                   home_copy=lambda: read_home_copy(Path.home(), agent_wrapper()), visibility=visibility,
                   app_repos=installation, paseo_endpoint=ask_endpoint,
+                  paseo_daemon_version=ask_daemon_version, paseo_app_version=ask_app_version,
                   provider=lambda: run_quiet(["/usr/bin/python3", "-I", str(agent_wrapper()), "provider-check",
                                                  "--profile", cfg.inference_profile]).returncode == 0)
 
@@ -5199,6 +5842,150 @@ class Team:
     cfg: Config
     reads: Reads
     runner: Runner
+
+
+# The notice for the owner (OWL-141): the service runs the owner's `notify_command` with one line on its standard input. The
+# loop names no notice service: the command is the owner's own, outside this repository.
+NOTIFY_SECONDS = 10  # a command that runs longer is stopped and logged
+DAILY_HOUR = 9  # the daily line goes out at the first round of the service's local time from this hour
+NOTIFY_TEST_LINE = "test: the orchestrator's notify command works"
+
+
+def age_text(seconds: float) -> str:
+    """`3 min`, `5 h` (from 60 min), `2 d` (from 48 h)."""
+    minutes = max(0, int(seconds // 60))
+    return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h" if minutes < 2880 else f"{minutes // 1440} d"
+
+
+def wait_items(plan: Mapping[str, Any], issues: Sequence[Mapping[str, Any]], cfg: Config, now: float) -> list[dict[str, Any]]:
+    """What waits on the owner in this plan: key, pull request, reason, age and link. The age of a pull request counts from
+    its `since`, the age of an issue with no pull request from its last update; the link is the pull request's or the issue's."""
+    by_key = {str(i["identifier"]): i for i in issues}
+    since = {p["key"]: _seconds(p.get("since")) for p in plan.get("prs") or []}
+    found: list[dict[str, Any]] = []
+    yours = plan.get("yours")
+    for item in yours if isinstance(yours, list) else []:
+        issue = by_key.get(item["key"], {})
+        start = since.get(item["key"]) if item.get("pr") else _seconds(issue.get("updated"))
+        found.append({"key": item["key"], "pr": item.get("pr"), "reason": str(item["reason"]), "age": None if start is None else max(0.0, now - start),
+                      "link": f"https://github.com/{cfg.repo}/pull/{item['pr']}" if item.get("pr") else str(issue.get("url") or "")})
+    return found
+
+
+def wait_line(item: Mapping[str, Any]) -> str:
+    """`ABC-7 #70 waits on you, 3 min: code owner's file: merge it. https://github.com/OWNER/REPO/pull/70`"""
+    number = f" #{item['pr']}" if item["pr"] else ""
+    age = f", {age_text(item['age'])}" if item["pr"] and item["age"] is not None else ""
+    link = f". {item['link']}" if item["link"] else ""
+    return f"{item['key']}{number} waits on you{age}: {item['reason'].rstrip('.')}{link}"
+
+
+def notify_run(argv: Sequence[str], text: str, env: Mapping[str, str], timeout: float) -> int:
+    return subprocess.run(list(argv), input=text, capture_output=True, text=True, timeout=timeout, check=False, env=dict(env)).returncode
+
+
+def notify_one(command: str, line: str, run: Callable[[Sequence[str], str, Mapping[str, str], float], int] = notify_run) -> str | None:
+    """Run the command with the line on its standard input and `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR` only (no Linear key, no
+    `GH_TOKEN`). None when it worked; else the text of the failure. Never raises."""
+    try:
+        code = run(shlex.split(command), line + "\n", paseo_env(), NOTIFY_SECONDS)
+    except subprocess.TimeoutExpired:
+        return f"notify failed: timed out after {NOTIFY_SECONDS} s"
+    except (OSError, ValueError) as e:
+        return f"notify failed: {type(e).__name__}"
+    return f"notify failed: exit {code}" if code else None
+
+
+def spawn_thread(work: Callable[[], None]) -> None:
+    threading.Thread(target=work).start()  # not a daemon thread: a `--once` round waits for its lines (10 s at most each)
+
+
+@dataclass
+class Notifier:
+    """The events that the owner gets as lines: an item that enters `yours` (once for each item and cause: the service's first
+    round after a start sends the items that wait then), the begin and the end of a halt of the starts, and the daily line.
+    The command runs in a thread, so it never slows a round; a failure is one log line and nothing more. In a dry run the
+    line is printed and no command runs."""
+
+    command: str
+    emit: Callable[[str], None]
+    dry: bool = False
+    run: Callable[[Sequence[str], str, Mapping[str, str], float], int] = notify_run
+    spawn: Callable[[Callable[[], None]], None] = spawn_thread
+    clock: Callable[[], float] = time.time
+    waiting: dict[str, set[tuple[Any, ...]]] = field(default_factory=dict)  # the items of each team's last good plan
+    items: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    halted_at: float | None = None
+    daily_on: str | None = None  # the day of the last daily line
+
+    def __post_init__(self) -> None:
+        if (start := datetime.fromtimestamp(self.clock()).astimezone()).hour >= DAILY_HOUR:
+            self.daily_on = start.strftime("%Y-%m-%d")  # a start after 09:00 sends no late line for that day
+
+    def deliver(self, lines: Sequence[str]) -> None:
+        if not lines:
+            return
+        if self.dry:
+            for line in lines:
+                self.emit(f"notify (dry run): {line}")
+            return
+
+        def work() -> None:
+            for line in lines:
+                if failed := notify_one(self.command, line, self.run):
+                    self.emit(failed)
+
+        self.spawn(work)
+
+    def plan_step(self, team: str, items: Sequence[dict[str, Any]], now: float) -> None:
+        """A good plan of a team: a line for each item that was not in its last good plan with the same cause."""
+        current = {(w["key"], w["pr"], w["reason"]) for w in items}
+        fresh = [w for w in items if (w["key"], w["pr"], w["reason"]) not in self.waiting.get(team, set())]
+        self.waiting[team], self.items[team] = current, list(items)
+        self.deliver([wait_line(w) for w in fresh])
+
+    def halt_step(self, text: str | None, owner_held: bool, now: float) -> None:
+        """The halt's begin and end. The owner's own pause and a switch of the daemon that the owner asked for are no event."""
+        if owner_held:
+            self.halted_at = None  # the pause replaced the halt: its end is no `resumed` line, and a halt that comes back sends a new one
+            return
+        if text and self.halted_at is None:
+            self.halted_at = now
+            self.deliver([f"halted: {text}"])
+        elif not text and self.halted_at is not None:
+            began, self.halted_at = self.halted_at, None
+            self.deliver([f"resumed: the halt cleared after {age_text(now - began)}"])
+
+    def daily_step(self, plans: Sequence[Mapping[str, Any]], now: float) -> None:
+        """One line a day from 09:00 (the service's local time), when something waits: the counts, and each item with its age."""
+        local = datetime.fromtimestamp(now).astimezone()
+        today = local.strftime("%Y-%m-%d")
+        if local.hour < DAILY_HOUR or self.daily_on == today:
+            return
+        self.daily_on = today
+        mine = [w for items in self.items.values() for w in items]
+        hands_off = sum(int(p.get("hands_off") or 0) for p in plans)
+        if not mine and not hands_off:
+            return
+        listed = f" ({', '.join(f'{w['key']} {age_text(w['age'])}' if w['age'] is not None else str(w['key']) for w in mine)})" if mine else ""
+        building = sum(int(p.get("building") or 0) for p in plans)
+        self.deliver([f"daily: {len(mine)} wait on you{listed}, {hands_off} hands-off, {building} runs building"])
+
+
+def notify_test(cfg: Config, emit: Callable[[str], None] = print, run: Callable[[Sequence[str], str, Mapping[str, str], float], int] = notify_run) -> int:
+    """`owlcode notify-test`: one test line through the same command and environment. 0 when the command exited 0."""
+    if not cfg.notify_command:
+        emit("notify: off (no notify_command)")
+        return 1
+    if failed := notify_one(cfg.notify_command, NOTIFY_TEST_LINE, run):
+        emit(failed)
+        return 1
+    emit("notify: the command took the test line")
+    return 0
+
+
+def check_notify(cfg: Config) -> Line:
+    return (OK, "notify: the command is set") if cfg.notify_command else (OK, "notify: off (no notify_command)")
 
 
 ERROR_TEXT = 200  # characters of a failed round's error in the state file and in `owlcode check`
@@ -5292,7 +6079,7 @@ def restore_alerts(path: Path, teams: Sequence[Team]) -> None:
 
 
 def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes: bool, header: bool,
-               token: object | None = None) -> tuple[dict[str, Any], bool]:
+               token: object | None = None, notify: Notifier | None = None) -> tuple[dict[str, Any], bool]:
     """One team's read, decisions and actions, then its plan printed. Returns the team's entry for the state file (a failed round
     gives the last plan again, with the failure) and whether the round worked. It never raises. `header`: a line with the team's
     key before its lines, when the round serves several teams."""
@@ -5301,7 +6088,7 @@ def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes:
     stamp = _when(now)
     try:
         issues, prs = reads.issues(), reads.prs()
-        plan, events = runner.plan(issues, prs, dry, reads.labels, reads.branch, reads.final, token)
+        plan, events = runner.plan(issues, prs, dry, reads.labels, reads.branch, reads.final, token, reads.entered, reads.left_draft)
     except Exception as e:  # a failed read or write must never end the process: the next round tries again
         emit(f"{stamp} round failed: {type(e).__name__}: {e}" if not header else f"{stamp} round failed ({cfg.team}): {type(e).__name__}: {e}")
         runner.shown, runner.said_at = None, now  # the next good round prints in full
@@ -5312,6 +6099,8 @@ def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes:
                 **alert_entry(runner)}, False
     alert_step(team, True, "", stamp, dry, emit)
     runner.last = plan
+    if notify is not None:
+        notify.plan_step(cfg.team, wait_items(plan, issues, cfg, now), now)
     runner.confirmed_slot = None
     state = shown_state(plan)
     if not only_changes or state != runner.shown or any(e.kind not in QUIET for e in events):
@@ -5328,17 +6117,35 @@ def team_round(team: Team, emit: Callable[[str], None], dry: bool, only_changes:
 
 
 def slots_elsewhere(teams: Sequence[Team], me: Team) -> Callable[[], int]:
-    """The count of slots that the other teams' runs held in their last plan: what `me` takes off `max_runs`. A dry round
-    starts nothing, so a `would_start` or `would_start_fix` of the plan takes a slot as a real start does (a real round's
-    `started` is in `building` already: it is not counted twice)."""
-    def count(runner: Runner) -> int:
-        plan = runner.last or {}
-        held = int(plan.get("building") or 0)
-        if runner.confirmed_slot and not any(s["key"] == runner.confirmed_slot for s in plan.get("slots", [])):
-            held += 1
-        return held + sum(1 for e in plan.get("events") or [] if e.get("event") in ("would_start", "would_start_fix"))
+    """The count of slots that the other teams' sessions hold: what `me` takes off `max_runs` (OWL-134). It reads the host's list
+    as `me`'s round read it (`Runner.rest`, one list of every endpoint and every team), never another team's last plan: a team
+    whose rounds fail keeps an old plan, and that plan once held all the other team's slots for 21 hours (2026-12-04). A key of
+    another team holds a slot while a session of it is busy, or idle for less than `IDLE_SLOT_SECONDS`, as `Runner.held` counts
+    for its own team; its issue holds none when that team's last good round saw it in a state that is neither In Progress nor
+    Todo (a run in review). A host that lists no session, or a list that could not be read, keeps the older count: each issue of the
+    other team that its last good round saw in In Progress. Also each key that team's runner started less than `claim_grace_seconds` ago and that still runs, and its late
+    launch (`confirmed_slot`), while the list shows a working session of it or for `claim_grace_seconds` after the confirmation (OWL-146). A dry round starts nothing, so a `would_start` or `would_start_fix` of the plan takes a slot as a real
+    start does (a key counts once)."""
+    def count() -> int:
+        runner = me.runner
+        now = runner.clock()
+        working = runner.rest.working(now)
+        blind = not getattr(runner.host, "reports_status", True) or not runner.rest.ok  # no list to tell the slots from: the older count
+        held: set[str] = set()
+        for other in teams:
+            if other is me:
+                continue
+            o, cfg = other.runner, other.cfg
+            if blind:
+                held |= {k for k, state in o.states.items() if state == cfg.in_progress}
+            held |= {k for k in working if k.rpartition("-")[0] == cfg.team and o.states.get(k, cfg.in_progress) in (cfg.in_progress, cfg.todo)}
+            held |= {k for k, at in o.last_start.items() if now - at < cfg.claim_grace_seconds and k in o.live}
+            if o.confirmed_slot and (blind or o.confirmed_slot in working or now - o.confirmed_at < cfg.claim_grace_seconds):
+                held.add(o.confirmed_slot)
+            held |= {str(e["key"]) for e in (o.last or {}).get("events") or [] if e.get("event") in ("would_start", "would_start_fix")}
+        return len(held)
 
-    return lambda: sum(count(o.runner) for o in teams if o is not me)
+    return count
 
 
 def combined_state(teams: Sequence[Team], entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -5360,14 +6167,14 @@ def combined_queue(teams: Sequence[Team]) -> list[str]:
 
 
 def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: bool = True, state_file: Path | None = None,
-              only_changes: bool = False, daemon: PaseoDaemon | None = None) -> bool:
+              only_changes: bool = False, daemon: PaseoDaemon | None = None, notify: Notifier | None = None) -> bool:
     """One round over every team, one after the other: read, decide, act (or print), then print each plan, keep the one
     queue and write the state file. At its start it writes the round's start into the state file beside the last plan
     (`mark_round_start`). With `only_changes` (the loop), a team prints only when it has an event that is
     not a dry run's repeat, or when `shown_state` changed; after `HEARTBEAT_SECONDS` of quiet it prints one `no change since`
     line. A failed read or write prints its error each time, writes the last plan again with the failure to `state_file`
     (`--check` and `--watch` read it), and returns False; it never raises. One team's failure never stops the others. The
-    teams share `max_runs`: each runner counts the slots that the others held in their last plan (`Runner.elsewhere`). With
+    teams share `max_runs`: each runner counts the slots that the other teams' working sessions hold (`Runner.elsewhere`). With
     `daemon` (Paseo, not dry), `daemon_step` keeps that daemon on the profile in force before any start."""
     first = teams[0]
     halt, now = first.runner.halt, first.runner.clock()
@@ -5402,6 +6209,7 @@ def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: b
                         emit(event.text)
                     if events:
                         team.runner.confirmed_slot = events[0].key
+                        team.runner.confirmed_at = now
                         confirmed = True
         if not confirmed and not any(t.runner.confirm_launch for t in teams):
             resumed = halt.recover(first.cfg, now) or resumed
@@ -5418,7 +6226,7 @@ def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: b
     if state_file is not None:
         restore_alerts(state_file, teams)
     token = object()  # one round of every team: the shared stop is read once
-    results = [team_round(t, emit, dry, only_changes, len(teams) > 1, token) for t in teams]
+    results = [team_round(t, emit, dry, only_changes, len(teams) > 1, token, notify) for t in teams]
     halt.retry_fix = None
     if confirmed:
         # Count the confirmed session in its team's plan before any other team can start.
@@ -5431,6 +6239,10 @@ def round_all(teams: Sequence[Team], emit: Callable[[str], None] = print, dry: b
     if (shown := halt.text()) and halt.shown != shown:
         emit(f"halted: {shown}")
         halt.shown = shown
+    if notify is not None:
+        # the owner's pause and the switch of the daemon that the owner asked for send no line; a failed start of the daemon does
+        notify.halt_step(halt.text() or None, halt.owner_hold or (halt.daemon_hold and (halt.cause or "").startswith("switching to ")), now)
+        notify.daily_step([t.runner.last or {} for t in teams], now)
     ok = all(good for _, good in results)
     if not dry and halt.pending and first.runner.writes and (notice := first.runner.writes.notice):
         try:
@@ -5473,6 +6285,7 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
     parser.add_argument("--dry-run", action="store_true",
                         help="print the decisions and write nothing to Linear or GitHub, whatever the config says")
     parser.add_argument("--check", action="store_true", help="check the service's health, one line each; exit 1 on a FAIL")
+    parser.add_argument("--notify-test", action="store_true", help="send one test line to notify_command (owlcode notify-test)")
     parser.add_argument("--preflight", action="store_true", help="check the selected profile without starting any sessions")
     parser.add_argument("--watch", action="store_true", help="draw the plan of state_file in place each time it changes; Ctrl-C ends it (owlcode watch)")
     parser.add_argument("--log", type=Path, metavar="FILE",
@@ -5485,6 +6298,8 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
         return 2
     if args.check:
         return run_check(cfg, probes or real_probes(cfg))
+    if args.notify_test:
+        return notify_test(cfg)
     if args.watch:
         def terminal_size() -> tuple[int, int]:
             size = shutil.get_terminal_size()
@@ -5551,9 +6366,10 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
     if daemon is None and host is None and not dry and (local := local_paseo(primary)) is not None:  # a test's own host gets no real daemon
         daemon = PaseoDaemon(cfg.inference_profile, daemon_profiles(cfg), local, hide={c.linear_key_env for c in cfgs},
                              review_file=Path(__file__).resolve().parent / "local-review.json")
+    notifier = Notifier(cfg.notify_command, emit, dry) if cfg.notify_command else None
     try:
         while True:
-            ok = round_all(teams, emit, dry=dry, state_file=state_file, only_changes=not args.once, daemon=daemon)
+            ok = round_all(teams, emit, dry=dry, state_file=state_file, only_changes=not args.once, daemon=daemon, notify=notifier)
             if args.once:
                 return 0 if ok else 1
             sleep(cfg.poll_seconds)

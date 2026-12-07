@@ -120,7 +120,8 @@ say so and ask the owner first.
     owner only merges. A real commit after an approve gets a new review, whose verdict moves the issue out of Escalated
     (the owner's call, 2026-10-28): the approve no longer covers the code the owner would merge. That move answers
     nothing, so it starts no count: only the owner's answer does (a move from Decide or Escalated to Todo, Backlog,
-    Approved or Canceled),
+    Approved or Canceled; the decider's move from Decide to Todo counts as one: the entry "The decider answers an open
+    choice that passes three tests"),
     and the fix after such a review is round 2.
   - **The verdict is a required check, not an approval** (2026-10-25, the owner's call: GitHub counts an approval only
     from an account with push access, which the reviewer's app has not). The review workflow reports the check
@@ -170,6 +171,26 @@ say so and ask the owner first.
     state's name is a verb: it says what the owner does in that column. Rejected: a label `needs-decision` (it left the
     issue in Triage or Todo, where a quick move still started a run, and gave the owner no column to work through), and
     the name "Undecided" (it describes the issue, not the owner's action).
+- **The decider answers an open choice that passes three tests** (2026-12-06, the owner's calls; OWL-121,
+  `agents/decider.md`). A session on the strongest model reads an issue in Decide and answers its choice when three
+  tests pass: the choice is in the issue's scope, a later pull request can reverse it, and the answer names its basis
+  (a rule of AGENTS.md, an entry here, the code's behaviour or a measurement that it made). Its answer is one comment
+  `Decider's answer, DATE: ...`, the label `decided` and the move to Todo: that move is the answer, as the owner's is.
+  Else it writes `For the owner, DATE: ...` with its recommendation, and the issue stays in Decide.
+  - It never answers a choice about a guard, a permission or a secret; money, a paid service or an owner's limit; a
+    cancel, or a cut or a growth of the scope; words that a user reads, or legal words; production or the owner's data;
+    a change to an entry of this file; or an issue with `hands-off`. It never adds the label `owner-approved`.
+  - The owner can overturn each answer: a comment on the issue and the label `overturned`. The rule is checked after 20
+    answers: more than 1 overturned in 10 narrows it.
+  - Why: measured on two teams from 2026-11-22 to 2026-12-06 (236 merged pull requests), 33 questions waited about 170
+    hours in all, with a median of about 2 hours. About 20 of them needed nothing that only the owner has: the answer
+    was one of the listed options, from the repository, a recorded rule or a public measurement, and they waited about
+    120 hours. The owner gave those questions to a stronger model and pasted its answer, and added nothing in that step.
+    The run's own recommendation is not enough: once a run asked for a new permission rule after a refused push, and
+    the right answer refused the rule and named the cause, which was in the run's own text.
+  - A new entry that an answer needs is added by the run in its pull request, marked `(the decider's call, DATE)` with
+    the issue's key: it records a choice under this call of the owner, and the owner reads it in the issue's history.
+  - Rejected: a confidence score ("sure enough" as a number): the three tests and the list stand in its place.
 - **Our own orchestrator starts the runs, and opens each one in a session host** (2026-11-09, the owner's call). The
   tools work on two layers: a trigger that turns an issue into a run (Cyrus, Linear's own coding agent, Codex, Cursor,
   Devin, the Copilot coding agent) and a session host where a person watches and steers the runs (herdr, Paseo, T3
@@ -209,7 +230,16 @@ say so and ask the owner first.
     its event gets one new session from the orchestrator, once for each wait (the owner's call, 2026-11-16: three pull
     requests waited for the owner's one sentence, one of them for 6.5 hours). It goes to Escalated with one comment
     when that session takes it neither within 5 minutes, and the owner moves the issue to Todo: the orchestrator then
-    starts the run with its settings and can wake it later.
+    starts the run with its settings and can wake it later. The 5 minutes count from the last time the pull request left
+    draft when that is later, the wake goes out at any time while the fix waits, and no escalation comes while a session
+    of the key is busy or a free slot is the only thing missing (the owner's call, 2026-12-06: 3 escalations in two weeks
+    were needless, and the owner's move to Todo needs the same slot).
+  - **A slot of `max_runs` stands for a session that works, not for an issue in In Progress** (the owner's call,
+    2026-12-06, OWL-134). `max_runs` keeps the runs' tests from overloading the machine's CPUs, and a session that
+    stopped on an error, or waits for a wake, uses none. One team's failing rounds once held all of the other team's
+    slots for 21 hours (2026-12-04). So an issue in In Progress holds a slot while a session of its key is busy, idle
+    for less than 10 minutes (a session that waits for its own background test run shows idle) or started or woken
+    less than `claim_grace_seconds` ago. The other teams' slots come from the host's list, never from their last plans.
 - **The agent loop moves to its own public repository, which names no product** (2026-11-23, the owner's calls). The
   name owlcode reads as "I'll code", and the owl works at night while the owner sleeps. The owner shows the loop in
   public, and the products that it builds stay private. So the whole loop lives here: the orchestrator, the review
@@ -360,7 +390,12 @@ say so and ask the owner first.
   seconds. They cost GitHub-hosted minutes, at least 1 minute a job. tests/test_ci.py lists each job's runner, so a new
   job chooses one on purpose. The review watchdog's `watch` is short, and the owner sets `LOOP_WATCH_RUNNER` to Namespace (the owner's call,
   2026-11-05): it runs 96 times a day, about 2,880 billed GitHub minutes a month, and a slow start does not matter to
-  it. The runner is a third party that sees the code and the secret the Claude workflows use
+  it. A pass on a run end holds its runner up to about 35 minutes in the rare case of a head that waits (OWL-148, the owner's call, 2026-12-06; 35 for the next try of a failed review, OWL-155, the owner's call, 2026-12-07). The runner is a third party that sees the code and the secret the Claude workflows use
   (`CLAUDE_CODE_OAUTH_TOKEN`).
 - **The workflow block in AGENTS.md** (2026-10-16/17): pull requests only, a worktree per change started by
   `mise run start`, merge commits, no agent attribution.
+- **The owner's notice is one generic command** (2026-12-06, the owner's call; OWL-141): the orchestrator runs the optional
+  `notify_command` with one line on its standard input and `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR` as its only
+  environment. The command is the owner's own, outside this repository, so the loop names no notice service (the
+  repository is public). The reason: Linear sends no notice of the owner's own actions, and 33 questions waited a median of
+  about 2 hours from 2026-11-22 to 2026-12-06.

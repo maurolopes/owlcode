@@ -6,7 +6,7 @@ import importlib.util
 import json
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 from types import ModuleType
@@ -42,10 +42,11 @@ watchdog = load()
 
 def pull(number: int, *, draft: bool = False, verdict: bool | str = False, pushed: str = OLD, ready: tuple[str, ...] = (),
          labels: tuple[str, ...] = (), reviews: tuple[dict, ...] = (), comments: tuple[dict, ...] = (),
-         opened: str = "2026-11-05T09:00:00Z") -> dict:
+         opened: str = "2026-11-05T09:00:00Z", conclusion: str | None = None) -> dict:
     """One pull request as the query reads it; its head is `{number:040d}`, pushed when its first check suite began.
     `verdict`: True for a check `verdict`, or its status (IN_PROGRESS, COMPLETED)."""
-    check = {"name": "verdict"} | ({"status": verdict} if isinstance(verdict, str) else {})
+    check = {"name": "verdict"} | ({"status": verdict} if isinstance(verdict, str) else {}) \
+        | ({"conclusion": conclusion.upper()} if conclusion else {})
     suites = [{"createdAt": pushed, "checkRuns": {"nodes": [check] if verdict else []}}]
     return {"number": number, "isDraft": draft, "createdAt": opened, "headRefOid": f"{number:040d}",
             "labels": {"nodes": [{"name": n} for n in labels]}, "reviews": {"nodes": list(reviews)},
@@ -158,9 +159,9 @@ def test_each_pull_request_is_chosen_on_its_own():
 
 
 def gates_run(run_id: int, head: str, *, conclusion: str = "failure", attempt: int = 1, ended: str = OLD,
-              status: str = "completed", event: str = "pull_request") -> dict:
+              status: str = "completed", event: str = "pull_request", number: int | None = None) -> dict:
     return {"id": run_id, "head_sha": head, "event": event, "status": status, "conclusion": conclusion,
-            "run_attempt": attempt, "updated_at": ended}
+            "run_attempt": attempt, "updated_at": ended, "pull_requests": [{"number": number}] if number else []}
 
 
 def test_a_report_that_failed_after_the_reviews_verdict_is_rerun_once():
@@ -227,6 +228,72 @@ def test_a_review_job_that_failed_with_no_verdict_keeps_todays_path():
     assert choose(pull(7), runs=(failed,), jobs=review_failed) == [(7, "dispatch")]
 
 
+def failed_head(number: int = 7, **kwargs: object) -> dict:
+    """A head whose review failed with no verdict: its check `verdict` failed (2026-12-06, a usage limit)."""
+    return pull(number, verdict="COMPLETED", conclusion="failure", **kwargs)  # type: ignore[arg-type]
+
+
+def retry(count: int, when: str) -> dict:
+    marker = watchdog.REDISPATCH.format(head=f"{7:040d}", count=count, time=when)
+    return {"databaseId": 4242, "author": {"login": BOT}, "body": f"Words.\n{marker}", "createdAt": OLD}
+
+
+def test_a_review_that_failed_in_its_job_review_with_no_verdict_is_started_again_every_30_minutes_up_to_10_times():
+    """On 2026-12-06 two reviews failed at the model's usage limit, their check `verdict` failed, and nothing started them."""
+    failed = run(7, status="completed", conclusion="failure")
+    review_failed = {"1": jobs("review", "report")}
+
+    def pick(*pulls: dict, runs: tuple[dict, ...] = (failed,), read: dict | None = review_failed) -> list[tuple[int, str]]:
+        return choose(*pulls, runs=runs, jobs=read)
+    assert pick(failed_head()) == [(7, "redispatch")]
+    first = watchdog.choose([failed_head()], [failed], NOW, OWNER, BOT, review_failed)[0]
+    assert first["try"] == 1 and first["comment"] == 0 and first["marker"].startswith(f"<!-- review-watchdog:redispatch:{7:040d}:1:")
+    again = watchdog.choose([failed_head(comments=(retry(3, "2026-11-05T11:00:00+00:00"),))], [failed], NOW, OWNER, BOT, review_failed)[0]
+    assert again["try"] == 4 and again["comment"] == 4242, "the one comment is edited, its count goes up"
+    assert pick(failed_head(comments=(retry(3, "2026-11-05T11:40:00+00:00"),))) == [], "the last try was 20 minutes ago"
+    assert pick(failed_head(comments=(retry(3, "2026-11-05T11:30:00+00:00"),))) == [(7, "redispatch")], "30 minutes"
+    spent = failed_head(comments=(retry(10, "2026-11-05T09:00:00+00:00"),))
+    assert pick(spent) == [(7, "review-miss")], "after the 10th try: one comment for the owner"
+    assert pick(failed_head(comments=(retry(10, "2026-11-05T09:00:00+00:00"), said(7, "review-miss")))) == [], "once per head"
+    assert pick(failed_head(comments=(retry(2, "2026-11-05T09:00:00+00:00"),), pushed=OLD)) == [(7, "redispatch")]
+
+
+def test_a_review_run_that_failed_before_its_job_review_counts_as_a_failed_try():
+    """PR 59 follow-up: a run that failed in `start` (`review` skipped) or at startup (no job) stopped the tries."""
+    failed = run(7, status="completed", conclusion="failure")
+    start_failed = {"total_count": 4, "jobs": [{"name": "start", "conclusion": "failure"}, {"name": "review", "conclusion": "skipped"},
+                                               {"name": "report", "conclusion": "skipped"}]}
+    no_jobs = {"total_count": 0, "jobs": []}
+    for read in (start_failed, no_jobs):
+        assert choose(failed_head(), runs=(failed,), jobs={"1": read}) == [(7, "redispatch")]
+        spent = failed_head(comments=(retry(10, "2026-11-05T09:00:00+00:00"),))
+        assert choose(spent, runs=(failed,), jobs={"1": read}) == [(7, "review-miss")]
+    assert choose(failed_head(), runs=(failed,), jobs={"1": jobs("report")}) == [], "only `report` failed: not a failed try"
+
+
+def test_a_failed_verdict_is_left_alone_when_the_review_gave_its_verdict_or_the_pull_request_waits_on_the_owner():
+    failed = run(7, status="completed", conclusion="failure")
+    review_failed = {"1": jobs("review", "report")}
+
+    def pick(*pulls: dict, runs: tuple[dict, ...] = (failed,), read: dict | None = review_failed) -> list[tuple[int, str]]:
+        return choose(*pulls, runs=runs, jobs=read)
+    assert pick(failed_head(reviews=(verdict_review(7, "CHANGES_REQUESTED"),))) == [], "a BOT review of the head: a verdict"
+    assert pick(failed_head(reviews=(verdict_review(7, head="f" * 40),))) == [(7, "redispatch")], "a review of an older head"
+    assert pick(failed_head(labels=("escalated",))) == [] and pick(failed_head(labels=("decide",))) == []
+    assert pick(failed_head(draft=True)) == []
+    assert pick(failed_head(), runs=(run(7),)) == [], "a review runs"
+    assert pick(failed_head(), runs=(failed,), read={"1": jobs("report")}) == [], "the job review passed: not this case"
+    assert pick(failed_head(), read=None) == [], "its jobs were not read: the next pass decides"
+    assert pick(failed_head(), runs=(run(7, status="completed", conclusion="success"),)) == [], "the latest run did not fail"
+    assert pick(pull(7, verdict="COMPLETED", conclusion="success")) == [], "a passed verdict"
+    nameless = run(None, title="Claude Code Review", event="workflow_dispatch")
+    assert pick(failed_head(), runs=(failed, nameless)) == [], "a review that names no pull request may be this one's"
+    both = failed_head()
+    both["headRef"]["target"]["checkSuites"]["nodes"].append(
+        {"createdAt": OLD, "checkRuns": {"nodes": [{"name": "verdict", "status": "COMPLETED", "conclusion": "SUCCESS"}]}})
+    assert pick(both) == [], "a passed check `verdict` too: the head has its verdict"
+
+
 def test_the_failed_reviews_whose_jobs_are_read_are_each_pull_requests_latest_in_attempt_1():
     def ids(*runs: dict, pulls: tuple[dict, ...] = (pull(7),)) -> list[int]:
         return watchdog.failed_reviews(pulls, runs)
@@ -234,6 +301,8 @@ def test_the_failed_reviews_whose_jobs_are_read_are_each_pull_requests_latest_in
     assert ids(run(7, status="completed", conclusion="failure", run_id=5),
                run(7, status="completed", conclusion="success", run_id=6)) == [], "only the latest run"
     assert ids(run(7, status="completed", conclusion="failure", run_id=5, attempt=2)) == []
+    assert ids(run(7, status="completed", conclusion="failure", run_id=5, attempt=2),
+               pulls=(failed_head(),)) == [5], "a head with a failed check `verdict`: any attempt"
     assert ids(run(None, title="Claude Code Review: PR #7, round 1", status="completed", conclusion="failure",
                    run_id=5, event="workflow_dispatch")) == [5], "a run by hand names its pull request in its title"
     assert ids(run(8, status="completed", conclusion="failure", run_id=5)) == [], "no open pull request of it"
@@ -331,6 +400,24 @@ def test_the_step_reads_the_failed_runs_jobs_then_comments_and_reruns_the_failed
     assert not any(c.startswith(("pr comment", "run rerun")) for c in calls), "jobs unread: the next pass decides"
 
 
+def test_the_step_starts_a_failed_review_again_with_one_comment_that_it_creates_then_edits(tmp_path: Path):
+    past = {"pushed": "2026-01-01T00:00:00Z", "opened": "2026-01-01T00:00:00Z"}
+    failed = run(7, status="completed", conclusion="failure", run_id=99)
+    more = [("runs/99/jobs", json.dumps(jobs("review", "report")), 0)]
+    done, calls = run_step(tmp_path / "one", [failed_head(**past)], runs=[failed], more=more)
+    assert done.returncode == 0, done.stderr
+    comments = [c for c in calls if c.startswith("pr comment")]
+    assert len(comments) == 1 and "try 1 of 10" in comments[0] and f"redispatch:{7:040d}:1:" in comments[0]
+    assert [c for c in calls if c.startswith("workflow run")] == ["workflow run claude-code-review.yml -R owner/repo --ref main -f pr=7"]
+    old = retry(1, "2026-01-01T00:00:00+00:00")
+    done, calls = run_step(tmp_path / "two", [failed_head(comments=(old,), **past)], runs=[failed], more=more)
+    assert done.returncode == 0, done.stderr
+    edits = [c for c in calls if c.startswith("api -X PATCH repos/owner/repo/issues/comments/4242")]
+    assert len(edits) == 1 and "try 2 of 10" in edits[0] and f"redispatch:{7:040d}:2:" in edits[0]
+    assert not any(c.startswith("pr comment") for c in calls), "one comment: the next try edits it"
+    assert any(c.startswith("workflow run") for c in calls)
+
+
 def test_a_failed_comment_starts_no_review(tmp_path: Path):
     """Without the comment the next run would not know of the dispatch, and would start the review again."""
     done, calls = run_step(tmp_path / "fail", [pull(7, pushed="2026-01-01T00:00:00Z", opened="2026-01-01T00:00:00Z")],
@@ -406,7 +493,10 @@ def test_the_gates_step_reads_the_runs_of_gates_workflow(tmp_path: Path):
 def test_the_workflow_runs_mains_code_every_15_minutes_and_writes_no_check():
     flow = yaml.safe_load(WATCHDOG.read_text())
     triggers = flow[True]  # YAML 1.1 reads the key `on` as True
-    assert set(triggers) == {"schedule", "workflow_dispatch"}, "never a pull request's code"
+    assert set(triggers) == {"schedule", "workflow_run", "workflow_dispatch"}, "never a pull request's code"
+    assert triggers["workflow_run"] == {"workflows": ["gates", "Claude Code Review"], "types": ["completed"]}
+    assert "'cancelled'" in flow["jobs"]["watch"]["if"], "a cancelled run starts no pass"
+    assert flow["concurrency"] == {"group": "review-watchdog", "cancel-in-progress": False}, "one pass at a time"
     minutes = triggers["schedule"][0]["cron"].split()[0].split(",")
     assert len(minutes) == 4 and all(int(b) - int(a) == 15 for a, b in pairwise(minutes))
     job = flow["jobs"]["watch"]
@@ -458,3 +548,199 @@ def test_the_gates_step_reads_nothing_without_pulls_and_fails_on_a_failed_read(t
     done, calls = run_step(tmp_path / "jobs", [pull(7, **past)], name=GATES_STEP, fail="runs/11/jobs",
                            more=[("gates.yml/runs", json.dumps({"workflow_runs": [gates_run(11, f"{7:040d}", ended="2026-01-01T01:00:00Z")]}), 0)])
     assert done.returncode == 1 and not any(c.startswith("run rerun") for c in calls), "jobs unread: no rerun"
+
+
+def waits(*pulls: dict, runs: tuple[dict, ...] = (), jobs: dict | None = None) -> int | None:
+    found = watchdog.review_wait(pulls, runs, NOW, OWNER, BOT, jobs)
+    return None if found is None else int(found.total_seconds() // 60)
+
+
+def test_a_head_that_is_young_waits_the_minutes_that_its_age_lacks():
+    """OWL-148: a pass on the end of a run came at 10 minutes, and the wait is 15."""
+    assert waits(pull(7, pushed=FRESH)) == 5
+    assert waits(pull(7, pushed="2026-11-05T11:59:30Z")) == 15, "the longest wait"
+    assert waits(pull(7)) is None, "an old head has its action now"
+
+
+def test_a_head_that_the_watchdog_does_not_act_on_has_no_wait():
+    young = {"pushed": FRESH}
+    assert waits(pull(7, verdict=True, **young)) is None, "its check `verdict` or `Under review` is there"
+    assert waits(pull(7, draft=True, **young)) is None
+    assert waits(pull(7, labels=("escalated",), **young)) is None
+    assert waits(pull(7, **young), runs=(run(7),)) is None, "a review runs"
+    assert waits(pull(7, **young), runs=(run(None),)) is None, "a review that names no pull request may be this one's"
+
+
+def test_the_wait_of_a_second_miss_a_young_report_and_the_soonest_head_count():
+    assert waits(pull(7, comments=(said(7, "dispatch", FRESH),))) == 5, "the second miss comes 15 minutes after the dispatch"
+    young_report = pull(7, verdict="IN_PROGRESS", reviews=(verdict_review(7, when="2026-11-05T11:55:00Z"),))
+    assert waits(young_report, runs=(run(7, status="completed", conclusion="failure"),), jobs={"1": jobs("report")}) == 5
+    assert waits(pull(7, pushed="2026-11-05T11:47:00Z"), pull(8, pushed=FRESH)) == 2, "the soonest"
+
+
+def test_a_head_whose_action_is_due_now_is_not_waited_for():
+    """The first pass acted for it, so the second pass would repeat nothing."""
+    assert waits(pull(7), pull(8, pushed=FRESH)) == 5, "head 7 has its action now: only head 8 waits"
+
+
+def test_the_next_try_of_a_failed_review_is_waited_for_up_to_30_minutes_and_nothing_else_is():
+    """OWL-155: the tries come 30 minutes apart, so the sleep that stops at 15 minutes left the next try to the cron."""
+    failed = run(7, status="completed", conclusion="failure")
+    review_failed = {"1": jobs("review", "report")}
+
+    def wait(when: str, **kwargs: object) -> int | None:
+        found = watchdog.review_wait([failed_head(comments=(retry(3, when),))], [failed], NOW, OWNER, BOT, review_failed, **kwargs)  # type: ignore[arg-type]
+        return None if found is None else int(found.total_seconds() // 60)
+    assert wait("2026-11-05T11:50:00+00:00") == 20, "the last try was 10 minutes ago: 20 more, past the 15 of WAIT"
+    assert wait("2026-11-05T11:31:00+00:00") == 1
+    assert wait("2026-11-05T11:20:00+00:00") is None, "its try is due now: the first pass made it"
+    assert wait("2026-11-05T11:50:00+00:00", retry_limit=watchdog.WAIT) is None, "the old limit"
+    retried = failed_head(comments=(retry(3, "2026-11-05T11:50:00+00:00"),))
+    soon = watchdog.review_wait([retried, pull(8, pushed=FRESH)], [failed], NOW, OWNER, BOT, review_failed)
+    assert soon == timedelta(minutes=5), "the soonest: the young head's own wait"
+    assert watchdog.review_wait([pull(8, pushed=FRESH)], [], NOW, OWNER, BOT, None, limit=timedelta(minutes=3)) is None, \
+        "an action that is no `redispatch` keeps the limit of WAIT"
+
+
+def test_the_workflow_s_timeout_covers_the_longest_sleep_and_the_gates_step():
+    """OWL-155: the review sleep reaches RETRY_EVERY, then the gates step may sleep RETRY_WAIT."""
+    job = yaml.safe_load(WATCHDOG.read_text())["jobs"]["watch"]
+    needed = (watchdog.RETRY_EVERY + watchdog.RETRY_WAIT).total_seconds() / 60
+    assert job["timeout-minutes"] >= needed + 2, "two minutes for the reads, the comments and the starts"
+
+
+class FakeGh:
+    """gh as `watch` and `rerun-gates` call it: the replies by a part of the arguments, each call logged."""
+
+    def __init__(self, replies: dict[str, str]):
+        self.replies, self.calls = replies, []
+
+    def __call__(self, *args: str, token: str | None = None) -> subprocess.CompletedProcess[str]:
+        line = " ".join(args)
+        self.calls.append(line)
+        out = next((v for k, v in self.replies.items() if k in line), "")
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+
+def graphql(*pulls: dict) -> str:
+    return json.dumps({"data": {"repository": {"pullRequests": {"nodes": list(pulls)}}}})
+
+
+def test_a_pass_on_a_run_end_sleeps_until_the_wait_of_a_head_then_makes_one_more_pass(monkeypatch, tmp_path: Path):
+    gh = FakeGh({"api graphql": graphql(pull(7, pushed=FRESH)), "claude-code-review.yml/runs": json.dumps({"workflow_runs": []})})
+    monkeypatch.setattr(watchdog, "gh", gh)
+    slept: list[float] = []
+    env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "MAIN": "main", "GITHUB_EVENT_NAME": "workflow_run"}
+
+    later = NOW + timedelta(minutes=5)  # the second pass's time: the head is then 15 minutes old
+    assert watchdog.watch(env, NOW, tmp_path, sleep=slept.append, clock=lambda: later) == 0
+    assert slept == [300.0], "5 minutes: the head's wait"
+    assert sum(c.startswith("api graphql") for c in gh.calls) == 2, "the second pass reads everything again"
+
+
+def test_the_second_pass_acts_when_the_head_is_old_enough(monkeypatch, tmp_path: Path):
+    gh = FakeGh({"api graphql": graphql(pull(7, pushed=FRESH)), "claude-code-review.yml/runs": json.dumps({"workflow_runs": []})})
+    monkeypatch.setattr(watchdog, "gh", gh)
+    env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "MAIN": "main", "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.watch(env, NOW, tmp_path, sleep=lambda _: None, clock=lambda: NOW + timedelta(minutes=5)) == 0
+    assert [c for c in gh.calls if c.startswith("workflow run")] == [
+        "workflow run claude-code-review.yml -R owner/repo --ref main -f pr=7"], "dispatched once, by the second pass"
+    assert sum("pr comment" in c for c in gh.calls) == 1
+
+
+def test_a_cron_pass_and_a_pass_with_nothing_to_wait_for_never_sleep(monkeypatch, tmp_path: Path):
+    runs = {"claude-code-review.yml/runs": json.dumps({"workflow_runs": []})}
+    env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "MAIN": "main"}
+
+    def no_sleep(seconds: float) -> None:
+        raise AssertionError(f"slept {seconds}")
+
+    monkeypatch.setattr(watchdog, "gh", FakeGh({"api graphql": graphql(pull(7, pushed=FRESH)), **runs}))
+    assert watchdog.watch(env | {"GITHUB_EVENT_NAME": "schedule"}, NOW, tmp_path, sleep=no_sleep) == 0
+    monkeypatch.setattr(watchdog, "gh", FakeGh({"api graphql": graphql(pull(7, verdict=True, pushed=FRESH)), **runs}))
+    assert watchdog.watch(env | {"GITHUB_EVENT_NAME": "workflow_run"}, NOW, tmp_path, sleep=no_sleep) == 0
+
+
+def test_a_failed_read_makes_no_second_pass(monkeypatch, tmp_path: Path):
+    def broken(*args: str, token: str | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 4, "", "boom")
+
+    monkeypatch.setattr(watchdog, "gh", broken)
+    env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.watch(env, NOW, tmp_path, sleep=lambda _: 1 / 0) == 4
+
+
+def test_the_gates_step_waits_once_for_a_run_that_failed_with_no_job_then_reruns_it(monkeypatch, tmp_path: Path):
+    recent = gates_run(11, f"{7:040d}", ended="2026-11-05T11:58:00Z")  # 2 minutes before NOW: gates-retry has its turn
+    gh = FakeGh({"gates.yml/runs": json.dumps({"workflow_runs": [recent]}), "runs/11/jobs": "0"})
+    monkeypatch.setattr(watchdog, "gh", gh)
+    (tmp_path / "pulls.json").write_text(graphql(pull(7)))
+    slept: list[float] = []
+    clock = iter([NOW, NOW + timedelta(minutes=3)])
+    env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.rerun_gates(env, tmp_path, sleep=slept.append, clock=lambda: next(clock)) == 0
+    assert slept == [180.0] and "run rerun 11 -R owner/repo" in gh.calls
+    gh.calls.clear()
+    slept.clear()
+    clock = iter([NOW, NOW])
+    assert watchdog.rerun_gates(env | {"GITHUB_EVENT_NAME": "schedule"}, tmp_path, sleep=slept.append,
+                                clock=lambda: next(clock)) == 0
+    assert slept == [] and "run rerun 11 -R owner/repo" not in gh.calls, "a cron pass waits for nothing"
+
+
+def test_the_gates_step_does_not_wait_for_a_red_gate(monkeypatch, tmp_path: Path):
+    recent = gates_run(11, f"{7:040d}", ended="2026-11-05T11:58:00Z")
+    gh = FakeGh({"gates.yml/runs": json.dumps({"workflow_runs": [recent]}), "runs/11/jobs": "3"})
+    monkeypatch.setattr(watchdog, "gh", gh)
+    (tmp_path / "pulls.json").write_text(graphql(pull(7)))
+    env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.rerun_gates(env, tmp_path, sleep=lambda _: 1 / 0, clock=lambda: NOW) == 0
+    assert not any(c.startswith("run rerun") for c in gh.calls)
+
+
+def test_a_failed_second_read_of_the_gates_runs_returns_gh_s_code_and_reruns_nothing(monkeypatch, tmp_path: Path):
+    recent = gates_run(11, f"{7:040d}", ended="2026-11-05T11:58:00Z")
+    gh = FakeGh({"gates.yml/runs": json.dumps({"workflow_runs": [recent]}), "runs/11/jobs": "0"})
+    reads = []
+
+    def second_fails(*args: str, token: str | None = None) -> subprocess.CompletedProcess[str]:
+        if "gates.yml/runs" in " ".join(args):
+            reads.append(args)
+            if len(reads) == 2:
+                gh.calls.append(" ".join(args))
+                return subprocess.CompletedProcess(args, 6, "", "boom")
+        return gh(*args, token=token)
+
+    monkeypatch.setattr(watchdog, "gh", second_fails)
+    (tmp_path / "pulls.json").write_text(graphql(pull(7)))
+    env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.rerun_gates(env, tmp_path, sleep=lambda _: None, clock=lambda: NOW) == 6
+    assert not any(c.startswith("run rerun") for c in gh.calls)
+
+
+def test_a_run_of_an_outdated_head_is_never_rerun_after_a_sleep(monkeypatch, tmp_path: Path):
+    """R1-1: the head B pushed during the sleep has a newer run in the same group: a rerun of A's run would cancel it."""
+    old = gates_run(11, f"{7:040d}", ended="2026-11-05T11:50:00Z", number=7)
+    new = gates_run(12, f"{8:040d}", ended=OLD, status="in_progress", conclusion=None, number=7)  # type: ignore[arg-type]
+    assert stalled((pull(7),), old, new) == [], "head 7's run is outdated: the pulls were read before head 8 was pushed"
+    assert stalled((pull(7), pull(8)), old, new) == [], "also when the pulls know both heads"
+    assert stalled((pull(7),), old) == [11], "no newer run: it counts"
+    other = gates_run(13, f"{9:040d}", ended=OLD, number=9)
+    assert stalled((pull(7), pull(9)), old, other) == [11, 13], "another pull request's run does not count"
+
+
+def test_a_failed_second_read_leaves_no_old_pulls_for_the_gates_step(monkeypatch, tmp_path: Path):
+    reads = []
+
+    def second_fails(*args: str, token: str | None = None) -> subprocess.CompletedProcess[str]:
+        if "api graphql" in " ".join(args):
+            reads.append(args)
+            if len(reads) == 2:
+                return subprocess.CompletedProcess(args, 6, "", "boom")
+            return subprocess.CompletedProcess(args, 0, graphql(pull(7, pushed=FRESH)), "")
+        return subprocess.CompletedProcess(args, 0, json.dumps({"workflow_runs": []}), "")
+
+    monkeypatch.setattr(watchdog, "gh", second_fails)
+    env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "MAIN": "main", "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.watch(env, NOW, tmp_path, sleep=lambda _: None, clock=lambda: NOW) == 6
+    assert not (tmp_path / "pulls.json").exists()

@@ -248,7 +248,8 @@ def test_the_workflow_runs_mains_code_on_the_end_of_a_gates_run_or_a_review_one_
     checkout, token, step = job["steps"]
     assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}", "main's code only"
     assert token["with"]["permission-pull-requests"] == "write" and token["with"]["permission-checks"] == "read"
-    assert "permission-contents" not in token["with"] and token["with"]["client-id"] == "${{ vars.IMPLEMENTER_APP_CLIENT_ID }}"
+    assert token["with"]["permission-contents"] == "read", "OWL-132: a private repository's `commits` query needs it"
+    assert token["with"]["client-id"] == "${{ vars.IMPLEMENTER_APP_CLIENT_ID }}"
     assert step["run"].strip() == "python3 -I .github/gates_failed.py check", "the logic lives in the script"
     assert step["env"] == {"GH_TOKEN": "${{ steps.token.outputs.token }}", "LINEAR_API_KEY": "${{ secrets.LINEAR_API_KEY }}"}
 

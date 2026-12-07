@@ -116,8 +116,8 @@ def repo_api(path: str) -> str:
 
 def trusted() -> int:
     """Main's copies of the scripts that the review runs and of the rules that it applies. The rules merge on the
-    verdict (agents/README.md, implementer.md, planner.md, DECISIONS.md), so a branch's copy must not set the rules of its
-    own review. They go to review/rules/, beside the other facts that the model reads; the step empties it first, since a
+    verdict (agents/README.md, implementer.md, implementer-cases.md, planner.md, DECISIONS.md), so a branch's copy
+    must not set the rules of its own review. They go to review/rules/, beside the other facts that the model reads; the step empties it first, since a
     branch could hold files there. The workflow's own lines fetched main and wrote this file first."""
     def show(path: str) -> bytes:
         return subprocess.run(["git", "show", f"origin/main:{path}"], stdout=OUT, check=True).stdout

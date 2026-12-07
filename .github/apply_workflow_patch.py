@@ -21,7 +21,7 @@
         implementer app's login (default OWNER-implementer[bot]: each repository may have its own app pair).
 
 The implementer app has no `workflows` permission, so a run that needs a change under `.github/workflows/` writes it as a
-patch in one comment (agents/implementer.md step 6). The owner reads the patch and adds the label `apply-workflow-patch`:
+patch in one comment (agents/implementer-cases.md "A workflow patch"). The owner reads the patch and adds the label `apply-workflow-patch`:
 that label is the owner's review, as `owner-approved` is. The workflow runs main's code only and pushes with a
 token that has the `workflows` permission. So this script is the whole guard:
 

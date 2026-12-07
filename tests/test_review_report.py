@@ -386,3 +386,23 @@ def test_the_step_before_the_check_turns_off_auto_merge_for_a_guarded_file(tmp_p
     assert run.returncode == 0 and "pr merge 7 -R owner/repo --disable-auto" in calls, run.stdout + run.stderr
     run, calls = run_step(tmp_path / "free", "report", EARLY, [merge_files("app/x.py"), *view], LISTED, {"HEAD": HEAD})
     assert run.returncode == 0 and "pr merge 7 -R owner/repo --disable-auto" not in calls
+
+
+def test_an_owners_file_and_a_guarded_file_wait_in_one_comment(tmp_path):
+    """Both cases at once: the comment lists the owner's files, then the guarded file with the reviewer's reason."""
+    both = ("pulls/7/files", "".join(json.dumps({"filename": name, "status": "modified", "patch": "+a"}) + "\n"
+                                     for name in (".github/verdict.py", START)), 0)
+    view = [("--json state", "OPEN\n", 0), ("--json autoMergeRequest", "false\n", 0), ("--json headRefName", "abc-124-x\n", 0),
+            ("--json title", "A title\n", 0)]
+    guards = [{"file": START, "weakens": "yes", "reason": "it drops a hook"}]
+    files = {".github/linear.py": FAKE_LINEAR, **LISTED, "reviews.jsonl": guarded_approve(guards)}
+    run, calls = run_step(tmp_path, "report", REPORT_MERGE, [both, *view], files, {"LINEAR_API_KEY": "key", "HEAD": HEAD})
+    assert run.returncode == 0 and MERGE not in calls and ADD_LABEL in calls, run.stdout + run.stderr
+    text = (tmp_path / "work" / "owner.md").read_text()
+    assert "- .github/verdict.py\n" in text and f"- {START}" not in text
+    assert f"Its guard check did not pass for these files: {START} (yes: it drops a hook)." in text
+    # the guard check passed, and the owner's file still waits: no notice that says auto-merge
+    ok = [{"file": START, "weakens": "no", "reason": "a flag"}]
+    run, calls = run_step(tmp_path / "passed", "report", REPORT_MERGE, [both, *view],
+                          {**files, "reviews.jsonl": guarded_approve(ok)}, {"LINEAR_API_KEY": "key", "HEAD": HEAD})
+    assert run.returncode == 0 and MERGE not in calls and "the guard check passed" not in run.stdout, run.stdout

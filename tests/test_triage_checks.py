@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from tests.conftest import REAL_REPO
-from tests.test_linear import Fake, linear, listed
+from tests.test_linear import ISSUE, Fake, linear, listed
 
 
 def load() -> ModuleType:
@@ -106,6 +106,80 @@ def test_backlog_untriggered_wants_a_blocker_or_a_trigger_line():
     assert keys(triage.backlog_untriggered(issues)) == ["ABC-1"]
 
 
+def due(issues: list[dict[str, Any]], states: dict[str, str] | None = None) -> list[dict[str, str]]:
+    return triage.backlog_due(issues, states or {}, CLOSED, ["Canceled"], NOW.date())
+
+
+def test_backlog_due_lists_a_trigger_date_that_is_past_and_not_one_of_today_or_later():
+    issues = [issue("ABC-1", "Backlog", description="From: x\nTake it when: 2026-11-12, the owner is back\n"),
+              issue("ABC-2", "Backlog", description="Take it when: 2026-11-13\n"),
+              issue("ABC-3", "Backlog", description="Take it when: 2026-12-01\n"),
+              issue("ABC-4", "Todo", description="Take it when: 2026-01-01\n"),
+              issue("ABC-5", "Backlog", description="2026-01-01 is in the text, not in a trigger\n"),
+              issue("ABC-6", "Backlog", description="Take it when: 2026-02-30\n")]
+    found = due(issues)
+    assert keys(found) == ["ABC-1"] and found[0]["reason"] == "its trigger names 2026-11-12, which is past"
+
+
+def test_backlog_due_lists_a_trigger_key_that_is_closed_and_asks_about_a_canceled_one():
+    issues = [issue("ABC-1", "Backlog", description="Take it when: ABC-7 is Done\n"),
+              issue("ABC-2", "Backlog", description="**Take it when:** the work of ABC-8 is dropped\n"),
+              issue("ABC-3", "Backlog", description="Take it when: ABC-9 merges\n"),
+              issue("ABC-4", "Backlog", description="Take it when: XYZ-3 merges\n"),
+              issue("ABC-5", "Backlog", description="Take it when: ABC-5 and ABC-12 merge\n"),
+              issue("ABC-6", "Backlog", description="Take it when: https://linear.app/x/issue/ABC-7/ssh-2-the-slug merges\n"),
+              issue("ABC-12", "Todo")]
+    states = {"ABC-7": "Done", "ABC-8": "Canceled", "ABC-9": "In Review"}
+    found = due(issues, states)
+    reasons = {c["key"]: c["reason"] for c in found}
+    assert list(reasons) == ["ABC-1", "ABC-2", "ABC-6"], "an open key, an unread key and the issue's own key give no case"
+    assert reasons["ABC-1"] == "its trigger names ABC-7, which is Done"
+    assert reasons["ABC-2"] == "its trigger names ABC-8, which was canceled: keep, rewrite or cancel this issue"
+    assert reasons["ABC-6"] == "its trigger names ABC-7, which is Done", "a link counts; its slug is no key"
+
+
+def test_backlog_due_joins_a_date_and_a_key_in_one_case():
+    issues = [issue("ABC-1", "Backlog", description="Take it when: ABC-7 is Done or 2026-11-01 comes\n")]
+    assert due(issues, {"ABC-7": "Done"})[0]["reason"] == (
+        "its trigger names 2026-11-01, which is past; its trigger names ABC-7, which is Done")
+
+
+@pytest.mark.parametrize("has_key, read", [(False, ["ABC-3", "ABC-404"]), (True, ["ABC-3", "ABC-404", "XYZ-4"])])
+def test_the_command_reads_the_state_of_a_key_that_a_trigger_names(capsys, has_key, read):
+    """`triage-checks` reads each key that a Backlog trigger names and that is not open, one `Issue` read for each. A key of a
+    team with its own key variable is read only when the environment holds that variable."""
+    class Team(Fake):
+        def __call__(self, query: str, variables: Any) -> dict[str, Any]:
+            if query.startswith("query Issue("):
+                self.calls.append(("Issue", dict(variables)))
+                if variables["id"] == "ABC-404":
+                    return {"issue": None}
+                return {"issue": {**ISSUE, "identifier": variables["id"], "state": {"name": "Done", "type": "completed"}}}
+            if query.startswith("query Team("):
+                states = [{"id": "s-b", "name": "Backlog", "type": "backlog", "position": 0},
+                          {"id": "s-d", "name": "Done", "type": "completed", "position": 1}]
+                return {"teams": {"nodes": [{"id": "team-uuid", "key": "ABC", "states": {"nodes": states}}]}}
+            return super().__call__(query, variables)
+
+    text = "Take it when: ABC-3 is Done, or ABC-404, or XYZ-4, or ABC-9, or 2999-01-01\n"
+    area = {"nodes": [{"name": "workflow"}]}
+    fake = Team()
+    fake.pages = [[listed("ABC-8", "Backlog", priority=3, estimate=1, description=text, labels=area),
+                   listed("ABC-9", "Backlog", priority=3, estimate=1, labels=area)]]
+    environ = {"LINEAR_API_KEY": "k", **({"XYZ_LINEAR_KEY": "k2"} if has_key else {})}
+    linear.TEAM_KEYS["XYZ"] = "XYZ_LINEAR_KEY"
+    try:
+        assert linear.run(["triage-checks", "abc"], post=fake, pulls=lambda: [], environ=environ) == 0
+    finally:
+        del linear.TEAM_KEYS["XYZ"]
+    found = json.loads(capsys.readouterr().out)["checks"]["backlog_due"]
+    assert found["rule"] == triage.CHECKS["backlog_due"]
+    reasons = [c["reason"] for c in found["cases"]]
+    assert [c["key"] for c in found["cases"]] == ["ABC-8"]
+    assert reasons[0].split("; ") == ["its trigger names ABC-3, which is Done"] + (["its trigger names XYZ-4, which is Done"] if has_key else [])
+    assert [v["id"] for n, v in fake.calls if n == "Issue"] == read, "ABC-9 is open: no read"
+
+
 def test_fast_lane_broken_checks_the_rules_that_data_can_check():
     good = "Found in ABC-1\n\nWhy\n\n## Needs the owner\n\nNone.\n\n## Done when\n\n* gates"
     issues = [issue("ABC-2", "Todo", labels=["workflow", "fast-lane"], description=good),
@@ -175,6 +249,88 @@ def test_todo_large_lists_an_issue_in_todo_of_size_l():
     issues = [issue("ABC-1", "Todo", size="L"), issue("ABC-2", "Todo", size="M"), issue("ABC-3", "Triage", size="L"),
               issue("ABC-4", "Todo", size="L", labels=["workflow", "hands-off"])]
     assert keys(triage.todo_large(issues)) == ["ABC-1"]
+
+
+HANDS = ["workflow", "hands-off"]
+TASKS = {"start", "gates", "linear:read"}
+COMMANDS = {"install", "check", "github-setup"}
+
+
+def stale(issues: list[dict[str, Any]]) -> list[dict[str, str]]:
+    return triage.hands_off_stale(issues, TASKS, COMMANDS)
+
+
+def test_hands_off_stale_passes_a_live_task_and_a_live_command():
+    text = "Run `mise run linear:read -- list OWL`, then:\n\n    mise run gates\n\n`owlcode check` and\n`owlcode install`.\n"
+    assert stale([issue("ABC-1", "Todo", labels=HANDS, description=text)]) == []
+
+
+def test_hands_off_stale_names_a_gone_task_and_a_gone_command():
+    text = "Run `mise run deploy:old.` and `mise run gates`.\nThen `owlcode restart` and `owlcode check`.\n"
+    found = stale([issue("ABC-1", "Backlog", labels=HANDS, description=text)])
+    assert keys(found) == ["ABC-1"]
+    assert found[0]["reason"] == ("names `mise run deploy:old`, which no task has; "
+                                  "names `owlcode restart`, which is no command")
+
+
+def test_hands_off_stale_reads_the_comments_and_each_name_once():
+    comments = [{"body": "Use mise run old-task, or mise run old-task again."}, {"body": "$ owlcode gone"}]
+    found = stale([issue("ABC-1", "Todo", labels=HANDS, comments=comments)])
+    assert found[0]["reason"] == "names `mise run old-task`, which no task has; names `owlcode gone`, which is no command"
+
+
+def test_hands_off_stale_leaves_out_other_issues_placeholders_and_prose():
+    prose = "Run mise run TASK, `mise run NAME`; the owlcode repository and owlcode --help need nothing; and\n`owlcode help`."
+    issues = [issue("ABC-1", "Todo", description="mise run gone"),
+              issue("ABC-2", "Todo", labels=HANDS, description=prose)]
+    assert stale(issues) == []
+
+
+def test_hands_off_stale_gives_no_case_for_a_list_that_is_not_known():
+    issues = [issue("ABC-1", "Todo", labels=HANDS, description="mise run gone\n`owlcode gone`")]
+    assert triage.hands_off_stale(issues, None, None) == []
+    assert keys(triage.hands_off_stale(issues, TASKS, None)) == ["ABC-1"]
+    assert keys(triage.hands_off_stale(issues, None, COMMANDS)) == ["ABC-1"]
+
+
+def test_the_tasks_and_commands_are_read_from_files(tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "mise.toml").write_text('[tasks.start]\nrun = "x"\n[tasks."start:deps"]\nrun = "y"\n')
+    (tmp_path / "bin" / "owlcode").write_text('COMMANDS = {\n    "install": ("install", "x", f),\n    "github-setup": ("g", "y", f),\n}\n')
+    assert linear.mise_task_names(tmp_path) == {"start", "start:deps"}
+    assert linear.owlcode_command_names(tmp_path) == {"install", "github-setup"}
+    assert linear.mise_task_names(tmp_path / "none") is None and linear.owlcode_command_names(tmp_path / "none") is None
+
+
+def test_this_repositorys_own_tasks_and_commands_are_read():
+    """A product has no `bin/owlcode`: only this repository's own file is read (a product copies this test)."""
+    assert "start:deps" in (linear.mise_task_names(REAL_REPO) or set())
+    if (REAL_REPO / "bin" / "owlcode").is_file():
+        assert "github-setup" in (linear.owlcode_command_names(REAL_REPO) or set())
+
+
+def test_own_root_is_the_checkout_only_for_its_own_repository(tmp_path):
+    subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", "git@github.com:Acme/Product.git"], check=True)
+    assert linear.own_root(tmp_path, None) == tmp_path and linear.own_root(tmp_path, "acme/product") == tmp_path
+    assert linear.own_root(tmp_path, "acme/other") is None
+
+
+def test_triage_checks_for_another_repository_gives_no_stale_case(capsys):
+    fake = Fake()
+    fake.pages = [[listed("ABC-8", "Todo", priority=3, estimate=1, description="`mise run no-such-task`",
+                          labels={"nodes": [{"name": "workflow"}, {"name": "hands-off"}]})]]
+    assert linear.run(["triage-checks", "abc", "--repo", "acme/elsewhere"], post=fake, pulls=lambda: []) == 0
+    assert json.loads(capsys.readouterr().out)["checks"]["hands_off_stale"]["cases"] == []
+
+
+def test_triage_checks_prints_hands_off_stale(capsys):
+    fake = Fake()
+    fake.pages = [[listed("ABC-8", "Todo", priority=3, estimate=1, description="`mise run no-such-task`",
+                          labels={"nodes": [{"name": "workflow"}, {"name": "hands-off"}]})]]
+    assert linear.run(["triage-checks", "abc"], post=fake, pulls=lambda: []) == 0
+    check = json.loads(capsys.readouterr().out)["checks"]["hands_off_stale"]
+    assert keys(check["cases"]) == ["ABC-8"] and "no-such-task" in check["cases"][0]["reason"]
 
 
 def test_loop_files_reads_the_products_list_only_for_a_team_that_is_not_the_loops(tmp_path):
@@ -268,3 +424,54 @@ def test_open_pulls_reads_each_pull_requests_last_commit_in_gh_pr_lists_shape(mo
     monkeypatch.setattr(linear.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1, "", "HTTP 401"))
     with pytest.raises(linear.Failed, match="HTTP 401"):
         linear.open_pulls()
+
+
+def test_the_command_sends_another_teams_key_for_its_trigger_key_and_stops_on_a_failed_read(capsys, monkeypatch):
+    """Without an injected `post`, a key of a team with its own variable is read with that variable's key; a read that fails
+    for another reason than "no issue" stops the command (exit 1), so a lost case never reads as none."""
+    sent: list[str] = []
+
+    def fake_http_post(key: str) -> Any:
+        sent.append(key)
+
+        def post(query: str, variables: Any) -> dict[str, Any]:
+            if query.startswith("query Issue("):
+                if variables["id"] == "XYZ-5":
+                    raise linear.Failed("Linear did not answer: timed out")
+                return {"issue": {**ISSUE, "identifier": variables["id"], "state": {"name": "Done", "type": "completed"}}}
+            if query.startswith("query Team("):
+                return {"teams": {"nodes": [{"id": "t", "key": "ABC", "states": {"nodes": [
+                    {"id": "s", "name": "Done", "type": "completed", "position": 0}]}}]}}
+            return {"issues": {"nodes": [listed("ABC-8", "Backlog", description=f"Take it when: {trigger}\n")],
+                               "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+        return post
+
+    monkeypatch.setattr(linear, "http_post", fake_http_post)
+    monkeypatch.setattr(linear, "TEAM_KEYS", {"XYZ": "XYZ_LINEAR_KEY"})
+    monkeypatch.setattr(linear.os, "environ", {"LINEAR_API_KEY": "k-abc", "XYZ_LINEAR_KEY": "k-xyz"})
+    trigger = "XYZ-4 is Done"
+    assert linear.run(["triage-checks", "abc"], pulls=lambda: []) == 0
+    assert [c["key"] for c in json.loads(capsys.readouterr().out)["checks"]["backlog_due"]["cases"]] == ["ABC-8"]
+    assert sent == ["k-abc", "k-xyz"], "the team's key, then the other team's key for XYZ-4"
+    trigger = "XYZ-5 is Done"
+    assert linear.run(["triage-checks", "abc"], pulls=lambda: []) == 1
+
+
+def test_a_trigger_word_that_is_no_issue_gives_no_case_and_does_not_stop_the_command(capsys):
+    """Linear's real answer for a key that names no issue (`GPT-5`, `UTF-8`, `OWL-99999`, measured 2026-12-06 with
+    `linear.py issue GPT-5`) is the GraphQL error `Entity not found: Issue`, which `http_post` raises as Failed."""
+    class Team(Fake):
+        def __call__(self, query: str, variables: Any) -> dict[str, Any]:
+            if query.startswith("query Issue("):
+                self.calls.append(("Issue", dict(variables)))
+                raise linear.Failed("Linear refused: Entity not found: Issue")
+            if query.startswith("query Team("):
+                return {"teams": {"nodes": [{"id": "t", "key": "ABC", "states": {"nodes": [
+                    {"id": "s", "name": "Done", "type": "completed", "position": 0}]}}]}}
+            return super().__call__(query, variables)
+
+    fake = Team()
+    fake.pages = [[listed("ABC-8", "Backlog", description="Take it when: GPT-5 is out, or the encoding is UTF-8\n")]]
+    assert linear.run(["triage-checks", "abc"], post=fake, pulls=lambda: [], environ={"LINEAR_API_KEY": "k"}) == 0
+    assert json.loads(capsys.readouterr().out)["checks"]["backlog_due"]["cases"] == []
+    assert [v["id"] for n, v in fake.calls if n == "Issue"] == ["GPT-5", "UTF-8"]

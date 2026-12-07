@@ -22,7 +22,7 @@ reach the service (measured 2026-11-19 with `launchctl procinfo`). `unlock` (`ow
 owner's account after each restart) runs `security unlock-keychain` through `launchctl asuser UID`, in the domain's own
 session. A job that root bootstrapped read its keychain item in every lock state, with no unlock (measured 2026-11-27); an
 `asuser` session follows its own locks and unlocks. Whether the job reads it after a restart with no unlock is not measured
-yet, so the service still waits on `keychain_check`, and `owlcode unlock` stays the step after a restart.
+yet, so the service still waits on `keychain_check`, and `owlcode up` is the step after a restart (`owlcode unlock` is its first step).
 
 The orchestrator's own user (`owlcode admin --orchestrator NAME`, `orchestrator_user`) has no SSH login on purpose, so no
 login loads the job there after a restart. For that user, `install` and `restart` also write the boot job: a root
@@ -31,7 +31,7 @@ At each start of the Mac it runs one `launchctl bootstrap user/UID /Library/Laun
 kickstart` when the job is loaded already. It never runs the orchestrator in the system domain. For the agents' user of an
 older setup, which has an SSH login, there is no boot job: `install` removes one that is left.
 
-The steps: (0) show the changes to the installed config as one diff: the retired keys that go (`RETIRED`), the values that the example owns (`EXAMPLE_VALUES`: `stop_patterns` of each harness) and the keys that
+The steps: (0) show the changes to the installed config as one diff: the retired keys that go (`RETIRED`), the values that the example owns (`EXAMPLE_VALUES`: `stop_patterns` and `decide_prompt` of each harness) and the keys that
 the example has and the config lacks, (1) print the commits under
 the installed files since the installed version (when that version is no commit of the checkout: the diff of each
 installed file against the checkout's), (2) check the Python, (3) copy the new files to a staging folder and run
@@ -66,8 +66,9 @@ The settings are the `[service]` table of the orchestrator's config file, outsid
     owlcode pause     # no new starts until `owlcode resume`
     owlcode resume    # end the pause
     owlcode restart   # one dry round on the config as it is, then a restart of the service, then `check`
+    owlcode up        # after a restart of the Mac: the service's unlock, each project's daemon, the unlock in your session, `check`
 
-Each owlcode command (bin/owlcode) runs `/usr/bin/python3 -I .workflow/approved_run.py orchestrator/deploy/install.py -- [install | check | restart | unlock | set | profile | pause | resume]`,
+Each owlcode command (bin/owlcode) runs `/usr/bin/python3 -I .workflow/approved_run.py orchestrator/deploy/install.py -- [install | check | restart | unlock | up | set | profile | pause | resume]`,
 which runs `/usr/local/bin/python3 -I orchestrator/deploy/install.py ...` after the yes.
 """
 
@@ -390,7 +391,7 @@ def rotation_for(svc: Service) -> str:
 
 # The waiting line's reason: only an unlock in the domain's own session reaches the service, and a pane has a
 # session of its own after a restart.
-WHY = ("the agent's keychain is locked in the service's session: from your account, run `owlcode unlock` "
+WHY = ("the agent's keychain is locked in the service's session: from your account, run `owlcode up` "
        "(an unlock in a pane on the machine {user} does not reach the service)")
 
 
@@ -484,7 +485,7 @@ def _section(data: dict[str, Any], table: str) -> dict[str, Any]:
 
 def missing_keys(example: str, installed: str) -> dict[str, dict[str, list[str]]]:
     """The keys that the example has and the installed config lacks, by table, with their lines. A key that the installed
-    config has is never in it, whatever its value."""
+    config has is never in it, whatever its value, and nor is a key of `OWNER_ADDS`."""
     try:
         have = tomllib.loads(installed)
     except tomllib.TOMLDecodeError as e:
@@ -492,7 +493,7 @@ def missing_keys(example: str, installed: str) -> dict[str, dict[str, list[str]]
     found: dict[str, dict[str, list[str]]] = {}
     for table, keys in example_blocks(example).items():
         for key, lines in keys.items():
-            if key not in _section(have, table):
+            if key not in _section(have, table) and not any(table.startswith(t) and key == k for t, k in OWNER_ADDS):
                 found.setdefault(table, {})[key] = lines
     return found
 
@@ -667,7 +668,10 @@ def retire_keys(installed: str) -> tuple[str, list[str], int]:
 # paths, the models, `session_host`) never goes here: it stays as the owner set it (`different_values` lists it).
 EXAMPLE_VALUES = (
     ("harnesses.", "stop_patterns", "the measured error texts of a harness, no choice: a new pair needs the install"),
+    ("harnesses.", "decide_prompt", "the text that starts the skill decide in the harness, no choice"),
 )
+# The keys of the example that the install never adds to an installed config: the owner's choice, a hand edit. (table prefix, key)
+OWNER_ADDS = (("profiles.", "decide"),)  # the decider's cell: with none, no decider starts
 
 
 def sync_example_values(example: str, text: str) -> tuple[str, list[str], int]:
@@ -749,9 +753,10 @@ def plan_config(svc: Service, checkout: Path, out: Callable[[str], None]) -> tup
 
 def cell_profiles(name: str, table: dict[str, object], tables: dict[str, object]) -> list[str]:
     """The profile `name` first, then each other profile that its cells name (a cell is [model, effort, PROFILE], or
-    [model, PROFILE] when the harness takes no effort level), in the order of the cells."""
+    [model, PROFILE] when the harness takes no effort level), in the order of the cells, the decider's cell (`decide`) last:
+    Paseo's daemon holds the key of each."""
     found = [name]
-    for cell in CELLS:
+    for cell in (*CELLS, "decide"):
         value = table.get(cell)
         other = name
         if isinstance(value, list) and len(value) == 3:
@@ -1348,8 +1353,8 @@ def key_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
             rows.append(_line(False, f"{team}: {e}: run owlcode check again"))
             continue
         if code == LOCKED:
-            rows.append((False, f"wait {team}: {user}'s keychain is locked: start its daemon (sudo -iu {user} "
-                                "/usr/bin/python3 -I agent_user.py paseo-daemon), which unlocks it"))
+            rows.append((False, f"wait {team}: {user}'s keychain is locked: run `owlcode up`, which starts the daemon of {user} "
+                                "and so unlocks it"))
             continue
         if keychain:
             rows.append(_line(False, f"{team}: the lock probe of {user}'s keychain failed (exit {code}): no key check runs "
@@ -1485,8 +1490,7 @@ def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
     keychain, code = locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)])
     locked = code == LOCKED
     if locked:
-        out(f"wait the keychain of {svc.user} is locked in this session: run sudo -u {svc.user} -H security "
-            f"unlock-keychain {keychain}, then owlcode check")
+        out(f"wait the keychain of {svc.user} is locked in this session: run `owlcode up`")
     done = None if locked else run(as_agent(svc, svc.install_dir, "--check", no_unlock=True), cwd=AGENT_CWD)
     for text in (done.stdout, done.stderr) if done else ():
         if text.strip():
@@ -1706,7 +1710,7 @@ def price_text(catalog: dict[str, Any], provider: object, model: str) -> str:
 def profile_menu(config_text: str, catalog: dict[str, Any], credential: Callable[[str], list[str]]) -> tuple[list[str], list[str]]:
     """The profile names of the config, in its order, and the numbered list that the owner picks from: for each profile its
     harness, its provider, whether `credential(NAME)` passes (it lists the users where it fails), the model, effort and price of each of its four cells (and the
-    profile that runs a cell, when it is another one), and its local review. The profile in force is marked."""
+    profile that runs a cell, when it is another one), its decider's cell (`decide`) when it has one, and its local review. The profile in force is marked."""
     try:
         data = tomllib.loads(config_text)
     except tomllib.TOMLDecodeError as e:
@@ -1731,6 +1735,10 @@ def profile_menu(config_text: str, catalog: dict[str, Any], credential: Callable
             model, effort, other = cell_parts(name, table, tables, cell)
             on = f" on {other}" if other != name else ""
             rows.append((cell, model, effort or "-", price_text(catalog, tables[other].get("provider"), model) + on))
+        if "decide" in table:
+            model, effort, other = cell_parts(name, table, tables, "decide")
+            on = f" on {other}" if other != name else ""
+            rows.append(("decide", model, effort or "-", price_text(catalog, tables[other].get("provider"), model) + on))
         rows.append(("review", str(table.get("review_model")), str(table.get("review_effort")),
                      price_text(catalog, provider, str(table.get("review_model")))))
         widths = [max(len(row[i]) for row in rows) for i in range(3)]
@@ -1840,6 +1848,19 @@ def run_tty(cmd: Sequence[str]) -> int:
     return subprocess.run(list(cmd), check=False).returncode
 
 
+def unlock_session(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], uid: str, keychain: str) -> None:
+    """The step of `unlock` and `up`: `security unlock-keychain` in the audit session of the agents' launchd domain, on the
+    terminal. Raises Refused with the cause when it fails."""
+    code = tty(["sudo", "launchctl", "asuser", uid, "sudo", "-u", svc.user, "/usr/bin/security", "unlock-keychain", keychain])
+    if code != 0:
+        if orchestrator_user(run, svc.user):
+            raise Refused(f"the unlock failed (exit {code}). The boot job {svc.boot_label} loads the service into user/{uid} "
+                          "with no login: check the keychain's password, then run this again; `owlcode check` shows "
+                          "whether the service read its keys (a recent round)")
+        raise Refused(f"the unlock failed (exit {code}). The domain user/{uid} exists only after an SSH login of {svc.user} "
+                      "after a restart: open a pane on that machine, then run this again")
+
+
 def unlock(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callable[[str], None]) -> int:
     """Unlock the agents' keychain in the audit session of their launchd domain, the session that the service runs
     in. `launchctl asuser UID` joins that session, and `sudo -u` keeps it. An unlock in a pane holds only in the pane's own
@@ -1850,27 +1871,104 @@ def unlock(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Cal
     uid = uid_of(svc, run)
     keychain = keychain_of(svc)
     out(f"Unlock the keychain of {svc.user} in user/{uid}: sudo asks for your password, then security for the keychain's.")
-    code = tty(["sudo", "launchctl", "asuser", uid, "sudo", "-u", svc.user, "/usr/bin/security", "unlock-keychain", keychain])
-    if code != 0:
-        if orchestrator_user(run, svc.user):
-            raise Refused(f"the unlock failed (exit {code}). The boot job {svc.boot_label} loads the service into user/{uid} "
-                          "with no login: check the keychain's password, then run this again; `owlcode check` shows "
-                          "whether the service read its keys (a recent round)")
-        raise Refused(f"the unlock failed (exit {code}). The domain user/{uid} exists only after an SSH login of {svc.user} "
-                      "after a restart: open a pane on that machine, then run this again")
+    unlock_session(svc, run, tty, uid, keychain)
     out(f"Unlocked. The service tries the keychain once a minute: run `owlcode check` after a minute; "
         f"its log: {svc.log_file}")
     return 0
 
 
+def home_of(run: Run, user: str) -> str:
+    """The home folder of `user`, or "" when the user does not exist."""
+    read = run(["dscl", ".", "-read", f"/Users/{user}", "NFSHomeDirectory"], cwd=AGENT_CWD)
+    return read.stdout.split(":", 1)[1].strip() if read.returncode == 0 and ":" in read.stdout else ""
+
+
+def service_session_locked(svc: Service, run: Run, uid: str, keychain: str) -> bool:
+    """The lock probe of the service user's keychain, run in the service's own session (`launchctl asuser UID`), which the
+    owner's own session does not show. A probe that fails (no domain yet) counts as locked: the unlock then says why."""
+    probe = ["sudo", "-n", "launchctl", "asuser", uid, "sudo", "-n", "-u", svc.user, "-H", "/usr/bin/python3", "-I", "-c",
+             LOCK_PROBE, keychain]
+    return run(probe, cwd=AGENT_CWD, stdin="").returncode not in PROBE_OK
+
+
+def daemon_runs(run: Run, user: str, home: str) -> bool:
+    """Paseo's daemon of `user` runs (`paseo daemon status --json` as that user, with no password: `localDaemon` is
+    `running`). A status that cannot be read is not "done": `up` then starts the daemon (OWL-145)."""
+    try:
+        done = asks_nothing(run, ["sudo", "-u", user, "-H", f"{home}/.local/bin/paseo", "daemon", "status", "--json"], wrap=False)
+        status = json.loads(done.stdout) if done.returncode == 0 else None
+    except (SudoFailed, ValueError):
+        return False
+    return isinstance(status, dict) and status.get("localDaemon") == "running"
+
+
+def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callable[[str], None]) -> int:
+    """`owlcode up` (OWL-139): everything after a restart of the Mac, in order: the unlock of the service's session, the
+    daemon start of each project user, the unlock of the service user's keychain in the owner's session, and `check`.
+    Before each password it prints one line that names the keychain. A step that is done already prints one `ok` line
+    (each probe reads the lock state and never asks). A step that fails stops the command with its own line. It ends
+    with the FAIL and `wait` lines of `check` only, or `ok   the loop is up: N products, M runs can start`."""
+    require_owner(svc, run)
+    prime_sudo(run)  # one sudo password for every step below
+    uid = uid_of(svc, run)
+    keychain = keychain_of(svc)
+    if service_session_locked(svc, run, uid, keychain):
+        out(f"The keychain of {svc.user} (the service's session):")
+        unlock_session(svc, run, tty, uid, keychain)
+    else:
+        out(f"ok   the keychain of {svc.user} is unlocked in the service's session")
+    users = list(dict.fromkeys(project.user for project in svc.projects if project.user != svc.user))
+    checks = profile_checks(svc) if users else []
+    for user in users:
+        home = home_of(run, user)
+        if not home:
+            raise Refused(f"no user {user}: run `owlcode admin --project TEAM` first")
+        commands = [check_as(command, user, home) for _, command, _ in checks if command.strip()]
+        # the user's own agent keychain always: a key_check that is no `security` command (a sign-in) names no keychain
+        commands.append(["/usr/bin/security", f"{home}/Library/Keychains/agent.keychain-db"])
+        unlocked = locked_keychain(run, user, commands)[1] == 0
+        if unlocked and daemon_runs(run, user, home):  # the daemon is the done state: it can fail after it unlocks the keychain
+            out(f"ok   the Paseo daemon of {user} runs, and its keychain is unlocked")
+            continue
+        out(f"The keychain of {user}:" if not unlocked else f"The Paseo daemon of {user} does not run (its keychain is unlocked):")
+        code = tty(["sudo", "-iu", user, "/usr/bin/python3", "-I", "agent_user.py", "paseo-daemon"])
+        if code != 0:
+            raise Refused(f"the Paseo daemon of {user} did not start (exit {code}): run `sudo -iu {user} /usr/bin/python3 -I "
+                          "agent_user.py paseo-daemon` and read its error, then owlcode up again")
+    if locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)])[1] != 0:  # a failed probe is not "done"
+        out(f"The keychain of {svc.user} (your session):")
+        code = tty(["sudo", "-u", svc.user, "-H", "/usr/bin/security", "unlock-keychain", keychain])
+        if code != 0:
+            raise Refused(f"the unlock of the keychain of {svc.user} in your session failed (exit {code}): check the "
+                          "keychain's password, then owlcode up again")
+    else:
+        out(f"ok   the keychain of {svc.user} is unlocked in your session")
+    lines: list[str] = []
+    code = check(svc, run, lines.append)
+    shown = [line for text in lines for line in text.splitlines() if line.startswith(("FAIL", "wait"))]
+    if code != 0 and not shown:
+        shown = [f"FAIL owlcode check exited {code} with no FAIL or wait line: run `owlcode check` and read it"]
+    for line in shown:
+        out(line)
+    if code == 0 and not shown:
+        try:
+            runs = tomllib.loads(svc.config.read_text()).get("max_runs", 3)
+        except (OSError, tomllib.TOMLDecodeError):
+            runs = 3
+        out(f"ok   the loop is up: {max(len(svc.projects), 1)} products, {runs} runs can start")
+        return 0
+    return 1
+
+
 def main(argv: Sequence[str] | None = None, run: Run = run_cmd, ask: Callable[[str], str] = input,
          out: Callable[[str], None] = print, tty: Callable[[Sequence[str]], int] = run_tty) -> int:
     parser = argparse.ArgumentParser(description="Install the orchestrator as a service: the commits, two dry rounds, a yes.")
-    parser.add_argument("action", nargs="?", choices=("install", "check", "restart", "unlock", "set", "profile", "pause", "resume"),
+    parser.add_argument("action", nargs="?", choices=("install", "check", "restart", "unlock", "up", "set", "profile", "pause", "resume"),
                         default="install",
                         help="check: run the installed copy's health check as the agents' user, then check the install's own properties; "
                              "restart: a dry round on the installed config, a restart of the service, then check; "
                              "unlock: unlock the agents' keychain in the service's own session (after each restart of the Mac); "
+                             "up: after a restart of the Mac, do the unlock, each project's daemon start, the unlock in your session and check; "
                              "set KEY=VALUE ...: change top-level keys of the config, checked on a copy first, then a restart; "
                              "profile [NAME]: list the inference profiles and switch to the one you pick (or NAME), as set does; "
                              "pause / resume: hold the new starts until resume")
@@ -1896,6 +1994,8 @@ def main(argv: Sequence[str] | None = None, run: Run = run_cmd, ask: Callable[[s
             return restart(svc, run, out)
         if args.action == "unlock":
             return unlock(svc, run, tty, out)
+        if args.action == "up":
+            return up(svc, run, tty, out)
         return install(svc, args.checkout, run, ask, out)
     except Refused as e:
         print(f"install.py: {e}", file=sys.stderr)

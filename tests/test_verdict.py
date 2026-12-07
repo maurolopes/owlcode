@@ -282,7 +282,7 @@ def test_the_guards_are_held_and_the_workflows_prose_merges_on_the_verdict():
     verdict. A new file in agents/, .claude/, .agents/ or .pi/ is held, except one under .agents/skills/ that is not a
     `SKILL.md`."""
     rules = verdict.read_owners(OWNERS.read_text())
-    prose = ["agents/README.md", "agents/implementer.md", "agents/planner.md", "DECISIONS.md"]
+    prose = ["agents/README.md", "agents/implementer.md", "agents/implementer-cases.md", "agents/planner.md", "DECISIONS.md"]
     assert held(prose) == [], "the verdict merges these"
     guards = ["agents/reviewer.md", "agents/verdict.schema.json", "agents/new.md", ".claude/settings.json",
               ".claude/hooks/adapter.py", ".agents/guards/kill_by_pid.py", ".claude/new.json", ".agents/new.md", ".claude/skills/issue/SKILL.md",

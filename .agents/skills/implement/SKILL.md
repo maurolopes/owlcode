@@ -44,11 +44,12 @@ owner can start one by hand with `/implement KEY`.
 1. Check the issue against agents/README.md "What can start now": read it with its text, comments and relations
    (`python3 .github/linear.py list TEAM --key KEY`; for an issue in In Progress, also `gh pr view N -R REPO --json
    isDraft,reviews,statusCheckRollup`). An issue whose only open blocker is in In Review, or in Approved with its pull
-   request open, starts as a draft stack (implementer.md "A draft stack"). When it can neither start nor resume, stop and
+   request open, starts as a draft stack (implementer-cases.md "A draft stack"). When it can neither start nor resume, stop and
    say why: the open blocker's key and state, `hands-off`, size L, or another run that holds it. An issue with the Area
    `workflow` starts like any other (the owner's call, 2026-11-16). This is the owner's own start, so the blocker check is yours
    (implementer.md step 4 leaves it to the start).
-2. Read `agents/implementer.md` and follow it from "Before you change a file" to the end. Its step 4 claims the issue.
+2. Read `agents/implementer.md` and follow it from "Before you change a file" to the end, with each heading of
+   `agents/implementer-cases.md` that it names when that case applies. Its step 4 claims the issue.
    Its `.github/linear.py` commands name the actions: read the issue, move it to a state, remove a label, add one
    comment, create an issue, link two issues. Work in REPO's checkout: its worktree, its gates and its pull request.
 3. The owner watches this session, but the brief's rule holds: a question goes on the issue as one comment, and the

@@ -8,12 +8,17 @@
 poll_seconds = 60       # the sleep between two rounds
 alert_failed_rounds = 15  # a team's failed rounds in a row before the service files an issue in that team (about 20 minutes at 60 s: rounds also take time)
 halt_check_minutes = 5  # retry the setup preflight this often while starts are halted
-max_runs = 3            # how many runs may build at once (`building`): every issue in In Progress, whatever its pull request and its
-                        # session show (a fix round too), and a start of this process or a busy session of an issue in Todo
-                        # whose claim may not show yet (claim_grace_seconds). A run in review holds no slot. A fix round is woken with no
-                        # wait for a slot, so a review that sends a pull request back can take the count past this number. 3: the
-                        # owner's call, 2026-11-16; 2 before. Each session gets its session endpoint's CPU count (`cpus` below)
-                        # divided by this number as its pytest workers (PYTEST_XDIST_AUTO_NUM_WORKERS, at least 2)
+max_runs = 3            # how many runs may build at once (`building`): a slot stands for a session that works (OWL-134). An issue in
+                        # In Progress holds one while a session of its key is busy, or idle for less than 10 minutes (a session that
+                        # waits for its own background test run shows idle), or this process started or woke it less than
+                        # claim_grace_seconds ago. An issue in In Progress with no such session holds none; the plan lists it in its row
+                        # `waits`. Also a start of this process or a busy session of an issue in Todo whose claim may not show yet
+                        # (claim_grace_seconds). Another team's sessions count from the host's list, never from its last plan. A host
+                        # that lists no session (a plain process) keeps the older count: each issue in In Progress. A run in review holds
+                        # no slot. A fix round is woken with no wait for a slot, so a review that sends a pull request back can take the
+                        # count past this number. 3: the owner's call, 2026-11-16; 2 before. Each session gets its session endpoint's CPU
+                        # count (`cpus` below) divided by this number as its pytest workers (PYTEST_XDIST_AUTO_NUM_WORKERS, at least 2:
+                        # the floor, see .workflow/pytest_workers.py)
 dry_run = true          # true: print each decision, write nothing to Linear or GitHub (the state file still gets the plan). --dry-run forces it whatever this says.
 distinct_areas = false  # true: one run per Area at a time. Off since the owner's call of 2026-11-16: the Area
                         # says which part an issue changes most, and the related link is the only lock between two issues.
@@ -35,7 +40,9 @@ claim_wait_seconds = 300    # an issue that waits for a fix (a request for chang
                             # (once; the owner's call, 2026-11-16), and escalates when that one takes it neither within this
                             # time again. The session that opened the pull request runs its own fix round and waits for the
                             # orchestrator's wake message: five minutes without a claim means that no session took the fix
-                            # (failed gates wait while a rerun of the gates runs or can still come, 25 minutes at most)
+                            # (failed gates wait while a rerun of the gates runs or can still come, 25 minutes at most). The time
+                            # counts from the last time the pull request left draft when that is later than the event, and no
+                            # escalation comes while a session of the key is busy or a free slot is all that is missing
 queue_issue = ""            # an issue key (a hands-off issue that the owner pins): the orchestrator keeps the queue (the plan's lines
                             # per Area) in one comment on it, edited in place, for Linear's app on the phone. Empty: no
                             # queue is written. A dry run prints what it would write
@@ -64,6 +71,11 @@ session_host = "herdr"
 #                                          # call gets it as PASEO_PASSWORD in its own environment, never on a command line. Needs paseo_host
 # cpus = 14                                # the CPU count of the endpoint's machine (default: this machine's): a run's pytest
 #                                          # workers are cpus divided by max_runs, at least 2
+# The owner's notice (OWL-141): a command line that the service runs as its own user, with one line of text on its standard
+# input, when an item enters the plan's row `yours`, when a halt of the starts begins and ends, and once a day from 09:00
+# (the service's local time) while something waits. Its environment holds PATH, HOME, USER, LANG and TMPDIR only: no Linear key,
+# no GH_TOKEN. The command reads its own secret from its own keychain item. A path starts with `/`: no `~`. Off when left out.
+# notify_command = "/Users/NAME/bin/notify"
 # The local review (agents/README.md "The local review"): `.workflow/agent_user.py` gives every session its command
 # as LOCAL_REVIEW_COMMAND, whatever starts the session, on the session's inference profile. Its model and effort
 # level are that profile's `review_model` and `review_effort` ([profiles.NAME] below): one model for each profile, so two
@@ -128,6 +140,10 @@ intricate_label = "intricate"
 # `credential` (optional) says what `key_check` looks for: `keychain` (the default) or `sign-in`, for a profile that
 # runs on a sign-in that its harness keeps and renews itself: pi's `/login` writes the agents' user's auth.json, and
 # `agent_user.py pi-signin` shows that the entry is there without reading a token.
+# `decide` (optional): the decider's cell (agents/decider.md), in the shape of the other cells. For each stay of an issue in
+# Decide, the orchestrator writes `Decider: MODEL, effort EFFORT (start TOKEN)` on the issue, then starts one session with
+# the harness's `decide_prompt`; it holds no slot of max_runs. A profile with no `decide` starts no decider. `owlcode install`
+# never adds this key to an installed profile: the owner adds it by hand, then runs `owlcode restart`.
 # `review_model` and `review_effort`: the local review's model and effort level. Use catalog model IDs in
 # all four cells and `review_model`. The orchestrator adds pi's provider prefix for runs. `agent_user.py` adds it for
 # local reviews, and `agent_user.py user` writes pi's custom provider entries. The GitHub reviewer stays the fixed
@@ -141,6 +157,7 @@ judgment = ["claude-opus-5-5", "medium"]       # `needs-judgment` only
 both = ["claude-opus-5-5", "high"]             # both labels
 review_model = "claude-sonnet-5-5"             # the local review's model, other than the runs'
 review_effort = "high"
+decide = ["claude-opus-5-5", "high"]              # the decider's model and effort level, for an issue in Decide
 key_check = "/usr/bin/security find-generic-password -a agents -s agents-agent.claude-token /Users/agents/Library/Keychains/agent.keychain-db"
 permission_mode = "auto"                       # Anthropic's own API: Claude Code's safety check runs, so each action is approved by it
 harness = "claude"
@@ -200,6 +217,8 @@ harness = "pi"
 
 # One table for each harness that a profile names, all of them checked at the start. `skill_prompt`: the text
 # that starts the skill `implement` in the harness. The orchestrator fills {key} and {token} and quotes the result.
+# `decide_prompt` (optional, with both {key} and {token}): the text that starts the skill `decide`; a profile's `decide`
+# cell needs it in the table of the harness that runs the cell. `owlcode install` sets it to this file's value.
 # `stop_patterns`: [pattern, cause] pairs, each pattern a regular expression matched without regard to case against the
 # last `[System Error]` line of a Paseo agent's log: a match stops the starts, the wakes and the escalations.
 # The orchestrator then gives the stopped session one wake, "Retry", unless the pair carries false as its third
@@ -211,6 +230,7 @@ harness = "pi"
 # fails safe.
 [harnesses.claude]
 skill_prompt = "/implement {key} start {token}"
+decide_prompt = "/decide {key} start {token}"
 stop_patterns = [['invalid api key', 'an invalid API key', true], ['usage limit|limit reached|hit your limit|\bresets\b', 'the usage limit', false]]
 
 # pi, measured 2026-11-21 at pi 1.5.2 and Paseo 0.16.2 against a scripted OpenAI-compatible server on 127.0.0.1
@@ -230,6 +250,7 @@ stop_patterns = [['invalid api key', 'an invalid API key', true], ['usage limit|
 # pair comes before the 429 status that a 429 line may carry.
 [harnesses.pi]
 skill_prompt = "/skill:implement {key} start {token}"
+decide_prompt = "/skill:decide {key} start {token}"
 stop_patterns = [['^\s*401\b|unauthorized', 'an invalid API key', true], ['^\s*402\b|add usage credits|insufficient_quota', 'no credit left on the provider', false], ["usage_limit_reached|usage_not_included|hit your chatgpt usage limit", "the ChatGPT plan's limit (the owner's own use of ChatGPT shares it)", false], ['^\s*429\b|rate_limit_exceeded', 'the rate or usage limit', true], ['^\s*5\d\d\b|internal server error', 'a server error', true], ["oauth refresh failed", "the harness's sign-in (the owner signs pi in again)", false]]
 
 [linear]

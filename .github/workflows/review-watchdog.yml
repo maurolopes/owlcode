@@ -10,12 +10,17 @@
 # workflow's runs and starts the review, as in `carry`. It also reruns, once, the `gates` run of an open pull request's head
 # that GitHub failed at startup (no job) when gates-retry did not, with GitHub Actions' token. A review that gave
 # its verdict but whose job `report` failed (no completed check `verdict`) gets the failed jobs of its run run again, once
-# per head, with GitHub Actions' token, or a comment for the owner.
+# per head, with GitHub Actions' token, or a comment for the owner. It starts on the schedule and on the end of each run of
+# `gates` and of `Claude Code Review` (OWL-133: GitHub ran the schedule 2.7 times a day): the script's waits stay: a pass that
+# comes early sleeps until the wait of a head that waits, then makes one more pass (OWL-148).
 name: review-watchdog
 
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"  # every 15 minutes, off the hour's crowd
+    - cron: "7,22,37,52 * * * *"  # every 15 minutes, off the hour's crowd; GitHub runs it a few times a day (OWL-133)
+  workflow_run:  # a pass within minutes of each end of a gates run or a review; main's copy of this file runs
+    workflows: [gates, Claude Code Review]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -31,8 +36,9 @@ jobs:
     # repository that pays for GitHub minutes sets a Namespace profile: 96 runs a day at GitHub's minimum of one
     # billed minute each would take about 2,880 of the 3,000 included minutes a month (the owner's call, 2026-11-05)
     runs-on: ${{ vars.LOOP_WATCH_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 5
-    if: vars.REVIEWER_APP_CLIENT_ID != ''
+    timeout-minutes: 40  # a pass on a run end may sleep 30 minutes (the next try of a failed review), and the gates step 5 (review_watchdog.py "A second pass")
+    # A cancelled run (a newer push replaced it) says nothing new
+    if: vars.REVIEWER_APP_CLIENT_ID != '' && github.event.workflow_run.conclusion != 'cancelled'
     permissions:
       contents: read
       actions: write  # starts the review workflow (workflow_dispatch), reruns a gates run with no job and a failed report

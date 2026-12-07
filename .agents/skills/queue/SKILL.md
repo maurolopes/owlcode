@@ -16,7 +16,7 @@ come from `gh`.
 
 ## Read
 
-Read steps 1 to 4 for each team of AGENTS.md "The teams": TEAM is the team, and REPO its repository (each `gh`
+Read steps 1 to 5 for each team of AGENTS.md "The teams": TEAM is the team, and REPO its repository (each `gh`
 command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in the environment`, which `linear:read` prints too) is one line in the report, and the other teams still show (agents/README.md "The teams").
 
 1. The open pull requests with the label `decide` or `escalated`: `gh pr list -R REPO --state open --label decide --limit
@@ -35,6 +35,10 @@ command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in
 4. For the lines under the table: `python3 .github/linear.py list TEAM --state Triage --since` and `python3
    .github/linear.py list TEAM --state Todo --since`, the second one read for the labels `fast-lane` and `hands-off`. A fast-lane issue has "no run" while it has
    no comment that starts with `Run:` (agents/implementer.md "The run line").
+5. For the list "Decided for you": the issues of the team that changed in the last 7 days, in any state. Read twice, because
+   a read with no `--state` gives only the open issues: `python3 .github/linear.py list TEAM --updated-since 7`, and
+   `python3 .github/linear.py list TEAM --updated-since 7 --state Done --state Canceled` (the issues' comments and labels come
+   with the list). Keep each one that carries the label `decided` and has a comment whose first line starts with `Decider's answer` and is younger than 7 days.
 
 ## The rows
 
@@ -67,8 +71,8 @@ A table with no row is left out. In each table, one row per pull request or issu
 | The comment that starts "The gates failed on this approved head" (verdict.py `FAILED_GATES`) on the pull request, and the implementer's comment on the issue that the cause is outside the branch | Failed gates on an approved head, not the branch's fault | Rerun the failed job of the `gates` run on GitHub |
 | A review whose verdict is `needs-decision` | The reviewer's question | Answer on the issue, then move it to Todo or Backlog (or Canceled, and close the pull request). When the question is a step of yours before the merge (a reading or a look at the result; a choice only in an issue filed before 2026-11-23) and nothing asks for changes, do the step and add the label `owner-approved` instead: Todo would start a run with nothing to change |
 | The comment "Round N is not reviewed: three rounds is the maximum" (before 2026-11-16 "two rounds is the maximum"; before that, "Review: round N is not reviewed. Two rounds at most") | Still blocked after the last round (the open findings) | Move the issue to Todo and start the run with `/implement KEY`; after a fix of your own, run the review by hand with round 1 (the comment's command); or add `owner-approved` to accept the pull request as it is; or move it to Canceled and close the pull request |
-| The implementer's comment on the pull request with the patch of a file under `.github/workflows/` that the app cannot push (agents/implementer.md step 6) | A workflow file to change (the file, quoted) | Read the patch and add the label `apply-workflow-patch`: its workflow pushes the patch to the branch and marks the pull request ready (AGENTS.md "The guards") |
-| The implementer's comment on the issue that a second ready mark also started no review (agents/implementer.md "When you are done" step 6) | No review runs on the pull request | Look at the Actions tab first: the review watchdog may have started it. When no review runs, start it by hand with the round left empty, `gh workflow run claude-code-review.yml -R REPO -f pr=N`, then move the issue back to In Review. Never a third ready mark and never `round=1` |
+| The implementer's comment on the pull request with the patch of a file under `.github/workflows/` that the app cannot push (agents/implementer-cases.md "A workflow patch") | A workflow file to change (the file, quoted) | Read the patch and add the label `apply-workflow-patch`: its workflow pushes the patch to the branch and marks the pull request ready (AGENTS.md "The guards") |
+| The implementer's comment on the issue that a second ready mark also started no review (agents/implementer-cases.md "A ready mark that starts no review") | No review runs on the pull request | Look at the Actions tab first: the review watchdog may have started it. When no review runs, start it by hand with the round left empty, `gh workflow run claude-code-review.yml -R REPO -f pr=N`, then move the issue back to In Review. Never a third ready mark and never `round=1` |
 | The implementer's question on the issue (agents/implementer.md "Asking the owner") | The implementer's question | Answer on the issue, then move it to Todo or Backlog (or Canceled) |
 | A `Question:` issue with no pull request | The question in its title | Answer on the issue. A question that blocks a work issue: move it to Done, and the work issue starts after it. Else: work moves it to Todo with a size and a work title, no work to Canceled |
 | Nothing that fits | "not clear": name the newest comment | Read the pull request and the issue |
@@ -82,5 +86,22 @@ One line each, per team (the team's key first):
 - `Triage: N issues, the oldest AGE (KEY)`: the owner's `/triage`.
 - `Fast lane with no run: N issues in Todo, the oldest AGE (KEY)`: an Area's session starts them (`/implement`).
 - `hands-off in Todo: N issues (KEY, KEY, ...)`: the owner's own steps.
+
+## Decided for you
+
+After the lines, one list per team, under the heading "Decided for you, past 7 days": the answers that the decider gave in
+place of the owner (agents/decider.md), so the owner reads each one with no search. A list with no row is left out. One
+row for each issue of step 5, the newest answer first:
+
+| Key | Title | The answer | State |
+|---|---|---|---|
+| [ABC-12](https://linear.app/acme/issue/ABC-12) | The page keeps its filter | Decider's answer, 2026-12-06: option 2. | In Review |
+
+- **Key** as a link (AGENTS.md "Links in a reply to the owner").
+- **The answer**: the first line of the newest `Decider's answer` comment, as written.
+- **State**: the issue's state now, with `overturned` after it when the issue carries that label.
+
+Under the list, one line: `To overturn an answer, write a comment on the issue and add the label overturned.` The owner
+checks the decider's rule from these answers: `/measure` counts them (agents/README.md "What to measure").
 
 Then stop. The owner acts on GitHub and in Linear; a second `/queue` shows what is left.

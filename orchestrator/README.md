@@ -7,17 +7,26 @@ workflow end to end, are in AGENTS.md "Autonomous runs" and agents/README.md. A 
 The orchestrator (agents/README.md "Until an orchestrator exists"): `orchestrator.py`, standard
 library, Python 3.11+, names no product (its settings: `orchestrator.example.toml`). The session that opened a pull request
 runs its fix round: the orchestrator wakes it with a message when the host shows it at rest, idle or done, a fix that no session
-took within `claim_wait_seconds` gets one new session, and an escalation when that one takes it neither. An issue that goes back to Todo while its first session waits idle (it asked the owner) gets one wake
+took within `claim_wait_seconds` gets one new session, and an escalation when that one takes it neither. The ladder of that fix (OWL-136): the wait counts from the review, the failed check or the conflict comment, or from the last
+time the pull request left draft (its newest ready mark, one `gh api graphql` read for each pull request that waits past
+`claim_wait_seconds`), when that is later. The wake goes to the session at any round while the fix waits, once for each event,
+and no new session starts for `claim_grace_seconds` after it. A wait that has no session started for it never escalates while a session
+of the key is busy, or while a free slot is all that a new session lacks. The plan lists such a key in its other waits as `fix waits: its session is
+busy` or `fix waits: a slot`, and the start comes when the session turns idle or a slot frees. An idle session that no wake
+reached still gets its new session, and then the escalation, as before. A session that the orchestrator started for the wait has its one
+`claim_wait_seconds` and then the escalation, whatever the host shows. Only a session list that cannot be read still escalates with no session started,
+after two `claim_wait_seconds`. If `gh` cannot read the draft marks, the round prints `read of the draft marks of PR N failed` once and holds that wait.
+An issue that goes back to Todo while its first session waits idle (it asked the owner) gets one wake
 for that session, not a second session beside it; the start goes on when the host finds no session to wake. A setup
 failure does not count as a try. It halts all teams' starts and fix escalations. Wakes, closes and queue updates continue.
 Preflight must pass before the next launch attempt, unless the host confirms the pending launch. The
 owner's pause is a halt that neither one ends: the file `orchestrator.paused` beside the config holds the
 starts and the fix escalations (cause `paused by the owner`) until `owlcode resume` removes it. The orchestrator
 starts issues from Todo as sessions in a session host (herdr, Paseo, or a plain process: each developer's own choice),
-within `max_runs` (one number for all teams: one round reads every team of the config, the first from its own
+within `max_runs` (a slot stands for a session that works, OWL-134: see "The slots" below; one number for all teams: one round reads every team of the config, the first from its own
 tables and each later one from a `[[product]]` table with its team, repo and `run_cwd`; `--check`, `--watch` and
 the state file show each team apart, the queue issue holds all; each started session gets `PYTEST_XDIST_AUTO_NUM_WORKERS`, the
-CPU count of its session endpoint's machine (`cpus`, below) divided by `max_runs` and at least 2, so `pytest -n auto` of the runs together does not overload that machine, and its run line says `pytest workers N`), none related to an issue that runs and one per Area while
+CPU count of its session endpoint's machine (`cpus`, below) divided by `max_runs` and at least 2, so `pytest -n auto` of the runs together does not overload that machine (the share is a floor: the plugin `.workflow/pytest_workers.py` raises a run's count while the load average shows idle CPUs, see `cpus` below), and its run line says `pytest workers N`), none related to an issue that runs and one per Area while
 `distinct_areas` is on, a follow-up only when its pull request is no longer open, each on the model and
 effort level that the issue's difficulty labels map to (the cells of the inference profile in force, `inference_profile`
 and `[profiles.NAME]`; each profile names its harness, whose `[harnesses.NAME]` table holds the prompt
@@ -73,7 +82,7 @@ Paseo daemon of the service's user, as before.
   endpoint, gets only `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR` of the service's environment (with `PASEO_PASSWORD`
   for an endpoint): never a team's Linear key or `GH_TOKEN`. A run's own variables go only in `paseo run --env`.
 - `cpus`: the CPU count of the endpoint's machine (default: the CPU count of the machine of the service). A run's
-  share of pytest workers is `cpus` divided by `max_runs`, at least 2. `max_runs` stays one cap for all products, so the
+  share of pytest workers is `cpus` divided by `max_runs`, at least 2. It is the floor: the plugin `.workflow/pytest_workers.py` raises the count of `pytest -n auto` to half the CPUs when the machine's 1-minute load average leaves that many idle (OWL-137). `max_runs` stays one cap for all products, so the
   products of one endpoint can hold all of its slots: two products on one machine share its CPUs, and a product on
   another machine uses that machine's count.
 
@@ -99,6 +108,31 @@ that `owlcode admin` made gets none of these lines, whatever the products' `pase
 `paseo_host` (`session_host = "paseo"`), every session runs in a product's own user, and the service starts no Paseo
 daemon (`local_paseo` is None, so the service has no `PaseoDaemon`). Switch `[service] user` to the orchestrator's
 user as the last step of the move: after each product has its own user, its `paseo_host` and its password item, and the orchestrator's keychain holds each team's Linear key and the orchestrator's app key. The two kinds of user and their keys: README.md "The agents' macOS user".
+
+**The owner's notice** (OWL-141). The optional top-level key `notify_command` is a command line that the service runs, as its
+own user, with one line of text on its standard input. The loop names no notice service: the command is the owner's own
+script, outside this repository, and it reads its own secret from its own keychain item. Its environment holds `PATH`, `HOME`,
+`USER`, `LANG` and `TMPDIR` only: no Linear key, no `GH_TOKEN`. A path in it starts with `/`. The service runs it when:
+
+- an item enters the plan's row `yours` (once for each item and cause: an item that leaves and comes back with the same cause
+  sends a second line; the first round after a start of the service sends each item that waits then);
+- a halt of the starts begins, and when it ends (the owner's own pause and a switch of the daemon that the owner asked for are no
+  event; a failed start of the daemon is one);
+- once a day, at the first round from 09:00 of the service's local time, with the counts, only when something waits (a start after
+  09:00 sends no line for that day).
+
+```
+ABC-7 #70 waits on you, 3 min: code owner's file: owner-approved or merge. https://github.com/OWNER/REPO/pull/70
+ABC-9 waits on you: a question on the issue. https://linear.app/WORKSPACE/issue/ABC-9
+halted: the keychain of acme-orch is locked: run owlcode check
+resumed: the halt cleared after 12 min
+daily: 2 wait on you (ABC-7 3 h, ABC-9 40 min), 1 hands-off, 3 runs building
+```
+
+The command runs in a thread, so it never slows a round. A command that fails or runs longer than 10 s gives one log line
+(`notify failed: exit 1`) and stops nothing. A dry run prints `notify (dry run): LINE` and runs no command. `owlcode check`
+shows `ok   notify: the command is set` or `ok   notify: off (no notify_command)`. `owlcode notify-test` sends one test line
+through the same command and environment, as `[service] user`.
 
 **The service with no login** (OWL-73). The orchestrator's own user has no SSH login, so no login loads the
 LaunchAgent there after a restart. The facts (measured 2026-11-27 on macOS 27.2.1, on a hidden Standard user that never
@@ -145,7 +179,7 @@ fact. An expired or revoked key passes it, and shows at the first start (the pro
   (an uncaught exception or sudo's own error exits 1; OWL-80). The user's lines are then one line, and no key check runs:
 
   ```
-  wait ABC: acme-abc's keychain is locked: start its daemon (sudo -iu acme-abc /usr/bin/python3 -I agent_user.py paseo-daemon), which unlocks it
+  wait ABC: acme-abc's keychain is locked: run `owlcode up`, which starts the daemon of acme-abc and so unlocks it
   FAIL ABC: the lock probe of acme-abc's keychain failed (exit 1): no key check runs there, so no password is asked
   ```
 
@@ -160,8 +194,7 @@ fact. An expired or revoked key passes it, and shows at the first start (the pro
   FAIL ABC: sudo -u acme-abc failed (sudo: a password is required): run owlcode check again
   ```
 
-  After a restart of the Mac, the order is in README.md's restart row (`owlcode unlock`, each project's daemon, then
-  `owlcode check`).
+  After a restart of the Mac, run `owlcode up`; its steps are in "After a restart of the Mac" below.
 
 `linear_api` is the one place that builds a Linear client: it hands the Linear module the key of the team that it serves and
 no other, so every read, move, comment and run line of a team carries that team's key. The queue comment and the setup notice stay in the first
@@ -184,6 +217,28 @@ priority Urgent, no size. The state file keeps the streak and the issue's key (`
 issue. The first passed round adds `Rounds pass again since TIME, after N failed rounds.` and moves the issue to Done. When Linear
 itself fails, the service logs `alert not written (TEAM): ERROR` once for each failed write and tries again in the next round; the
 FAIL line of `owlcode check` still shows the failure. A dry run counts and writes nothing.
+
+**The slots** (OWL-134, the owner's call, 2026-12-06). `max_runs` caps the runs that build at once, so that their tests share the
+machine's CPUs: a slot stands for a session that works, not for an issue in In Progress. An issue in In Progress holds a slot while
+a session of its key is busy, while a session of its key shows idle for less than 10 minutes (`IDLE_SLOT_SECONDS`: a session that
+waits for its own background test run shows idle while its tests use the CPUs; the host's list has no time, so the orchestrator counts
+from the first round that saw the session idle, and a restart counts again from its first round), and for `claim_grace_seconds` after
+this process started or woke the session (the list may not show it yet). An issue in In Progress with no such session holds no slot: a
+session that stopped on an error, one that waits for a wake that will not come, an approved head that `gates-failed` sent back before a
+session took it. The plan lists it in the row `waits` (`ABC-9 (In Progress, no session works)`) and `owlcode watch` shows it in a line
+of its own. The `slots` line of the plan and of `owlcode watch --once` gives the session of each held slot:
+
+```
+slots  2 of 4: ABC-12 (busy), XYZ-7 (idle 3 min)
+waits  ABC-9 (In Progress, no session works)
+```
+
+A fix round keeps its rule: the wake waits for no slot, and a new session for a fix needs a free one. A key in another state holds none
+(a run in review), as before. The other teams' slots come from the same list, read each round for every endpoint and every team
+(`slots_elsewhere`), never from another team's last plan: a team whose rounds fail keeps an old plan, and it once held every slot of the
+other team for 21 hours (2026-12-04). A key of another team counts while a session of it is busy or idle for less than 10 minutes, unless
+that team's last good round saw its issue in a state other than Todo and In Progress. On herdr a pane at rest shows `done`, and it counts as idle; on Paseo `done` (an agent in error or closed) holds no slot (OWL-146). A late launch that the service confirmed holds the other teams' slot only while the list shows a working session of it, or for `claim_grace_seconds` after the confirmation (OWL-146). A host that lists no session (a plain process) and a
+round whose list could not be read keep the older count: each issue in In Progress holds a slot.
 
 `dry_run` (the default) writes nothing to Linear or GitHub and starts nothing. Each round writes its plan as JSON to
 `state_file` (default `~/.local/state/orchestrator/state.json`): a GUI, `--check` and `--watch` read that file,
@@ -217,13 +272,81 @@ and `agent_user.py` since the owner's last yes and asks one yes first. The servi
 copy root owns, never the checkout (after a restart `owlcode unlock` unlocks its keychain in its own
 session; for the orchestrator's own user, the boot job loads it after a restart); `owlcode install` installs it after a dry round of the old and the new code side by side.
 
+**The decider** (OWL-122, agents/decider.md). A `[profiles.NAME]` table may hold the cell `decide`, in the shape of the
+other cells (`[MODEL, EFFORT]`, or with a third field that names another profile, whose key Paseo's daemon then holds too).
+The harness that runs it needs `decide_prompt` in its `[harnesses.NAME]` table (`/decide {key} start {token}` for
+Claude Code, `/skill:decide {key} start {token}` for pi). A profile in force with no `decide` cell starts no decider, and
+the service runs as before; `owlcode install` sets `decide_prompt` from the example but never adds the cell: the owner adds
+it to the installed config by hand, then runs `owlcode restart`. `owlcode check` prints `ok   decider: MODEL, effort
+EFFORT (profile NAME)`, or `ok   decider: off (the profile NAME has no decide cell)`.
+
+In each round, for each team, an issue in Decide with no `hands-off` label whose newest `Decider:` line is older than its
+move into Decide (the issue's history, read once for each stay; an issue made in Decide counts from its creation) gets one
+session (`Runner.decide_events`). The orchestrator first writes `Decider: MODEL, effort EFFORT (start TOKEN)` on the
+issue, then starts the session with `decide_prompt` on the product's session endpoint: a failed write starts nothing. A
+`Decider:` line of the stay, whoever wrote it (this service before a restart, another orchestrator, a session started by
+hand), ends the stay's starts: a decider that ends with no answer gets no second start, and the issue waits for the owner.
+The service's own start holds for the whole stay in memory, so a line that Linear does not show yet (`claim_grace_seconds`)
+starts no second session. A start that the host refuses with no session created (not `LaunchUnknown`) frees the stay: the
+service edits its own `Decider:` line of that start to `Decider start refused: ...`, which no reader takes for a claim (this
+service after a restart, another orchestrator, the decider's own claim step), so the stay gets its decider when the halt ends.
+A start that may have made a session (`LaunchUnknown`), or a line that the edit cannot reach, keeps the hold. A halt, a paused profile and the owner's pause hold the start, and the setup preflight runs
+before it. A decider holds no slot of `max_runs` and gets no pytest workers: it changes no file. Its session's label is
+`KEY · decide` (on Paseo, in a workspace titled `KEY decide`): a wake for the key, the busy and idle sessions of a start or
+a fix, the slots and the stops never read it, so a wake goes to the run's newest session. The session closes when its
+issue leaves Decide and the host shows it at rest, whatever `close_after_hours` says. The plan's row `deciding` (the state
+file, `--watch`, the queue comment) lists the issues in Decide with a decider at work; every other issue in Decide is in
+`yours` (a `For the owner` comment, a decider that ended with no comment, or no decider). A dry run writes no line and
+starts nothing: it prints `would start a decider for KEY (MODEL, EFFORT)`. A stay that ends and starts again between two
+rounds is not seen: that issue waits for the owner.
+
+**A start that no session claims** (OWL-135). An issue in Todo whose start has no claim is tried again, at most once. When the
+host's list shows the start's own workspace at rest (`idle` or `done`: on Paseo an agent in error or closed), found by its id,
+else by a label that it alone has, the next round starts again, with no `claim_grace_seconds` wait, and the ended start holds no slot. An agent that the list shows
+working, or does not show, keeps today's wait. The count of starts is the `(start TOKEN)` run lines on the issue since its last
+move to Todo (`Runner.start_count`; the history is read once a stay, only for an issue with two such lines), so a restart of the
+service keeps it. A start token with this host's name (as `token_host` writes it) is the service's own, also after a restart (`Runner.own_token`).
+After the second start the service starts no third. It writes one comment on the issue, with the last error line of the last
+agent's output (a line that names an error, no key and no prompt; none when the service never read one):
+
+```
+No session claimed this issue after 2 starts. The last agent's error: [System Error] Not logged in. Run owlcode check, then move the issue to Todo again.
+```
+
+and the plan's row `yours` lists the key with `no session claimed it after 2 starts`. A note newer than the last start is not written
+again. The owner moves the issue out of Todo and back, which starts the count again. A setup failure is no try: its start line
+stays on the issue, and the count skips it (a restart of the service forgets that skip).
+
 **Retired config keys.** A change that retires a config key (the code refuses it, or the example drops it) adds it to `RETIRED` in
 `deploy/install.py` (a key or a whole table; a retired value goes into `RENAMED`), and the refusal's message names
 `owlcode install` as the fix. The install then removes the key from root's config, shows the edit with the new keys as one diff and
 applies it on the same yes. No README line asks the owner to edit the config by hand before an install.
 
 **Values that the example owns.** `EXAMPLE_VALUES` in `deploy/install.py` lists the keys that are no choice of the owner
-(only `stop_patterns` of each `[harnesses.NAME]` table today: the measured error texts of a harness, so a new pair
-reaches an installed config only through the install). When the installed value differs, the install puts the example's
+(`stop_patterns` of each `[harnesses.NAME]` table: the measured error texts of a harness, so a new pair
+reaches an installed config only through the install; and its `decide_prompt`, the text that starts the skill `decide`). When the installed value differs, the install puts the example's
 value in the same diff and applies it on the same yes; the line "Values that differ" no longer lists it. A key that is an
 owner's choice (the user, the paths, the models, `session_host`) never goes on that list.
+
+**After a restart of the Mac.** `owlcode up` (sudo, from the owner's account) does the steps below in order, and `owlcode check` then
+shows no `wait` line. Before each password it prints one line that names the keychain (`The keychain of acme-abc:`). A step
+that is done already prints one `ok` line and asks nothing: each probe reads the lock state and never asks (`LOCK_PROBE`).
+A step that fails stops the command with its own line, and the next `owlcode up` starts at the step that is not done.
+Until the last step the service halts the starts, and `owlcode check` and the halt's banner name `owlcode up` as the step.
+
+1. The service's session: `owlcode unlock` (`launchctl asuser UID`, then `security unlock-keychain`). It is skipped when the
+   lock probe, run in that session, finds the keychain unlocked.
+2. For each product whose `agent_user` is its own user: `sudo -iu USER /usr/bin/python3 -I agent_user.py paseo-daemon`, which
+   asks for that user's keychain at a hidden prompt. It is skipped only when the lock probe finds that keychain unlocked and
+   `paseo daemon status --json`, run as that user, says `localDaemon` is `running` (OWL-145: `paseo-daemon` unlocks the
+   keychain and can then fail, for example with no Tailscale address, so an unlocked keychain alone is not "done").
+3. The service user's keychain in the owner's own session: `sudo -u USER -H security unlock-keychain KEYCHAIN`. It is skipped
+   when the lock probe finds it unlocked.
+4. `owlcode check`. `owlcode up` prints only its FAIL and `wait` lines, or `ok   the loop is up: N products, M runs can start`
+   (N: the products of the config, M: `max_runs`), and exits 1 on a FAIL or a `wait` line.
+
+The owner still types each password: one for sudo (asked once), and one for each keychain. The commands also run alone: `owlcode
+unlock` is step 1, and the other steps are the commands above. The reasons for each step, from the row that this section replaces
+in README.md:
+
+The steps after each restart of the Mac depend on `[service] user`. **The agents' user of an older setup** (it has an SSH login): open the first SSH login of `agents` (a pane on the machine `agents`), then, from your account, `owlcode unlock` (sudo, then the agent keychain's password). launchd loads the service at that login, in that login's audit session, and each pane has a session of its own, so the password typed in a pane does not reach the service (measured 2026-11-19). **The orchestrator's own user** (`owlcode admin --orchestrator NAME`; no SSH login): no login is needed. The boot job `/Library/LaunchDaemons/LABEL.boot.plist` (root's, written by `owlcode install` and `owlcode restart`) runs once at the start of the Mac and runs `launchctl bootstrap user/UID /Library/LaunchAgents/LABEL.plist` (or `launchctl kickstart` when the job is loaded already): the domain exists with no login, and root's bootstrap starts the job there (measured 2026-11-27, macOS 27.2.1). From your account, run `owlcode check`: a recent round means that the service read its keys, and then `owlcode unlock` is not needed (a job that root bootstrapped read its keychain with no unlock, measured 2026-11-27; not measured yet after a restart). When the check shows a `waiting:` line instead, run `owlcode up` (its first step is `owlcode unlock`). For both: `owlcode unlock` runs `security unlock-keychain` through `launchctl asuser UID`, in the service's session. A minute later `owlcode check` shows `ok` for the service. With Paseo, the service then starts the agents' Paseo daemon itself, in the same session, so the daemon's agents reach the unlocked keychain too. After a restart of the Mac, `owlcode install`, `owlcode restart`, `owlcode set` and `owlcode profile` need the service user's keychain unlocked in your own session first: `owlcode unlock` unlocks it in the service's session only, so run the `sudo -u USER -H security unlock-keychain KEYCHAIN` that they print (OWL-81, OWL-82). **With a user for each project** (`[[product]] agent_user`): nothing starts a project's Paseo daemon after a restart, and that user's keychain stays locked until the daemon's start unlocks it. The order, which `owlcode up` follows: `owlcode unlock`, then for each project `sudo -iu USER /usr/bin/python3 -I agent_user.py paseo-daemon` (it asks for that keychain's password at a hidden prompt), the unlock in your session, then `owlcode check`. Before a project's daemon starts, the check gives `wait KEY: USER's keychain is locked: run `owlcode up`, which starts the daemon of USER and so unlocks it` for that user and runs no key check there: `owlcode check` never asks for a password (OWL-79). The same holds for the service user's keychain (OWL-118): when it is locked in your session, the check prints `wait the keychain of USER is locked in this session: run `owlcode up`` (`owlcode unlock` unlocks the service's session, not yours, so it does not clear this line), still prints the install's own lines, and exits 1

@@ -1,7 +1,8 @@
 """The mechanical checks of the triage (agents/planner.md "The triage", step 3): rules over data that need no judgment, one
 pure function each, over the issues as `linear.py list` gives them and the open pull requests as `gh pr list` gives them.
 `linear.py triage-checks TEAM` reads both and prints `report`; the triage session then does only the checks that need
-judgment. The orchestrator's schedule can call the same functions.
+judgment. `backlog_due` also takes the state of each issue that a trigger names, which `triage-checks` reads with `issue`.
+The orchestrator's schedule can call the same functions.
 
 Each check returns its cases, oldest key first: `{"key", "title", "reason"}`. Standard library only (DECISIONS.md
 "Tooling"); no network here, so the tests give fake issues.
@@ -11,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 # The same patterns as linear.py's ORIGIN and TRIGGER (a test keeps them equal): the origin line of an issue an agent filed,
@@ -19,6 +20,10 @@ from typing import Any
 ORIGIN = re.compile(r"(Found in |From:)")
 TRIGGER = "Take it when:"
 KEY = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2,7}-\d{1,6})(?![0-9])")
+DATE = re.compile(r"(?<![\w-])(\d{4}-\d{2}-\d{2})(?![\w-])")
+URL = re.compile(r"https?://\S+")
+# A Linear issue link: the key sits after `/issue/`; the slug after it can look like a key (`ssh-2`), so it is no key
+LINEAR_LINK = re.compile(r"linear\.app/[^/\s]+/issue/([A-Za-z]{2,7}-\d{1,6})(?![0-9])")
 HANDS_OFF = "hands-off"
 FAST_LANE = "fast-lane"
 QUESTION = "Question:"
@@ -42,6 +47,13 @@ NEEDS_OWNER = re.compile(r"^#+\s*Needs the owner\s*$", re.IGNORECASE)
 # the colon inside or outside the bold: the text after it is the field
 NEEDS_OWNER_LINE = re.compile(r"^[-*•\s]*Needs the owner(?:\**\s*:|:\s*\**)\**\s*(.*)$", re.IGNORECASE)
 HEADING = re.compile(r"^#+\s")
+# `mise run TASK` and `owlcode WORD` in an issue's text. A task name has a lower-case start (an upper-case word is a
+# placeholder: `mise run TASK`); `owlcode WORD` counts at the start of a line or after a backtick or `$`, so prose
+# ("the owlcode repository") is no command.
+MISE_RUN = re.compile(r"\bmise run\s+([a-z0-9_][\w:.-]*)")
+OWLCODE_WORD = re.compile(r"(?:^|[`$])[ \t]*owlcode[ \t]+([a-z][\w-]*)", re.MULTILINE)
+# What `owlcode` takes besides the commands of its list
+OWLCODE_BUILTIN = ("help",)
 # What a "Needs the owner" section holds when it asks nothing of the owner
 EMPTY_NEEDS = {"", "none", "none.", "nothing", "nothing.", "-", "n/a"}
 
@@ -162,7 +174,7 @@ def last_push(pull: Mapping[str, Any]) -> datetime | None:
 
 
 def draft_stack(issue: Mapping[str, Any]) -> bool:
-    """The newest comment that starts with "Draft stack" says "Draft stack on" (agents/implementer.md "A draft stack"): such an
+    """The newest comment that starts with "Draft stack" says "Draft stack on" (agents/implementer-cases.md "A draft stack"): such an
     issue has a branch and, on purpose, no pull request yet."""
     marks = [str(c.get("body") or "") for c in issue.get("comments", []) if str(c.get("body") or "").startswith("Draft stack")]
     return bool(marks) and marks[-1].startswith("Draft stack on")
@@ -216,6 +228,53 @@ def backlog_untriggered(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
     the session's judgment, not this check's."""
     return [case(issue, "no blocker and no `Take it when:` line") for issue in in_state(issues, "Backlog")
             if not issue.get("blocked_by") and not has_trigger(issue)]
+
+
+def trigger_lines(issue: Mapping[str, Any]) -> list[str]:
+    """The text of each `Take it when:` line of the issue, also the bold `**Take it when:**`."""
+    return [line.lstrip().lstrip("*").removeprefix(TRIGGER) for line in lines(issue)
+            if line.lstrip().lstrip("*").startswith(TRIGGER)]
+
+
+def trigger_keys(issue: Mapping[str, Any]) -> list[str]:
+    """The issue keys that the issue's trigger lines name, as a key or as a Linear issue link, each once, in order, with
+    the issue's own key left out. A link's slug is no key."""
+    found: list[str] = []
+    for text in trigger_lines(issue):
+        found += LINEAR_LINK.findall(text)
+        found += [m.group(1) for m in KEY.finditer(URL.sub(" ", text))]
+    own = str(issue["identifier"]).upper()
+    return [k for k in dict.fromkeys(f.upper() for f in found) if k != own]
+
+
+def backlog_due(issues: Iterable[Mapping[str, Any]], states: Mapping[str, str], closed: Collection[str],
+                canceled: Collection[str], today: date) -> list[Case]:
+    """An issue in Backlog whose `Take it when:` line names a date that is past, or an issue (`states`: key to state name,
+    for each key that the read found; a key that is not in it gives no case) in a closed state. A canceled issue can void
+    the premise, so its reason asks a person to check it, as `backlog_unblocked` does. A date of today or later is no
+    case. Triggers of another kind (an event, a number) are the session's check."""
+    found: list[Case] = []
+    for issue in in_state(issues, "Backlog"):
+        reasons = []
+        for text in trigger_lines(issue):
+            reasons += [f"its trigger names {d}, which is past" for d in DATE.findall(text)
+                        if (day := _day(d)) is not None and day < today]
+        for key in trigger_keys(issue):
+            state = states.get(key)
+            if state in canceled:
+                reasons.append(f"its trigger names {key}, which was canceled: keep, rewrite or cancel this issue")
+            elif state in closed:
+                reasons.append(f"its trigger names {key}, which is {state}")
+        if reasons:
+            found.append(case(issue, "; ".join(dict.fromkeys(reasons))))
+    return found
+
+
+def _day(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
 
 
 def fast_lane_broken(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
@@ -272,7 +331,7 @@ def wrong_team(issues: Iterable[Mapping[str, Any]], loop_file: Callable[[str], b
     """In a product, an issue in Triage or Todo whose text names a file of the loop (`loop_file`: the product's
     `.workflow/loop-files.txt` names it; a document counts, as a brief or a skill): a change there is a pull request in the
     loop's repository, so the issue goes to
-    the loop's team (agents/implementer.md "While you work"). Only those two states: a wrong team comes in at the filing,
+    the loop's team (agents/implementer-cases.md "The loop's files"). Only those two states: a wrong team comes in at the filing,
     and an older issue that names such a file only to put it out of scope would come back at each triage. Whether the
     issue changes the file is the session's judgment. None: the team is the loop's, or its repository is not known."""
     if loop_file is None:
@@ -292,34 +351,63 @@ def todo_large(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
             if issue.get("size") == "L" and makes_pull_request(issue)]
 
 
+def hands_off_stale(issues: Iterable[Mapping[str, Any]], mise_tasks: Collection[str] | None,
+                    owlcode_commands: Collection[str] | None) -> list[Case]:
+    """An open issue with `hands-off` whose text or comments name `mise run TASK` with a TASK that `mise_tasks` lacks, or
+    `owlcode WORD` with a WORD that `owlcode_commands` lacks: the owner cannot do such a step as written. None for either
+    collection: the repository has no such list, so that part gives no case."""
+    found: list[Case] = []
+    for issue in sorted((i for i in issues if HANDS_OFF in i.get("labels", [])), key=number):
+        text = "\n".join([str(issue.get("description") or ""), *(str(c.get("body") or "") for c in issue.get("comments") or [])])
+        reasons: list[str] = []
+        if mise_tasks is not None:
+            gone = dict.fromkeys(t for m in MISE_RUN.findall(text) if (t := m.rstrip(".:-")) and t not in mise_tasks)
+            reasons += [f"names `mise run {t}`, which no task has" for t in gone]
+        if owlcode_commands is not None:
+            gone = dict.fromkeys(w for w in OWLCODE_WORD.findall(text) if w not in owlcode_commands and w not in OWLCODE_BUILTIN)
+            reasons += [f"names `owlcode {w}`, which is no command" for w in gone]
+        if reasons:
+            found.append(case(issue, "; ".join(reasons)))
+    return found
+
+
 CHECKS: dict[str, str] = {
     "triage_unset": "an issue in Triage with no priority, or no size when it becomes a pull request",
     "area_count": "an open issue with no Area label, or more than one",
     "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours",
     "backlog_unblocked": "an issue in Backlog whose blockers are all closed",
     "backlog_untriggered": "an issue in Backlog with no blocker and no `Take it when:` line",
+    "backlog_due": "an issue in Backlog whose `Take it when:` line names a past date or a closed issue",
     "fast_lane_broken": "an issue in Todo with `fast-lane` that fails a rule of the fast lane that data can check",
     "related_missing": "two issues that can run and name a file in common (no document), with no link between them",
     "wrong_team": "in a product, an issue in Triage or Todo that names a file of the loop (with the team's repository only)",
     "todo_large": "an issue in Todo of size L",
+    "hands_off_stale": "an open `hands-off` issue that names a `mise run` task or an `owlcode` command that does not exist (reads only the `mise.toml` and `bin/owlcode` of the checkout that runs it: a team of another repository gets no case, and a checkout with no `bin/owlcode` gets no `owlcode` case)",
 }
 
 
 def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], areas: Collection[str],
            closed: Collection[str], now: datetime, canceled: Collection[str] = (),
-           loop_file: Callable[[str], bool] | None = None) -> dict[str, Any]:
+           loop_file: Callable[[str], bool] | None = None,
+           trigger_states: Mapping[str, str] | None = None, mise_tasks: Collection[str] | None = None,
+           owlcode_commands: Collection[str] | None = None) -> dict[str, Any]:
     """Every issue in Triage in full, and the cases of each check (an empty list when it found none), with what was read.
-    `loop_file` tells a file of the loop in a product (`wrong_team`)."""
+    `loop_file` tells a file of the loop in a product (`wrong_team`). `trigger_states` is the state of each issue that a
+    Backlog trigger names and that is not open (`backlog_due`). `mise_tasks` and `owlcode_commands` are the repository's
+    task names and `owlcode` commands (`hands_off_stale`); None: not known."""
     found: dict[str, list[Case]] = {
         "triage_unset": triage_unset(issues),
         "area_count": area_count(issues, areas),
         "in_progress_idle": in_progress_idle(issues, pulls, now),
         "backlog_unblocked": backlog_unblocked(issues, closed, canceled),
         "backlog_untriggered": backlog_untriggered(issues),
+        "backlog_due": backlog_due(issues, {**{str(i["identifier"]): str(i["state"]) for i in issues}, **(trigger_states or {})},
+                                   closed, canceled, now.date()),
         "fast_lane_broken": fast_lane_broken(issues),
         "related_missing": related_missing(issues),
         "wrong_team": wrong_team(issues, loop_file),
         "todo_large": todo_large(issues),
+        "hands_off_stale": hands_off_stale(issues, mise_tasks, owlcode_commands),
     }
     return {"read": {"open_issues": len(issues), "open_pull_requests": len(pulls), "at": now.isoformat(timespec="seconds")},
             "triage": in_state(issues, "Triage"),

@@ -12,8 +12,8 @@ the reviewer approved gives the check `verdict` back, with no new review and no 
     python3 .github/verdict_rerun.py merge
         the step "Auto-merge, or Escalated for a code owner's file; the issue back to Approved": auto-merge on (or the owner's
         files, and the guarded files whose guard check did not pass, wait in Escalated), and the issue to Approved. It
-        reads GITHUB_REPOSITORY, GH_TOKEN (the implementer app's), PR, HEAD, BRANCH, REVIEWER (none: no verdict, so each
-        guarded change waits), LINEAR_API_KEY, OWNER, RUN_CREATED (the creation of the gates run), TRIES (5) and WAIT (seconds
+        reads GITHUB_REPOSITORY, GH_TOKEN (the implementer app's), PR, HEAD, BRANCH, REVIEWER (the reviewer app's login:
+        its last verdict gives the guard check; with none, each guarded change waits), LINEAR_API_KEY, OWNER, RUN_CREATED (the creation of the gates run), TRIES (5) and WAIT (seconds
         between two tries, 10), and calls `gh`, verdict.py and linear.py. Exit 0; 1 when GitHub refused auto-merge on every
         try or for a reason that a new try cannot fix (the label `escalated` and the issue in Escalated, as `report` does)
 
@@ -291,7 +291,7 @@ def merge(env: Mapping[str, str]) -> int:
         print(labeled.stderr, file=sys.stderr, end="")
         lift = not labeled.returncode and labeled.stdout.strip() == "true"
     if held and lift:
-        say(f"::notice::the owner's label owner-approved: auto-merge also for the owner's files ({','.join(held)})")
+        say(f"::notice::the owner's label owner-approved: auto-merge also for these files ({','.join(held)})")
     if held and not lift:
         return owners_wait(env, issue, data["owned"], data["text"])
     # The issue goes to Approved before auto-merge, as `report` does: a pull request that can merge at once merges

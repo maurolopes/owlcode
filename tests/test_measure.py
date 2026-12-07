@@ -362,3 +362,55 @@ def test_a_clean_needs_decision_is_not_a_pull_request_still_blocked():
         review("needs-decision", 3, "2026-11-01T11:00:00Z", [])])
     rows = dict(measure.loop_numbers([clean], "owner"))
     assert rows["still blocked after round 2"] == "0" and rows["still blocked after round 3"] == "0"
+
+
+def comment(created: str, body: str) -> dict:
+    return {"created": created, "body": body}
+
+
+def test_the_decider_s_five_numbers_count_an_issue_with_two_stays_in_decide():
+    """ABC-1 stays in Decide twice: the first stay ends in an answer (6 min), the second in `For the owner` (20 min).
+    It is one question that reached the decider, one answer, one left to the owner. ABC-2 is answered and overturned.
+    ABC-3 has a claim and no comment after it. ABC-4's comments are before the window."""
+    issues = [
+        {"identifier": "ABC-1", "labels": ["decided"], "comments": [
+            comment("2026-12-01T10:00:00Z", "Decider: m, effort high"),
+            comment("2026-12-01T10:06:00Z", "Decider's answer, 2026-12-01: option 2.\n\nTests: ..."),
+            comment("2026-12-02T10:00:00Z", "Decider: m, effort high (start T)"),
+            comment("2026-12-02T10:20:00Z", "For the owner, 2026-12-02: I recommend option 1.")]},
+        {"identifier": "ABC-2", "labels": ["decided", "overturned"], "comments": [
+            comment("2026-12-03T10:00:00Z", "Decider: m, effort high"),
+            comment("2026-12-03T10:10:00Z", "Decider's answer, 2026-12-03: option 1.")]},
+        {"identifier": "ABC-3", "labels": [], "comments": [comment("2026-12-04T10:00:00Z", "Decider: m, effort high")]},
+        {"identifier": "ABC-4", "labels": ["decided", "overturned"], "comments": [
+            comment("2026-11-20T10:00:00Z", "Decider: m, effort high"),
+            comment("2026-11-20T10:30:00Z", "Decider's answer, 2026-11-20: option 1.")]},
+        {"identifier": "ABC-5", "labels": [], "comments": [comment("2026-12-05T10:00:00Z", "A comment about the Decider: line.")]}]
+    assert measure.decider_numbers(issues, "2026-12-01", "2026-12-06") == [
+        ("questions that reached the decider", "3"),
+        ("answered by the decider", "67% (2 of 3)"),
+        ("left to the owner", "1"),
+        ("overturned by the owner", "1 of 2"),
+        ("decider line to its comment", "10.0 min median, p90 20.0 (n 3)")]
+
+
+def test_the_decider_numbers_of_a_window_with_no_question_are_zero_and_none():
+    assert measure.decider_numbers([], "2026-12-01", "2026-12-06") == [
+        ("questions that reached the decider", "0"), ("answered by the decider", "none"), ("left to the owner", "0"),
+        ("overturned by the owner", "0 of 0"), ("decider line to its comment", "none")]
+
+
+def test_the_report_prints_the_decider_numbers_under_the_issue_numbers(capsys):
+    measure.report("ABC (o/r)", [], "o", [], [{"identifier": "ABC-1", "labels": [], "comments": []}], "2026-12-01", "2026-12-06")
+    assert "decider line to its comment" in capsys.readouterr().out
+
+
+def test_the_wait_counts_from_a_claim_inside_the_window_even_when_the_comment_comes_after_it():
+    issues = [{"identifier": "ABC-1", "labels": [], "comments": [
+        comment("2026-11-30T10:00:00Z", "Decider: m, effort high"),  # before the window: no time
+        comment("2026-12-01T10:00:00Z", "Decider's answer, 2026-12-01: option 1."),
+        comment("2026-12-05T23:50:00Z", "Decider: m, effort high"),  # inside; answered after the window
+        comment("2026-12-06T00:10:00Z", "Decider's answer, 2026-12-06: option 2.")]}]
+    rows = dict(measure.decider_numbers(issues, "2026-12-01", "2026-12-06"))
+    assert rows["decider line to its comment"] == "20.0 min median, p90 20.0 (n 1)"
+    assert rows["answered by the decider"] == "100% (1 of 1)", "only the answer inside the window counts"

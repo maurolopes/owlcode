@@ -35,7 +35,8 @@ def owners_lines(name: str = "CODEOWNERS") -> list[list[str]]:
 # CODEOWNERS before OWL-124 (the owner's call, 2026-12-06): each pattern with the owner, and each pattern alone
 OLD_OWNED = ("/.github/", "/.githooks/", "/.workflow/", "/.claude/", "/.agents/", "/.agents/skills/*/SKILL.md", "/.pi/", "/agents/",
              "/mise.toml", "/bin/", "/pyproject.toml", "/uv.lock", "/.python-version", "/.gitleaks.toml", "/tests/conftest.py")
-OLD_ALONE = ("/.workflow/agent_user.py", "/.agents/skills/", "/agents/README.md", "/agents/implementer.md", "/agents/planner.md")
+OLD_ALONE = ("/.workflow/agent_user.py", "/.agents/skills/", "/agents/README.md", "/agents/implementer.md",
+             "/agents/implementer-cases.md", "/agents/planner.md")
 # the owner's files of the call: the workflows and the guard's own files
 OWNERS_FILES = ("/.github/workflows/", "/.github/CODEOWNERS", "/.github/guarded", "/.github/verdict.py", "/agents/reviewer.md",
                 "/agents/verdict.schema.json")
@@ -74,7 +75,8 @@ def test_codeowners_holds_only_the_owners_files_and_the_list_the_rest() -> None:
     changes = [{"filename": name} for name in samples]
     assert sorted(verdict.owned_changes(rules, changes, "", listed=True) + verdict.guarded_changes(rules, guards, changes, "")) == sorted(samples)
     free = [{"filename": name} for name in (".workflow/agent_user.py", ".agents/skills/queue/queue.py", "agents/README.md",
-                                            "agents/implementer.md", "agents/planner.md")]
+                                            "agents/implementer.md", "agents/implementer-cases.md",
+                                            "agents/planner.md")]
     assert verdict.owned_changes(rules, free, "", listed=True) == [] and verdict.guarded_changes(rules, guards, free, "") == []
 
 

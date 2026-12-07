@@ -31,7 +31,7 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
     python3 .github/linear.py link KEY [--related OTHER]... [--blocks OTHER]... [--blocked-by OTHER]...
                                                                link an issue that exists to others that exist (a run whose
                                                                base is not on main yet: `--blocked-by` the issue that holds
-                                                               it, agents/implementer.md "While you work"); every key is
+                                                               it, agents/implementer-cases.md "A task that must come first"); every key is
                                                                read first, and a link that exists is not made again
     python3 .github/linear.py project TEAM --name NAME --body-file FILE
                                                                a new project of the team, the file its content (a feature's
@@ -55,7 +55,9 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
                                                                each issue's relations read to the last page; the open pull
                                                                requests come from `gh` (each with its last commit); in a
                                                                product, with --repo of a team that is not the loop's, it also
-                                                               lists the issues that name a file of the loop; it only reads
+                                                               lists the issues that name a file of the loop; it also reads the issues that a Backlog
+                                                               trigger names, with that team's key when the environment has it
+                                                               (no case for a key it cannot read); it only reads
     python3 .github/linear.py triage-set KEY [--priority urgent|high|medium|low] [--size XS|S|M|L]
                                                                the priority and size of an issue in Triage; refused in any
                                                                other state (the triage: agents/planner.md)
@@ -64,7 +66,7 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
 
 The API key is in the environment, never a file (AGENTS.md "How to work here": no key in a file on the owner's machine;
 on a runner it is the Actions secret): the variable of the team that the command names, by its TEAM or by its issue
-key's prefix (AGENTS.md "The teams", `TEAM_KEYS`), and LINEAR_API_KEY for a command that names no team. The
+key's prefix (AGENTS.md "The teams", `TEAM_KEYS`), and LINEAR_API_KEY for a command that names no team (`triage-checks` also reads the issues that a Backlog trigger names, with their own team's variable when the environment holds it). The
 product's Area labels come from the file that LINEAR_AREAS_FILE names, when it is set (`read_areas`). One GraphQL endpoint, every reply checked; any failure exits 1 with the reason, so
 a workflow step fails loud. Every connection in a query names its page size (`first`): Linear caps a query's complexity
 at 10000, an unsized connection counts as 50 rows, and nested ones multiply (the first setup run, 2026-10-25). Standard library only (DECISIONS.md "Tooling"). The tests fake `post`, never the network.
@@ -80,6 +82,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
@@ -92,7 +95,8 @@ ENDPOINT = "https://api.linear.app/graphql"
 TIMEOUT = 30
 ESCALATED = "Escalated"
 # Decide holds an issue with an open choice, Escalated an action of the owner on a pull request (DECISIONS.md "Two states
-# wait on the owner"). Both wait on the owner: only the owner moves an issue out of them.
+# wait on the owner"). Both wait on the owner: only the owner moves an issue out of them, but for the decider's answer,
+# a move from Decide to Todo (agents/decider.md).
 DECIDE = "Decide"
 OWNER_STATES = (DECIDE, ESCALATED)
 FOLLOW_UP = "follow-up"
@@ -118,8 +122,9 @@ TEAM_KEYS: dict[str, str] = {}
 # state is only for a rule that overrides the default on one branch.
 STATES = ((DECIDE, "unstarted"), ("Todo", "unstarted"), ("In Progress", "started"), ("In Review", "started"), (ESCALATED, "started"),
           ("Approved", "started"), ("Done", "completed"))
-# `needs-judgment` and `intricate` are the difficulty labels: the orchestrator picks a run's model by them
-LABELS = ("follow-up", "fast-lane", "hands-off", "restart", "needs-judgment", "intricate")
+# `needs-judgment` and `intricate` are the difficulty labels: the orchestrator picks a run's model by them. `decided` marks
+# an issue that the decider answered, `overturned` an answer that the owner overturned (agents/decider.md)
+LABELS = ("follow-up", "fast-lane", "hands-off", "restart", "needs-judgment", "intricate", "decided", "overturned")
 # The label group Area: one per issue, the part of the product it changes most (agents/README.md "The issue states"). The
 # areas and their texts are the product's: LINEAR_AREAS_FILE, when set, names a JSON object of area name to text that
 # replaces DEFAULT_AREAS (`read_areas`).
@@ -165,7 +170,8 @@ SIZES = {"XS": 1, "S": 2, "M": 3, "L": 5}
 AUTOMATIONS: dict[str, str | None] = {"draft": "In Progress", "start": "In Review", "review": None, "mergeable": None, "merge": "Done"}
 COLORS = {DECIDE: "#f2994a", "Todo": "#e2e2e2", "In Progress": "#f2c94c", "In Review": "#bb87fc", ESCALATED: "#eb5757", "Approved": "#4cb782",
           "Done": "#5e6ad2", "follow-up": "#5e6ad2", "fast-lane": "#4cb782", "hands-off": "#eb5757", "restart": "#f2994a",
-          "needs-judgment": "#d97757", "intricate": "#26b5ce", AREA: "#4ea7fc",
+          "needs-judgment": "#d97757", "intricate": "#26b5ce",
+          "decided": "#4cb782", "overturned": "#eb5757", AREA: "#4ea7fc",
           "backend": "#26b5ce", "frontend": "#bb87fc", "workflow": "#f2c94c", "infra": "#4cb782", "docs": "#95a2b3",
           "business": "#f2994a", "orchestrator": "#d97757"}
 # The connections of an issue that `list` reads after their first page (Linear.rest), each with the fields of one row: the
@@ -325,6 +331,30 @@ def loop_files(root: Path, repo: str | None) -> Callable[[str], bool] | None:
     return lambda path: bool(module.listed_path(path, text))
 
 
+def mise_task_names(root: Path) -> set[str] | None:
+    """The task names of `root/mise.toml`; None when the file is missing or cannot be read."""
+    try:
+        tasks = tomllib.loads((root / "mise.toml").read_text()).get("tasks", {})
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return {str(name) for name in tasks}
+
+
+def owlcode_command_names(root: Path) -> set[str] | None:
+    """The command names of `root/bin/owlcode` (the keys of its `COMMANDS`); None when it has no such file or no keys."""
+    try:
+        text = (root / "bin" / "owlcode").read_text()
+    except OSError:
+        return None
+    return set(re.findall(r'^    "([\w-]+)": \(', text, re.MULTILINE)) or None
+
+
+def own_root(root: Path, repo: str | None) -> Path | None:
+    """`root` when `repo` is the checkout's repository (or none is given: `gh` takes the checkout's), else None: the tasks and
+    commands of this checkout say nothing about another repository's."""
+    return root if not repo or repo.casefold() == (checkout_repo(root) or "").casefold() else None
+
+
 def load_triage() -> ModuleType:
     """.github/triage.py, beside this file (`python3 -I` puts no folder of the script on the path)."""
     spec = importlib.util.spec_from_file_location("github_triage", Path(__file__).with_name("triage.py"))
@@ -474,7 +504,7 @@ class Linear:
 
     def trigger(self, key: str, when: str) -> None:
         """Put the trigger line in the issue's text (`with_trigger`); one read and one write, so an edit of the text in
-        between is lost: the run that parks an issue is the only one on it (agents/implementer.md)."""
+        between is lost: the run that parks an issue is the only one on it (agents/implementer-cases.md "A flake issue")."""
         issue = self.issue(key)
         text = with_trigger(issue["description"], when)
         mutation = "mutation Describe($id: String!, $text: String!) { issueUpdate(id: $id, input: { description: $text }) { success } }"
@@ -650,8 +680,8 @@ class Linear:
     def link(self, key: str, related: Sequence[str] = (), blocks: Sequence[str] = (),
              blocked_by: Sequence[str] = ()) -> list[str]:
         """Link an issue that exists to others that exist: a run that finds its base on another issue's open
-        pull request links its issue as blocked by that issue, and the start reads the link (agents/implementer.md "While
-        you work"). Every key is read before the first link, so a typo links nothing. A link that the issue has already
+        pull request links its issue as blocked by that issue, and the start reads the link (agents/implementer-cases.md
+        "A task that must come first"). Every key is read before the first link, so a typo links nothing. A link that the issue has already
         is not made again, so a second run can give the same command. Every other link is tried; a failure names each
         missing one. One line for each link asked."""
         wanted = [(kind, other.upper()) for kind, others in (("related", related), ("blocks", blocks), ("blocked-by", blocked_by))
@@ -812,18 +842,44 @@ class Linear:
         moves = [str(n["createdAt"]) for n in found.get("history", {}).get("nodes", []) if (n.get("toState") or {}).get("name") == state]
         return max(moves) if moves else None
 
+    def trigger_states(self, team_key: str, issues: Sequence[Mapping[str, Any]],
+                       other: Callable[[str], Linear | None] | None = None) -> dict[str, str]:
+        """The state of each issue that a Backlog trigger names (`backlog_due`) and that is not among the open `issues`:
+        read with `issue`. A key of another team is read by `other(TEAM)`, the client with that team's key, and gives
+        nothing when it returns None (the environment holds no such key); a key that no read finds (`no issue`, `not found`) gives nothing too; any other failure stops the command."""
+        triage = load_triage()
+        open_keys = {str(i["identifier"]).upper() for i in issues}
+        named = dict.fromkeys(k for i in triage.in_state(issues, "Backlog") for k in triage.trigger_keys(i) if k not in open_keys)
+        found: dict[str, str] = {}
+        for key in named:
+            team = key.split("-", 1)[0]
+            client = self if key_variable(team) == key_variable(team_key) else other(team) if other else None
+            if client is None:
+                continue
+            try:
+                found[key] = str(client.issue(key)["state"])
+            except Failed as e:
+                if "no issue" not in str(e) and "not found" not in str(e).casefold():
+                    raise  # a timeout or a refused key is no "no such issue": the report must not read as "no case"
+        return found
+
     def triage_checks(self, team_key: str, pulls: Sequence[Mapping[str, Any]],
-                      loop_file: Callable[[str], bool] | None = None) -> dict[str, Any]:
+                      loop_file: Callable[[str], bool] | None = None,
+                      other: Callable[[str], Linear | None] | None = None,
+                      root: Path | None = None) -> dict[str, Any]:
         """The report of .github/triage.py over every open issue of the team, each read in full (`issues`); `closed` is the
         team's completed, canceled and duplicate states (a state Duplicate has the type `duplicate`, which `issues` reads
         as open), so a blocker in any of them is closed, and an issue in one of them is not checked; `canceled` is the
-        states of type `canceled`; `loop_file` is `loop_files`'s. Reads only."""
+        states of type `canceled`; `loop_file` is `loop_files`'s; `root` is the checkout whose `mise.toml` and `bin/owlcode`
+        name the tasks and commands that `hands_off_stale` accepts. Reads only."""
         triage = load_triage()
         states = self.team(team_key)["states"]
         closed = [str(s["name"]) for s in states if s.get("type") in ("completed", "canceled", "duplicate")]
         canceled = [str(s["name"]) for s in states if s.get("type") == "canceled"]
         issues = [issue for issue in self.issues(team_key, []) if issue["state"] not in closed]
-        found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file)
+        read = self.trigger_states(team_key, issues, other)
+        found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file, read,
+                                                  mise_task_names(root) if root else None, owlcode_command_names(root) if root else None)
         return found
 
     def triage_set(self, key: str, priority: str | None, size: str | None) -> None:
@@ -858,7 +914,7 @@ class Linear:
 
     def setup_labels(self, key: str, team_id: str, dry: bool) -> list[str]:
         """The labels of "The issue states": `follow-up`, `fast-lane`, `hands-off`, `restart`, the difficulty labels
-        `needs-judgment` and `intricate`, and the group Area with one label per area
+        `needs-judgment` and `intricate`, the decider's `decided` and the owner's `overturned`, and the group Area with one label per area
         inside it. A label counts when it is the team's or the workspace's; an area's label only inside the group."""
         names = [*LABELS, AREA, *AREAS]
         existing = [n for n in self.post(LABELS_QUERY, {"names": names}).get("issueLabels", {}).get("nodes", [])
@@ -1034,6 +1090,7 @@ def run(argv: list[str], post: Post | None = None, environ: Mapping[str, str] | 
         print(key or "")
         return 0
     try:
+        post_given = post is not None
         if post is None:
             post = http_post(api_key(environ if environ is not None else os.environ, command_team(args)))
         api = Linear(post)
@@ -1073,7 +1130,16 @@ def run(argv: list[str], post: Post | None = None, environ: Mapping[str, str] | 
             print(json.dumps(api.issues(args.team.upper(), list(args.state), args.since, list(args.key), args.updated_since), indent=2))
         elif args.command == "triage-checks":
             loop_file = loop_files(Path(__file__).resolve().parents[1], args.repo)
-            print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo), loop_file), indent=2))
+            def other(team: str) -> Linear | None:
+                """The client of another team's key, when the environment holds it; with injected `post`, the same client."""
+                try:
+                    key = api_key(environ if environ is not None else os.environ, team)
+                except Failed:
+                    return None
+                return api if post_given else Linear(http_post(key))
+
+            root = own_root(Path(__file__).resolve().parents[1], args.repo)
+            print(json.dumps(api.triage_checks(args.team.upper(), pulls() if pulls else open_pulls(args.repo), loop_file, other, root), indent=2))
         elif args.command == "triage-set":
             api.triage_set(args.key, args.priority, args.size)
             print("set")
