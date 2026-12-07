@@ -3043,7 +3043,7 @@ def test_an_open_decision_gets_no_start_and_goes_back_to_decide(tmp_path: Path) 
     assert not writes.done and not host.starts
     assert runner.start_round(todo, [], dry=False) == ["moved ABC-7 to Decide: its section Decision has no answer"]
     assert not host.starts, "no session, so no worktree"
-    assert writes.done == [("move", "ABC-7", "Decide"), ("comment", "ABC-7", orch.UNDECIDED_NOTE)]
+    assert writes.done == [("comment", "ABC-7", orch.UNDECIDED_NOTE), ("move", "ABC-7", "Decide")]
 
 
 def test_an_answered_decision_starts_and_a_failed_note_is_tried_again(tmp_path: Path) -> None:
@@ -3056,13 +3056,21 @@ def test_an_answered_decision_starts_and_a_failed_note_is_tried_again(tmp_path: 
                                                                         "started ABC-8 (claude-sonnet-5-5, medium)"]
     assert not [w for w in writes.done if w[0] == "move"]
     other, other_host, other_writes, _ = runner_of(tmp_path)
-    other_writes.fail = True  # the comment fails
+    other_writes.fail = True  # the comment fails, before the move: the issue stays in Todo
     todo = [issue("ABC-9", description=OPEN_CHOICE, area="docs")]
     assert other.start_round(todo, [], dry=False) == ["the move of ABC-9 to Decide, or its note, failed: RuntimeError"]
     assert other.start_round(todo, [], dry=False) == [], "the same error is not printed again"
+    assert not other_writes.done
     other_writes.fail = False
     assert other.start_round(todo, [], dry=False) == ["moved ABC-9 to Decide: its section Decision has no answer"]
+    assert other_writes.done == [("comment", "ABC-9", orch.UNDECIDED_NOTE), ("move", "ABC-9", "Decide")]
     assert not other_host.starts
+    # the note was written and the move failed: the next round moves it and writes no second note
+    noted = [dict(issue("ABC-10", description=OPEN_CHOICE, area="docs"),
+                  comments=[{"created": stamp(0), "body": orch.UNDECIDED_NOTE}])]
+    other_writes.done.clear()
+    assert other.start_round(noted, [], dry=False) == ["moved ABC-10 to Decide: its section Decision has no answer"]
+    assert other_writes.done == [("move", "ABC-10", "Decide")]
 
 
 def test_decision_reads_as_triage_py_reads_it() -> None:

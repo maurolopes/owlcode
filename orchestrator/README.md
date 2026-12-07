@@ -326,8 +326,9 @@ starts with `The owner's call` or `Decider's answer` (`decision_open`; `.github/
 No answer to the section Decision: the issue goes back to Decide and no run starts. Answer it with a line `The owner's call, DATE: ...` on the issue, then move the issue to Todo.
 ```
 
-A dry run prints `would move KEY to Decide: its section Decision has no answer` and writes nothing. A failed write is tried
-again in the next round.
+A dry run prints `would move KEY to Decide: its section Decision has no answer` and writes nothing. The comment comes
+first and the move last, so a failed write leaves the issue in Todo and the next round tries again; a comment that is the
+issue's newest one already is not written twice.
 
 **Retired config keys.** A change that retires a config key (the code refuses it, or the example drops it) adds it to `RETIRED` in
 `deploy/install.py` (a key or a whole table; a retired value goes into `RENAMED`), and the refusal's message names

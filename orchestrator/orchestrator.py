@@ -4716,17 +4716,21 @@ class Runner:
 
     def send_to_decide(self, issues: Sequence[Mapping[str, Any]], dry: bool) -> list[Event]:
         """Move each issue in Todo whose section "Decision" has no answer (`decision_open`) back to Decide, with one note
-        (`UNDECIDED_NOTE`): a run would only stop there (DECISIONS.md "Two states wait on the owner"). A dry round and a
-        round with no writer move nothing; a failed write is tried again in the next round, which reads the issue in Todo."""
+        (`UNDECIDED_NOTE`): a run would only stop there (DECISIONS.md "Two states wait on the owner"). The note comes first
+        and the move last, so a failed write leaves the issue in Todo and the next round tries again; a note that is the
+        issue's newest comment already (its move failed) is not written twice. A dry round and a round with no writer
+        move nothing."""
         events: list[Event] = []
         for issue in issues:
             key = str(issue["identifier"])
             if dry or self.writes is None:
                 events.append(Event("would_decide", key, f"would move {key} to Decide: its section Decision has no answer"))
                 continue
+            comments = sorted(issue.get("comments") or [], key=lambda c: str(c.get("created") or ""))
             try:
+                if not comments or str(comments[-1].get("body") or "") != UNDECIDED_NOTE:
+                    self.writes.comment(key, UNDECIDED_NOTE)
                 self.writes.move(key, self.cfg.decide)
-                self.writes.comment(key, UNDECIDED_NOTE)
             except Exception as e:
                 events += self.failure("undecided", key, e, Event("undecided_failed", key,
                                                                     f"the move of {key} to Decide, or its note, failed: {type(e).__name__}",
