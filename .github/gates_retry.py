@@ -11,7 +11,8 @@
 
 A setup step fetches something from outside (an action, the mise binary, a package from apt, a cache): when GitHub or a
 mirror fails there, the branch is not at fault, and a second try mostly passes (three runs failed on 2026-11-08 at the step
-of `jdx/mise-action`). A failed gate is never rerun, but for one case: a red test stays red until a person looks, a failed
+of `jdx/mise-action`). A gate job that failed in the step "The job changes did not pass" is judged by the job `changes`: its failed setup step
+(the checkout) reruns, any other failed step keeps (OWL-99). A failed gate is never rerun, but for one case: a red test stays red until a person looks, a failed
 step that this list does not name keeps its job red, and so does a failed job with no failed step (a cancelled or lost
 runner). `uv sync` and `npm ci` are not setup steps here: a lock that does not match fails them for good. The workflow
 reruns once (attempt 1 only), so a second failure is the owner's, as before. A run with no job is GitHub's own failure
@@ -59,6 +60,11 @@ SETUP_STEPS = re.compile(
 )
 
 
+# A gate job of a product fails in this step when its job `changes` did not pass: the step is no setup step, so the job
+# `changes` and its failed step decide (OWL-99).
+CHANGES_JOB = "changes"
+CHANGES_STEP = re.compile(r"^The job changes did not pass")
+
 SUITE_JOB = os.environ.get("GATES_SUITE_JOB") or "web"
 SUITE_STEP = os.environ.get("GATES_SUITE_STEP") or "Unit tests and the browser suite"
 
@@ -99,6 +105,21 @@ def failed_steps(job: dict[str, Any]) -> list[str]:
     return [str(s.get("name", "")) for s in job.get("steps", []) if s.get("conclusion") == "failure"]
 
 
+def changes_verdict(reply: dict[str, Any]) -> str | None:
+    """None when the job `changes` failed only in a setup step (its checkout: the gate jobs then rerun with it), else why not.
+    A gate job that failed in the step "The job changes did not pass" says only that `changes` did not pass."""
+    jobs = [job for job in reply.get("jobs", []) if job.get("name") == CHANGES_JOB and job.get("conclusion") == "failure"]
+    if not jobs:
+        return f"keep: a gate job failed because the job {CHANGES_JOB} did not pass, and that job has no failure of its own"
+    steps = failed_steps(jobs[0])
+    if not steps:
+        return f"keep: job {CHANGES_JOB} failed with no failed step"
+    for step in steps:
+        if not SETUP_STEPS.match(step):
+            return f"keep: job {CHANGES_JOB} failed in the step {step!r}, which is not a setup step"
+    return None
+
+
 def decide(reply: dict[str, Any], run: object = None) -> str:
     """`rerun`, `rerun all`, or `keep: REASON`, for one run's jobs and, for the browser suite, its counts."""
     if "jobs" in reply and not reply["jobs"]:
@@ -117,7 +138,10 @@ def decide(reply: dict[str, Any], run: object = None) -> str:
         for name in steps:
             if setup_shard and job.get("name") == SUITE_JOB and name.startswith(SUITE_STEP):
                 continue  # the merge job failed only because a shard it needs failed in a setup step (no report to merge)
-            if is_suite_job(str(job.get("name"))) and name.startswith(SUITE_STEP):
+            if CHANGES_STEP.match(name):
+                if (why := changes_verdict(reply)) is not None:
+                    return why
+            elif is_suite_job(str(job.get("name"))) and name.startswith(SUITE_STEP):
                 if (why := flaky_only(run)) is not None:
                     return f"keep: job {job.get('name')} failed in the browser suite: {why}"
             elif not SETUP_STEPS.match(name):
