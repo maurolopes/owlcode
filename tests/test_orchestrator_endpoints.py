@@ -505,3 +505,23 @@ def test_a_product_that_leaves_an_endpoint_that_another_product_still_names_keep
     assert "workspace archive" in local.verbs() and new.calls == []
     # a key that no list shows still goes to its team's endpoint, as before
     assert hosts.wake("ABC-8", "x") is False and "ls" in new.verbs()
+
+
+def test_the_check_compares_each_product_s_daemon_with_the_app(tmp_path: Path) -> None:
+    cfg = config(tmp_path, f'paseo_host = "{HOST_A}"\nagent_user = "acme-abc"\n',
+                 XYZ.replace('run_cwd = "~/product-two"', f'run_cwd = "/Users/acme-xyz/product-two"\nagent_user = "acme-xyz"\npaseo_host = "{HOST_B}"'))
+    versions = {HOST_A: "0.17.4", HOST_B: "0.19.1"}
+    cfgs = orch.team_configs(cfg)
+    got = orch.check_daemon_versions(cfgs, lambda e: f"{versions[e.host]}\n", lambda: "0.19.1\n")
+    assert got == [
+        (orch.WARN, "ABC: Paseo daemon 0.17.4 is older than the app 0.19.1: when it runs no agent, run sudo -iu acme-abc paseo "
+                    "daemon stop, then sudo -iu acme-abc /usr/bin/python3 -I agent_user.py paseo-daemon"),
+        (orch.OK, "XYZ: Paseo daemon 0.19.1, the app 0.19.1")]
+
+    def broken(endpoint: Any) -> str:
+        raise RuntimeError("no answer")
+    assert orch.check_daemon_versions(cfgs, broken, lambda: "0.19.1") == [], "an unreadable daemon gives no line here"
+    assert orch.check_daemon_versions(cfgs, lambda e: "0.17.4", lambda: "") == [], "an unreadable app gives no line"
+    assert orch.check_daemon_versions(cfgs, lambda e: "0.19.1", lambda: "0.9.2") == [
+        (orch.OK, "ABC: Paseo daemon 0.19.1, the app 0.9.2"), (orch.OK, "XYZ: Paseo daemon 0.19.1, the app 0.9.2")]
+    assert orch.check_daemon_versions(orch.team_configs(config(tmp_path, host="herdr")), lambda e: "1.0.0", lambda: "1.0.0") == []
