@@ -501,3 +501,37 @@ def test_bump_on_main_stops_before_the_worktree_when_the_blocks_change(on_main, 
     assert "the bump is not pure" in run.stderr and f"mise run loop:bump {four[:12]}" in run.stderr
     assert "AGENTS.md: the block of agents/AGENTS-block.md differs" in run.stderr
     assert not (product / ".claude").exists() and "gh" not in log.read_text()
+
+
+def guarded_commit(origin: Path, environ: dict[str, str]) -> str:
+    """A commit of the loop's main with a listed test that reads the list .github/guarded."""
+    put(origin, {LIST: ".workflow/loop-files.txt\nagents/\ntests/\n", "tests/test_x.py": 'LIST = ".github/guarded"\n'})
+    return commit(origin, environ, "a test that reads the list")
+
+
+def test_a_bump_to_tests_that_read_the_guarded_list_names_the_list_in_a_product_with_none(on_main, tmp_path: Path) -> None:
+    product, environ, _, log = on_main
+    guarded_commit(tmp_path / "origin", environ)
+    run = sync(product, environ, "bump")
+    assert run.returncode == 1
+    assert ".github/guarded is missing, and the loop's tests read it (tests/test_x.py)" in run.stderr
+    assert 'agents/README.md "Setting up a product"' in run.stderr and "the bump is not pure" in run.stderr
+    assert not (product / ".claude").exists() and "gh" not in log.read_text()
+
+
+def test_a_bump_in_a_worktree_prints_the_same_line_as_a_note(world, tmp_path: Path) -> None:
+    product, environ, _ = world
+    new = guarded_commit(tmp_path / "origin", environ)
+    run = sync(product, environ, "bump", new)
+    assert run.returncode == 0, run.stderr
+    assert "note: .github/guarded is missing, and the loop's tests read it (tests/test_x.py)" in run.stdout
+
+
+def test_a_product_with_the_guarded_list_gets_no_such_line(on_main, tmp_path: Path) -> None:
+    product, environ, _, _ = on_main
+    guarded_commit(tmp_path / "origin", environ)
+    put(product, {".github/guarded": "/.workflow/ guarded\n"})
+    commit(product, environ, "the list")
+    git(product, environ, "push", "-q")
+    run = sync(product, environ, "bump")
+    assert ".github/guarded is missing" not in run.stderr + run.stdout
