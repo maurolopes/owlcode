@@ -159,9 +159,9 @@ def test_each_pull_request_is_chosen_on_its_own():
 
 
 def gates_run(run_id: int, head: str, *, conclusion: str = "failure", attempt: int = 1, ended: str = OLD,
-              status: str = "completed", event: str = "pull_request") -> dict:
+              status: str = "completed", event: str = "pull_request", number: int | None = None) -> dict:
     return {"id": run_id, "head_sha": head, "event": event, "status": status, "conclusion": conclusion,
-            "run_attempt": attempt, "updated_at": ended}
+            "run_attempt": attempt, "updated_at": ended, "pull_requests": [{"number": number}] if number else []}
 
 
 def test_a_report_that_failed_after_the_reviews_verdict_is_rerun_once():
@@ -677,3 +677,30 @@ def test_a_failed_second_read_of_the_gates_runs_returns_gh_s_code_and_reruns_not
     env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_EVENT_NAME": "workflow_run"}
     assert watchdog.rerun_gates(env, tmp_path, sleep=lambda _: None, clock=lambda: NOW) == 6
     assert not any(c.startswith("run rerun") for c in gh.calls)
+
+
+def test_a_run_of_an_outdated_head_is_never_rerun_after_a_sleep(monkeypatch, tmp_path: Path):
+    """R1-1: the head B pushed during the sleep has a newer run in the same group: a rerun of A's run would cancel it."""
+    old = gates_run(11, f"{7:040d}", ended="2026-11-05T11:50:00Z", number=7)
+    new = gates_run(12, f"{8:040d}", ended=OLD, status="in_progress", conclusion=None, number=7)  # type: ignore[arg-type]
+    assert stalled((pull(7), pull(8)), old, new) == [], "head 7's run is outdated"
+    assert stalled((pull(7),), old) == [11], "no newer run: it counts"
+    other = gates_run(13, f"{9:040d}", ended=OLD, number=9)
+    assert stalled((pull(7), pull(9)), old, other) == [11, 13], "another pull request's run does not count"
+
+
+def test_a_failed_second_read_leaves_no_old_pulls_for_the_gates_step(monkeypatch, tmp_path: Path):
+    reads = []
+
+    def second_fails(*args: str, token: str | None = None) -> subprocess.CompletedProcess[str]:
+        if "api graphql" in " ".join(args):
+            reads.append(args)
+            if len(reads) == 2:
+                return subprocess.CompletedProcess(args, 6, "", "boom")
+            return subprocess.CompletedProcess(args, 0, graphql(pull(7, pushed=FRESH)), "")
+        return subprocess.CompletedProcess(args, 0, json.dumps({"workflow_runs": []}), "")
+
+    monkeypatch.setattr(watchdog, "gh", second_fails)
+    env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "MAIN": "main", "GITHUB_EVENT_NAME": "workflow_run"}
+    assert watchdog.watch(env, NOW, tmp_path, sleep=lambda _: None, clock=lambda: NOW) == 6
+    assert not (tmp_path / "pulls.json").exists()

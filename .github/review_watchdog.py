@@ -90,7 +90,8 @@ hours. So each pass also takes the latest `gates` run of each open pull request'
 attempt 1, RETRY_WAIT or more ago (gates-retry had its turn), its id is printed. `rerun-gates` reads that run's jobs and
 reruns the whole run only when it has none: a run with a failed gate keeps its jobs and stays red. A rerun is attempt 2,
 so it happens once. Only a current head counts: the rerun of an outdated head would cancel the gates of the new one, which
-share its concurrency group. Standard library only (DECISIONS.md "Tooling").
+share its concurrency group. A run is left out when a newer `gates` run of the same pull request exists (a head pushed during a
+sleep), and `watch` removes pulls.json before its second read, so a failed read leaves no old heads. Standard library only (DECISIONS.md "Tooling").
 """
 
 from __future__ import annotations
@@ -388,8 +389,14 @@ def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str
         head = str(run.get("head_sha") or "")
         if head in heads and run.get("event") == "pull_request" and int(run.get("id") or 0) > int(latest.get(head, {}).get("id") or 0):
             latest[head] = run
+    newest: dict[int, int] = {}  # a pull request's newest gates run: its head moved on when an older head's run is not it
+    for run in latest.values():
+        for number in run_numbers(run):
+            newest[number] = max(newest.get(number, 0), int(run.get("id") or 0))
     found = []
     for run in latest.values():
+        if any(newest[number] > int(run.get("id") or 0) for number in run_numbers(run)):
+            continue  # a newer head has its own run: a rerun of this one would cancel it (the same concurrency group)
         ended = when(run.get("updated_at"))
         if (run.get("status") == DONE and run.get("conclusion") in FAILED and run.get("run_attempt") == 1
                 and ended is not None and now - ended >= RETRY_WAIT):
@@ -548,6 +555,7 @@ def watch(env: Mapping[str, str], now: datetime, folder: Path = Path(), sleep: C
         return code
     say(f"::notice::a head waits {wait.total_seconds() / 60:.0f} minutes: one more pass after the wait")
     sleep(wait.total_seconds())
+    (folder / "pulls.json").unlink(missing_ok=True)  # a failed second read leaves none: `rerun-gates` reads no old heads
     return watch_pass(env, clock(), folder)[0]
 
 
