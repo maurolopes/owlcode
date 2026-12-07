@@ -1891,6 +1891,17 @@ def service_session_locked(svc: Service, run: Run, uid: str, keychain: str) -> b
     return run(probe, cwd=AGENT_CWD, stdin="").returncode not in PROBE_OK
 
 
+def daemon_runs(run: Run, user: str, home: str) -> bool:
+    """Paseo's daemon of `user` runs (`paseo daemon status --json` as that user, with no password: `localDaemon` is
+    `running`). A status that cannot be read is not "done": `up` then starts the daemon (OWL-145)."""
+    try:
+        done = asks_nothing(run, ["sudo", "-u", user, "-H", f"{home}/.local/bin/paseo", "daemon", "status", "--json"], wrap=False)
+        status = json.loads(done.stdout) if done.returncode == 0 else None
+    except (SudoFailed, ValueError):
+        return False
+    return isinstance(status, dict) and status.get("localDaemon") == "running"
+
+
 def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callable[[str], None]) -> int:
     """`owlcode up` (OWL-139): everything after a restart of the Mac, in order: the unlock of the service's session, the
     daemon start of each project user, the unlock of the service user's keychain in the owner's session, and `check`.
@@ -1915,10 +1926,11 @@ def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callabl
         commands = [check_as(command, user, home) for _, command, _ in checks if command.strip()]
         # the user's own agent keychain always: a key_check that is no `security` command (a sign-in) names no keychain
         commands.append(["/usr/bin/security", f"{home}/Library/Keychains/agent.keychain-db"])
-        if locked_keychain(run, user, commands)[1] == 0:
-            out(f"ok   the keychain of {user} is unlocked")
+        unlocked = locked_keychain(run, user, commands)[1] == 0
+        if unlocked and daemon_runs(run, user, home):  # the daemon is the done state: it can fail after it unlocks the keychain
+            out(f"ok   the Paseo daemon of {user} runs, and its keychain is unlocked")
             continue
-        out(f"The keychain of {user}:")
+        out(f"The keychain of {user}:" if not unlocked else f"The Paseo daemon of {user} does not run (its keychain is unlocked):")
         code = tty(["sudo", "-iu", user, "/usr/bin/python3", "-I", "agent_user.py", "paseo-daemon"])
         if code != 0:
             raise Refused(f"the Paseo daemon of {user} did not start (exit {code}): run `sudo -iu {user} /usr/bin/python3 -I "

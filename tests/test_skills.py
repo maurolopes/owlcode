@@ -115,14 +115,15 @@ def test_a_product_issue_that_waits_for_a_loop_issue_gets_no_relation_in_each_pl
         assert sentence in text and trigger in text, f"{path} lacks the no-relation rule for a product's issue"
 
 
-def test_the_readme_has_the_product_side_comment_for_loop_work_that_is_not_waited_for():
-    """OWL-110: for loop work that the product's issue does not wait for, the product's issue records the key."""
+def test_each_place_has_the_product_side_comment_for_loop_work_that_is_not_waited_for():
+    """OWL-110, OWL-116: for loop work that the product's issue does not wait for, the product's issue records the key."""
     sentence = (
         "For loop work that the product's issue does not wait for, the run puts the loop issue's key "
         "in one comment on its own product issue"
     )
-    text = " ".join((REAL_REPO / "agents/README.md").read_text().split())
-    assert sentence in text
+    for path in ("agents/README.md", "agents/implementer-cases.md", "agents/planner.md", ".agents/skills/issue/SKILL.md"):
+        text = " ".join((REAL_REPO / path).read_text().split())
+        assert sentence in text, f"{path} lacks the product-side comment for loop work that is not waited for"
 
 
 def test_the_found_in_line_names_the_loop_team_exception():

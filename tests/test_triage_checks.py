@@ -245,6 +245,64 @@ def test_wrong_team_lists_an_issue_in_triage_or_todo_that_names_a_file_of_the_lo
     assert triage.wrong_team(issues, None) == []
 
 
+DECISION_TEXT = "Found in ABC-1\n\n## Why\n\nText.\n\n## Decision\n\nWhich limit? Option 1: 10 minutes. Option 2: 30.\n\n## Done when\n\n* A test."
+
+
+def test_decision_reads_the_section_up_to_the_next_heading():
+    assert triage.decision(issue("ABC-1", "Todo", description=DECISION_TEXT)) == "Which limit? Option 1: 10 minutes. Option 2: 30."
+    assert triage.decision(issue("ABC-2", "Todo", description="## Why\n\nNo choice.")) is None
+
+
+def test_decision_open_ends_with_the_owners_or_the_deciders_answer():
+    def one(**fields: Any) -> dict[str, Any]:
+        return issue("ABC-1", "Todo", description=DECISION_TEXT, **fields)
+
+    assert triage.decision_open(one())
+    assert triage.decision_open(one(comments=[{"body": "I think option 2."}])), "a comment with no answer's words is none"
+    assert not triage.decision_open(one(comments=[{"body": "The owner's call, 2026-12-07: option 2."}]))
+    assert not triage.decision_open(one(comments=[{"body": "Decider's answer, 2026-12-07: option 1.\n\nThe basis..."}]))
+    answered = DECISION_TEXT.replace("Option 2: 30.", "Option 2: 30.\n\n**The owner's call, 2026-12-07:** option 2.")
+    assert not triage.decision_open(issue("ABC-1", "Todo", description=answered)), "the answer in the section"
+    assert not triage.decision_open(issue("ABC-1", "Todo", description="## Why\n\nNo choice.")), "no section: nothing open"
+
+
+def test_linear_pys_decision_reads_as_triage_pys_with_no_triage_py():
+    """`create` runs in the review job from main's linear.py alone (review_steps.py `trusted`): its check needs no file
+    beside it, and reads a new issue's text as triage.py does."""
+    assert triage.DECISION.pattern == linear.DECISION.pattern and triage.ANSWERS == linear.ANSWERS
+    for text in (DECISION_TEXT, DECISION_TEXT.replace("30.", "30.\n\n- **The owner's call, 2026-12-07:** option 2."),
+                 "## Why\n\nNo choice.", DECISION_TEXT + "\n\nDecider's answer, 2026-12-07: below the section"):
+        assert linear.decision_open(text) == triage.decision_open(issue("ABC-1", "Todo", description=text))
+
+
+
+def test_create_files_an_open_choice_from_a_linear_py_with_no_triage_py(tmp_path):
+    alone = tmp_path / "trusted"
+    alone.mkdir()
+    (alone / "linear.py").write_text((REAL_REPO / ".github" / "linear.py").read_text())
+    spec = importlib.util.spec_from_file_location("linear_alone", alone / "linear.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    body = tmp_path / "d.md"
+    body.write_text(DECISION_TEXT)
+    fake = Fake()
+    assert module.run(["create", "ABC", "--title", "t", "--body-file", str(body)], post=fake) == 0
+    assert fake.calls[-1][1]["input"]["stateId"] == "s-decide"
+
+
+def test_decision_unanswered_lists_an_open_choice_in_triage_or_todo():
+    issues = [issue("ABC-1", "Triage", description=DECISION_TEXT), issue("ABC-2", "Todo", description=DECISION_TEXT),
+              issue("ABC-3", "Decide", description=DECISION_TEXT), issue("ABC-4", "Backlog", description=DECISION_TEXT),
+              issue("ABC-5", "Todo", description=DECISION_TEXT, comments=[{"body": "The owner's call, 2026-12-07: option 1."}]),
+              issue("ABC-6", "Todo")]
+    found = triage.decision_unanswered(issues)
+    assert keys(found) == ["ABC-1", "ABC-2"]
+    assert "move it to Decide" in found[0]["reason"]
+    assert triage.report(issues, [], AREAS, CLOSED, NOW)["checks"]["decision_unanswered"]["cases"] == found
+
+
 def test_todo_large_lists_an_issue_in_todo_of_size_l():
     issues = [issue("ABC-1", "Todo", size="L"), issue("ABC-2", "Todo", size="M"), issue("ABC-3", "Triage", size="L"),
               issue("ABC-4", "Todo", size="L", labels=["workflow", "hands-off"])]

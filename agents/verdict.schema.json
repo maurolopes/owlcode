@@ -12,7 +12,7 @@
     "verdict": {"type": "string", "enum": ["approve", "request-changes", "needs-decision"]},
     "summary": {"type": "string", "minLength": 1, "description": "Two or three sentences: what the pull request does and why the verdict is what it is."},
     "decision": {"type": "string", "minLength": 1, "description": "With needs-decision: the question for the owner, with the options, or the gate the reviewer could not run and why, when nothing else blocks. In round 1 or 2 with a blocking finding open, the verdict is request-changes, and summary names the gate that did not run and why."},
-    "issue": {"type": "string", "minLength": 1, "description": "With approve: the follow-up issue that took the lines (its identifier, as `linear.py follow-up` prints it), when at least one finding has follow_up true or a fix_now finding of round 1 is still open (agents/README.md 'Follow-ups'). When every such finding needs the owner's choice, each got its own issue with a Question: blocker: then the key of one of those issues."},
+    "issue": {"type": "string", "minLength": 1, "description": "With approve: the follow-up issue that took the lines (its identifier, as `linear.py follow-up` prints it), when at least one finding has follow_up true or a fix_now finding of round 1 is still open (agents/README.md 'Follow-ups'). When every such finding needs the owner's choice, each got its own issue in Decide with its section Decision: then the key of one of those issues."},
     "previous": {
       "type": "array",
       "description": "Rounds 2 and 3: each finding that the round before left open (round 2: each blocking and each fix_now finding of round 1; round 3: each blocking finding that round 2 left open), and whether it is fixed.",
@@ -71,7 +71,7 @@
           "failure": {"type": "string", "minLength": 1, "description": "The concrete inputs or state, and the wrong result."},
           "fix": {"type": "string", "minLength": 1, "description": "What a correct fix must do."},
           "confirmed": {"type": "boolean", "description": "False when the reviewer could not confirm the finding in the code or by a run: such a finding is never blocking."},
-          "follow_up": {"type": "boolean", "description": "Non-blocking only: true when the finding passes the floor (a person would schedule it; a finding about a property of the merge bar always does, confirmed or not) and becomes a line of the follow-up issue, or its own issue with a Question: blocker when its fix needs the owner's choice; a non-blocking finding is either this or fix_now: a finding nobody acts on (a preference) is not written. At most five true per verdict."},
+          "follow_up": {"type": "boolean", "description": "Non-blocking only: true when the finding passes the floor (a person would schedule it; a finding about a property of the merge bar always does, confirmed or not) and becomes a line of the follow-up issue, or its own issue in Decide (its section Decision) when its fix needs the owner's choice; a non-blocking finding is either this or fix_now: a finding nobody acts on (a preference) is not written. At most five true per verdict."},
           "fix_now": {"type": "boolean", "description": "Round 1 only, non-blocking and confirmed: the fix is XS (any size on a docs-only pull request), stays in files the pull request already changes, and needs no choice the issue did not make. It makes the verdict request-changes, and the implementer fixes it in the fix round (agents/README.md 'Follow-ups')."}
         },
         "allOf": [

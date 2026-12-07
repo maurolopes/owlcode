@@ -1264,6 +1264,37 @@ def no_claim_note(starts: int, error: str) -> str:
     return f"{NO_CLAIM}{starts} starts. {why} Run owlcode check, then move the issue to Todo again."
 
 
+# The section "Decision" of an issue with an open choice and the first words of its answer: .github/triage.py's DECISION
+# and ANSWERS (a test keeps them equal; DECISIONS.md "Two states wait on the owner")
+DECISION = re.compile(r"^#+\s*Decision\s*$", re.IGNORECASE)
+ANSWERS = ("The owner's call", "Decider's answer")
+HEADING = re.compile(r"^#+\s")
+UNDECIDED_NOTE = ("No answer to the section Decision: the issue goes back to Decide and no run starts. Answer it with a line "
+                  "`The owner's call, DATE: ...` on the issue, then move the issue to Todo.")
+
+
+def decision_open(issue: Mapping[str, Any]) -> bool:
+    """The issue's text has a section "Decision" (a heading `Decision`, up to the next heading) and no answer: no line in
+    that section and no comment that starts with `ANSWERS` (a bullet and bold before them count). .github/triage.py
+    `decision_open` reads the same."""
+    def answered(text: str) -> bool:
+        return any(line.strip().lstrip("-*•> ").startswith(ANSWERS) for line in text.splitlines())
+
+    held: list[str] | None = None
+    for line in str(issue.get("description") or "").splitlines():
+        bare = line.strip()
+        if held is None:
+            if DECISION.match(bare):
+                held = []
+        elif HEADING.match(bare):
+            break
+        else:
+            held.append(bare)
+    if held is None or answered("\n".join(held)):
+        return False
+    return not any(answered(str(c.get("body") or "")) for c in issue.get("comments") or [])
+
+
 DECIDER = "Decider:"  # the first word of a decider's claim line (agents/decider.md "Before you read" step 3)
 
 
@@ -1689,7 +1720,7 @@ OWNER_REASONS = (
 class Event:
     """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
     escalation_failed, no_claim, no_claim_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
-    would_start_decider, decider_line_failed, decider_read_failed or draft_read_failed. A start carries the run's model and effort level.
+    would_start_decider, decider_line_failed, decider_read_failed, draft_read_failed, undecided, would_decide or undecided_failed. A start carries the run's model and effort level.
     `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text."""
 
     kind: str
@@ -2005,13 +2036,16 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     return lines
 
 
-# A halt whose cause an unlock or a daemon start clears: after a restart of the Mac the step is `owlcode up`. A key that is
-# missing from the keychain is no such cause.
-HALT_AFTER_RESTART = re.compile(r"keychain is locked|Tailscale is not connected", re.IGNORECASE)
+# A halt whose cause an unlock clears: after a restart of the Mac the step is `owlcode up`. The cause that the orchestrator
+# writes for a start that failed on a keychain error is `credential failure` (`Halt.stop`; it also covers a key that the host
+# refuses, which `owlcode up` does not clear: a known imprecision). `Paseo daemon not started on NAME: exit N` is no such cause:
+# `daemon_step` drives the service's own daemon, which `owlcode up` does not start. `Tailscale is not connected` is none (`up`
+# does not connect Tailscale), and a key missing from the keychain is none either (OWL-145).
+HALT_AFTER_RESTART = re.compile(r"credential failure", re.IGNORECASE)
 
 
 def halt_banner(plan: Mapping[str, Any]) -> list[str]:
-    """The banner line of a halt. A cause that a restart of the Mac leaves (a locked keychain, a daemon not started) names
+    """The banner line of a halt. A cause that a restart of the Mac leaves (a start that failed on a locked keychain) names
     `owlcode up` as the step (OWL-139)."""
     if not plan.get("halted"):
         return []
@@ -4401,6 +4435,10 @@ class Runner:
             for key in stuck:
                 lines += self.say_no_claim(next(i for i in issues if str(i["identifier"]) == key), counts[key])
         candidates = [i for i in issues if can_start(i, self.cfg) and str(i["identifier"]) not in recent | set(stuck)]
+        # An open choice gets no run: the issue goes back to Decide before a session makes its worktree.
+        undecided = [i for i in candidates if decision_open(i)]
+        lines += self.send_to_decide(undecided, dry)
+        candidates = [i for i in candidates if i not in undecided]
         for key in [k for k in self.todo_wake if k not in in_todo]:
             del self.todo_wake[key]
         # A follow-up waits for the merge of its pull request: main does not hold the change before it.
@@ -4675,6 +4713,32 @@ class Runner:
                     self.tries.pop(key, None)
                     self.discounted.pop(key, None)
         return max(len(starts) + (key in self.unwritten) - self.discounted.get(key, 0), self.tries.get(key, 0))
+
+    def send_to_decide(self, issues: Sequence[Mapping[str, Any]], dry: bool) -> list[Event]:
+        """Move each issue in Todo whose section "Decision" has no answer (`decision_open`) back to Decide, with one note
+        (`UNDECIDED_NOTE`): a run would only stop there (DECISIONS.md "Two states wait on the owner"). The note comes first
+        and the move last, so a failed write leaves the issue in Todo and the next round tries again; a note that is the
+        issue's newest comment already (its move failed) is not written twice. A dry round and a round with no writer
+        move nothing."""
+        events: list[Event] = []
+        for issue in issues:
+            key = str(issue["identifier"])
+            if dry or self.writes is None:
+                events.append(Event("would_decide", key, f"would move {key} to Decide: its section Decision has no answer"))
+                continue
+            comments = sorted(issue.get("comments") or [], key=lambda c: str(c.get("created") or ""))
+            try:
+                if not comments or str(comments[-1].get("body") or "") != UNDECIDED_NOTE:
+                    self.writes.comment(key, UNDECIDED_NOTE)
+                self.writes.move(key, self.cfg.decide)
+            except Exception as e:
+                events += self.failure("undecided", key, e, Event("undecided_failed", key,
+                                                                    f"the move of {key} to Decide, or its note, failed: {type(e).__name__}",
+                                                                    type(e).__name__))
+                continue
+            self.failed.pop(("undecided", key), None)
+            events.append(Event("undecided", key, f"moved {key} to Decide: its section Decision has no answer"))
+        return events
 
     def say_no_claim(self, issue: Mapping[str, Any], starts: int) -> list[Event]:
         """One note on an issue that its starts did not get claimed (`no_claim_note`): none when a note newer than its last start is
@@ -5561,6 +5625,8 @@ class Probes:
     visibility: Callable[[str], str] = lambda _: "private"  # a repository's visibility, `gh api repos/OWNER/NAME --jq .visibility`
     app_repos: Callable[[], Sequence[str]] = lambda: ()  # the repositories of the service's app installation (OWNER/NAME)
     paseo_endpoint: Callable[[Endpoint], None] = lambda _: None  # a cheap call to a session endpoint's daemon; raises with its error
+    paseo_daemon_version: Callable[[Endpoint], str] = lambda _: ""  # the version of a session endpoint's daemon; raises with its error
+    paseo_app_version: Callable[[], str] = lambda: ""  # the version of the Paseo app's CLI that the orchestrator's user runs
 
 
 def check_endpoints(cfgs: Sequence[Config], probe: Callable[[Endpoint], None]) -> list[Line]:
@@ -5583,6 +5649,60 @@ def check_endpoints(cfgs: Sequence[Config], probe: Callable[[Endpoint], None]) -
         lines.append((OK, f"{c.team}: Paseo at {c.endpoint.name()} answers") if error is None
                      else (FAIL, f"{c.team}: Paseo at {c.endpoint.name()}: {error}"))
     return lines
+
+
+PASEO_VERSION = re.compile(r"\d+\.\d+\.\d+")
+
+
+def version_key(text: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in text.split("."))
+
+
+def check_daemon_versions(cfgs: Sequence[Config], daemon: Callable[[Endpoint], str], app: Callable[[], str]) -> list[Line]:
+    """On Paseo, one line for each product that has its own user and its own daemon (`agent_user`, `paseo_host`): the
+    daemon's version against the app's. An app update puts new code on disk, and the daemon runs the old code until it
+    starts again. The WARN names the restart that the README gives (OWL-115). A version that cannot be read gives no line:
+    `check_endpoints` already reports a daemon that does not answer."""
+    mine = [c for c in cfgs if c.agent_user and c.agent_user != c.service_user and c.endpoint.host]
+    if not mine or cfgs[0].session_host != "paseo":
+        return []
+    try:
+        found = PASEO_VERSION.search(app())
+        app_v = found.group(0) if found else ""
+    except Exception:
+        app_v = ""
+    if not app_v:
+        return []
+    lines: list[Line] = []
+    for c in mine:
+        try:
+            found = PASEO_VERSION.search(daemon(c.endpoint))
+        except Exception:
+            continue
+        if not found:
+            continue
+        daemon_v = found.group(0)
+        if version_key(daemon_v) < version_key(app_v):
+            lines.append((WARN, f"{c.team}: Paseo daemon {daemon_v} is older than the app {app_v}: when it runs no agent, run "
+                                f"sudo -iu {c.agent_user} paseo daemon stop, then sudo -iu {c.agent_user} /usr/bin/python3 -I "
+                                "agent_user.py paseo-daemon"))
+        else:
+            lines.append((OK, f"{c.team}: Paseo daemon {daemon_v}, the app {app_v}"))
+    return lines
+
+
+def ask_daemon_version(endpoint: Endpoint, run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo,
+                       password: Callable[[str], str] = keychain_password) -> str:
+    """`paseo [--host HOST] daemon status --json`: the daemon's `daemonVersion`; it raises when the call or its answer fails."""
+    done = PaseoHost(run, endpoint=endpoint, password=password).call("daemon", "status", "--json")
+    if done.returncode != 0:
+        raise RuntimeError(f"paseo exited {done.returncode}")
+    return str(json.loads(done.stdout).get("daemonVersion") or "")
+
+
+def ask_app_version(run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo) -> str:
+    done = run(["paseo", "--version"])
+    return done.stdout or "" if done.returncode == 0 else ""
 
 
 def ask_endpoint(endpoint: Endpoint, run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo,
@@ -5609,6 +5729,7 @@ def run_check(cfg: Config, probes: Probes, emit: Callable[[str], None] = print) 
     lines.append(check_token(cfg))
     lines += preflight(cfg, probes.profile_key, probes.model, probes.paseo_profile, probes.cell_key)
     lines += check_endpoints(team_configs(cfg), probes.paseo_endpoint)
+    lines += check_daemon_versions(team_configs(cfg), probes.paseo_daemon_version, probes.paseo_app_version)
     if cfg.harness == "pi":
         try:
             current = probes.provider()
@@ -5770,6 +5891,7 @@ def real_probes(cfg: Config) -> Probes:
                   paseo_profile=lambda: read_paseo_profile(Path.home()),
                   home_copy=lambda: read_home_copy(Path.home(), agent_wrapper()), visibility=visibility,
                   app_repos=installation, paseo_endpoint=ask_endpoint,
+                  paseo_daemon_version=ask_daemon_version, paseo_app_version=ask_app_version,
                   provider=lambda: run_quiet(["/usr/bin/python3", "-I", str(agent_wrapper()), "provider-check",
                                                  "--profile", cfg.inference_profile]).returncode == 0)
 

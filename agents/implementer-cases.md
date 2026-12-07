@@ -38,13 +38,22 @@ implement what it says on the same branch and pull request ("Before you change a
 or `escalated` from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
 you now. The next review is round 1 again, and the review workflow also removes both labels at the start of a round.
 
+## An open Decision
+
+An issue in Todo with a section "Decision" and no answer (no line that starts with `The owner's call` or `Decider's
+answer`, in that section or in a comment: agents/planner.md "The issue", State) is a choice not made. Before the claim
+and before a worktree, move it back to Decide (`state KEY Decide`) with one comment, `No answer to the section
+Decision: back to Decide.`, and stop. The orchestrator does the same before it starts a run (orchestrator/README.md "An
+open choice gets no run"), so this case is for a start by hand.
+
 ## A new issue that waits
 
 When the new issue's work needs the change of your branch (code that
 main gets only at your merge), add `--blocked-by KEY` (your issue): its run then starts after your merge, not on a
-main without the change. When the new issue needs a choice that the owner has not made, file it with no open
-choice in its text, and file a `Question:` issue that blocks it, as agents/planner.md "The issue" (State) says:
-the owner then moves the work issue to Todo with no search for a decision.
+main without the change. When the new issue needs a choice that the owner has not made, put the choice in its
+section "Decision" (the question, the options, what each costs and a recommendation) and file it in Decide, as
+agents/planner.md "The issue" (State) says: `linear.py create` files such a text in Decide by itself. It is no fast-lane
+issue: the owner, or the decider, answers it and moves it to Todo.
 
 ## What the owner sees
 
@@ -56,11 +65,12 @@ that it loads as before (AGENTS.md "How to work here").
 
 ## A code owner's file
 
-When the change needs a file that `.github/CODEOWNERS` names, or touches AGENTS.md's section "Autonomous runs" or a
-`## ` heading (agents/README.md "The guards" lists them), the owner must review it. Push it with the rest, as the
-other change of the fast lane's rule 4 (`limits.toml`): the pull request goes through its
-review, then waits for the owner's merge or the label `owner-approved`, whatever the issue's Area. A change that
-needs a file under `.github/workflows/`, or a new script that a workflow calls: read "A workflow patch" below.
+When the change needs a file that `.github/CODEOWNERS` names (agents/README.md "The guards" lists them), the owner
+must review it. Push it with the rest: the pull request goes through its review, then waits for the owner's merge or
+the label `owner-approved`, whatever the issue's Area. A guarded change (a file of `.github/guarded`, AGENTS.md's
+section "Autonomous runs" or a `## ` heading, an owner's limit in `limits.toml`) needs nothing of you: the reviewer's
+guard check decides whether it merges on the approve or waits for the owner. A change that needs a file under
+`.github/workflows/`, or a new script that a workflow calls: read "A workflow patch" below.
 
 ## A workflow patch
 
@@ -139,7 +149,7 @@ blocker's state.
 
 ## The loop's files
 
-An issue that a product's run files in the loop's team names no product: no product key, no product word, no product path. Its first line is `From: a product's run, DATE`, and it describes the change in the loop's own terms (the loop's files, its briefs, its workflows). The loop's issue holds no relation to the product's issue and no comment about it. When the product's issue needs the loop's change first, it waits with no relation: it goes to Backlog with the line `Take it when: the loop bump that contains LOOP-ISSUE-URL merges`, right after its origin line (LOOP-ISSUE-URL: the loop issue's link).
+An issue that a product's run files in the loop's team names no product: no product key, no product word, no product path. Its first line is `From: a product's run, DATE`, and it describes the change in the loop's own terms (the loop's files, its briefs, its workflows). The loop's issue holds no relation to the product's issue and no comment about it. For loop work that the product's issue does not wait for, the run puts the loop issue's key in one comment on its own product issue, so the link goes from the product to the loop, never the other way (the owner's call, 2026-12-06: a backlink that Linear shows on the loop issue is acceptable, as it puts no text into the loop's record). When the product's issue needs the loop's change first, it waits with no relation: it goes to Backlog with the line `Take it when: the loop bump that contains LOOP-ISSUE-URL merges`, right after its origin line (LOOP-ISSUE-URL: the loop issue's link).
 
 A file that `.workflow/loop-files.txt` lists (a brief, a skill, a hook, a script of `.github/`) is a synced copy in a
 product: never change it there. The change is a pull request in the loop's repository. File the issue in the loop's
@@ -327,8 +337,8 @@ A failed required check, or a conflict that the branch update found, can send an
 a fix round ("When a review asks for changes").
 When the pull request was approved, the workflow's
 comment starts the count again: the review after your fix is round 1, and its approve turns auto-merge on again. When
-the pull request changes a code owner's file, that approve sends the issue back to Escalated with the label `escalated`
-and the owner merges it, as for the first approve (agents/README.md "The guards").
+the pull request changes a code owner's file, or a guarded file whose guard check did not pass, that approve sends the
+issue back to Escalated with the label `escalated` and the owner merges it, as for the first approve (agents/README.md "The guards").
 
 After an approve, push nothing more to the branch: a commit after it leaves the new head without the check `verdict` and
 starts the loop again. A pull request that is only behind main needs no update: nothing merges main into it, and GitHub
@@ -357,7 +367,7 @@ escalates nothing (the owner's call, 2026-11-18). A rerun that passes writes the
 rerun that fails sends a message again (step 7 of "When you are done"). This holds for an attempt 2 of either workflow: both
 rerun with GitHub Actions' own token, after which `verdict-rerun` may not start. When the attempt 2 passed and the check
 `verdict` still fails after 5 minutes, the owner reruns the gates once more (agents/README.md "Review rounds"). Then read the check `verdict` of the head (`gh pr checks N`): when it passes already, the owner's rerun came before your run, and
-the issue is in Approved, merged, or in Escalated for a code owner's file without the owner's label (the owner merges it); do nothing more and
+the issue is in Approved, merged, or in Escalated for a code owner's file (or a guarded file whose guard check did not pass) without the owner's label (the owner merges it); do nothing more and
 stop. Else, when no rerun can come or runs, say in a
 comment on the issue that the gates failed for a cause outside the branch, move the issue to Escalated and add the label
 `escalated` to the pull request ("Asking the owner"), then stop: the owner's rerun is the answer. Without that

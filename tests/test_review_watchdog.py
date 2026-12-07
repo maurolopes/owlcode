@@ -258,6 +258,19 @@ def test_a_review_that_failed_in_its_job_review_with_no_verdict_is_started_again
     assert pick(failed_head(comments=(retry(2, "2026-11-05T09:00:00+00:00"),), pushed=OLD)) == [(7, "redispatch")]
 
 
+def test_a_review_run_that_failed_before_its_job_review_counts_as_a_failed_try():
+    """PR 59 follow-up: a run that failed in `start` (`review` skipped) or at startup (no job) stopped the tries."""
+    failed = run(7, status="completed", conclusion="failure")
+    start_failed = {"total_count": 4, "jobs": [{"name": "start", "conclusion": "failure"}, {"name": "review", "conclusion": "skipped"},
+                                               {"name": "report", "conclusion": "skipped"}]}
+    no_jobs = {"total_count": 0, "jobs": []}
+    for read in (start_failed, no_jobs):
+        assert choose(failed_head(), runs=(failed,), jobs={"1": read}) == [(7, "redispatch")]
+        spent = failed_head(comments=(retry(10, "2026-11-05T09:00:00+00:00"),))
+        assert choose(spent, runs=(failed,), jobs={"1": read}) == [(7, "review-miss")]
+    assert choose(failed_head(), runs=(failed,), jobs={"1": jobs("report")}) == [], "only `report` failed: not a failed try"
+
+
 def test_a_failed_verdict_is_left_alone_when_the_review_gave_its_verdict_or_the_pull_request_waits_on_the_owner():
     failed = run(7, status="completed", conclusion="failure")
     review_failed = {"1": jobs("review", "report")}
@@ -568,6 +581,32 @@ def test_the_wait_of_a_second_miss_a_young_report_and_the_soonest_head_count():
 def test_a_head_whose_action_is_due_now_is_not_waited_for():
     """The first pass acted for it, so the second pass would repeat nothing."""
     assert waits(pull(7), pull(8, pushed=FRESH)) == 5, "head 7 has its action now: only head 8 waits"
+
+
+def test_the_next_try_of_a_failed_review_is_waited_for_up_to_30_minutes_and_nothing_else_is():
+    """OWL-155: the tries come 30 minutes apart, so the sleep that stops at 15 minutes left the next try to the cron."""
+    failed = run(7, status="completed", conclusion="failure")
+    review_failed = {"1": jobs("review", "report")}
+
+    def wait(when: str, **kwargs: object) -> int | None:
+        found = watchdog.review_wait([failed_head(comments=(retry(3, when),))], [failed], NOW, OWNER, BOT, review_failed, **kwargs)  # type: ignore[arg-type]
+        return None if found is None else int(found.total_seconds() // 60)
+    assert wait("2026-11-05T11:50:00+00:00") == 20, "the last try was 10 minutes ago: 20 more, past the 15 of WAIT"
+    assert wait("2026-11-05T11:31:00+00:00") == 1
+    assert wait("2026-11-05T11:20:00+00:00") is None, "its try is due now: the first pass made it"
+    assert wait("2026-11-05T11:50:00+00:00", retry_limit=watchdog.WAIT) is None, "the old limit"
+    retried = failed_head(comments=(retry(3, "2026-11-05T11:50:00+00:00"),))
+    soon = watchdog.review_wait([retried, pull(8, pushed=FRESH)], [failed], NOW, OWNER, BOT, review_failed)
+    assert soon == timedelta(minutes=5), "the soonest: the young head's own wait"
+    assert watchdog.review_wait([pull(8, pushed=FRESH)], [], NOW, OWNER, BOT, None, limit=timedelta(minutes=3)) is None, \
+        "an action that is no `redispatch` keeps the limit of WAIT"
+
+
+def test_the_workflow_s_timeout_covers_the_longest_sleep_and_the_gates_step():
+    """OWL-155: the review sleep reaches RETRY_EVERY, then the gates step may sleep RETRY_WAIT."""
+    job = yaml.safe_load(WATCHDOG.read_text())["jobs"]["watch"]
+    needed = (watchdog.RETRY_EVERY + watchdog.RETRY_WAIT).total_seconds() / 60
+    assert job["timeout-minutes"] >= needed + 2, "two minutes for the reads, the comments and the starts"
 
 
 class FakeGh:

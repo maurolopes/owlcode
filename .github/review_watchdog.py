@@ -49,12 +49,13 @@ or the push of its head, is 15 minutes old or more (WAIT). Then, in this order:
 
 A second pass. A pass that starts on the end of a run (`GITHUB_EVENT_NAME` is `workflow_run`) comes before the waits
 for that head pass, and the cron comes hours later in a quiet repository (OWL-148: the owner's call, 2026-12-06).
-So after its own pass, `watch` asks `choose` the same question for each later minute, up to WAIT, and takes the first
-minute that brings an action that is new (`review_wait`). When there is one, it sleeps that long and makes one more
+So after its own pass, `watch` asks `choose` the same question for each later minute, up to WAIT (up to RETRY_EVERY for a
+`redispatch`, the next try of a review that failed: OWL-155, the owner's call, 2026-12-07), and takes the first minute that
+brings an action that is new (`review_wait`). When there is one, it sleeps that long and makes one more
 pass: it reads everything again, so what the first pass wrote is in its state. A normal head has its check "Under
 review" or its verdict, so most passes sleep 0. `rerun-gates` does the same for a `gates` run that failed less than
 RETRY_WAIT ago and has no job (`gates_wait`). The cron passes never sleep. The workflow's `timeout-minutes` covers both
-sleeps. The concurrency group keeps one pass at a time: a start during a sleep waits as the one pending run, and
+sleeps (RETRY_EVERY at most, then RETRY_WAIT). The concurrency group keeps one pass at a time: a start during a sleep waits as the one pending run, and
 that run reads every pull request.
 
 A report that failed. The review can post its approve or its request for changes and then fail in its job
@@ -76,8 +77,9 @@ it may be one of these pull requests' reviews, and a second review would count a
 A review that failed. The review can fail in its job `review` with no verdict, as at the model's usage limit: on 2026-12-06
 two reviews did, the job `report` wrote a failed check `verdict`, and the pull request waited, since a rerun of the failed
 jobs does not run `report` and the steps above need a head with no check. So a head that has a failed check `verdict` (and
-no passed one) and no review of BOT with a verdict, whose latest review run failed with the job `review` failed, in
-any attempt, is a candidate when the pull request is ready, has no `escalated` or `decide` label and no review runs for it.
+no passed one) and no review of BOT with a verdict, whose latest review run failed with the job `review` not passed
+(failed, skipped because the job `start` failed, or absent after a startup failure), in any attempt, is a candidate when
+the pull request is ready, has no `escalated` or `decide` label and no review runs for it.
 The review is started again by `workflow_dispatch` with `pr` (`redispatch`), at most once in RETRY_EVERY (30 minutes) and
 at most MAX_TRIES (10) times per head: 5 hours, one usage-limit window. The count does not change the review's round: no
 verdict was posted. The tries have one comment, which the watchdog edits at each try: its marker holds the head, the count
@@ -294,7 +296,7 @@ def retries(pull: Mapping[str, Any], bot: str, head: str) -> tuple[int, datetime
 
 def retry_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: Mapping[str, Any], now: datetime, bot: str,
                  unknown: bool) -> str | None:
-    """`redispatch`, `review-miss` or None for a head whose review failed in its job `review` with no verdict ("A review
+    """`redispatch`, `review-miss` or None for a head whose latest review run failed with its job `review` not passed and no verdict ("A review
     that failed" in the module's docstring). The caller checked that the pull request is ready and no review run is busy."""
     head = str(pull.get("headRefOid") or "")
     done = verdict_conclusions(pull)
@@ -308,8 +310,10 @@ def retry_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: M
     found = jobs.get(str(run.get("id")))
     if not isinstance(found, Mapping):
         return None  # its jobs were not read: the next pass decides
+    # a failed run whose job `review` did not pass is a failed try: also when `start` failed (`review` skipped) or GitHub
+    # failed the run at startup (no job)
     if next((j.get("conclusion") for j in found.get("jobs") or [] if isinstance(j, Mapping) and j.get("name") == "review"),
-            None) not in FAILED:
+            None) == "success":
         return None
     count, last, _ = retries(pull, bot, head)
     if count >= MAX_TRIES:
@@ -412,16 +416,20 @@ def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str
 
 
 def review_wait(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime, owner: str,
-                bot: str, jobs: Mapping[str, Any] | None = None, limit: timedelta = WAIT) -> timedelta | None:
-    """How long until a head that waits gets an action, in whole minutes, `limit` at most, or None. It asks `choose` the
-    same question for each later minute and takes the first minute with an action that is new: no rule of `choose` is
-    copied here ("A second pass" in the module's docstring)."""
+                bot: str, jobs: Mapping[str, Any] | None = None, limit: timedelta = WAIT,
+                retry_limit: timedelta = RETRY_EVERY) -> timedelta | None:
+    """How long until a head that waits gets an action, in whole minutes, or None. It asks `choose` the same question for
+    each later minute and takes the first minute with an action that is new: no rule of `choose` is copied here ("A second
+    pass" in the module's docstring). It looks ahead `limit` for any action, and `retry_limit` for a `redispatch` (the next
+    try of a review that failed: OWL-155)."""
     pulls, runs = list(pulls), list(runs)
     known = {(a["pr"], a["action"]) for a in choose(pulls, runs, now, owner, bot, jobs)}
-    for minutes in range(1, int(limit.total_seconds() // 60) + 1):
+    for minutes in range(1, int(max(limit, retry_limit).total_seconds() // 60) + 1):
         later = choose(pulls, runs, now + timedelta(minutes=minutes), owner, bot, jobs)
-        if any((a["pr"], a["action"]) not in known for a in later):
-            return timedelta(minutes=minutes)
+        reach = timedelta(minutes=minutes)
+        if any((a["pr"], a["action"]) not in known and reach <= (retry_limit if a["action"] == "redispatch" else limit)
+               for a in later):
+            return reach
     return None
 
 
@@ -477,10 +485,10 @@ TEXTS = {
                    "watchdog starts no more. Mark the pull request ready again, or run the workflow 'Claude Code Review' by hand.",
     "rerun-report": "The review of this head ({short}) gave its verdict, but its job report failed and wrote no check verdict, "
                     "so the review watchdog runs the failed jobs of run {run} again. The review itself does not run again.",
-    "redispatch": "The review of this head ({short}) failed in its job review and gave no verdict (a usage limit of the model "
+    "redispatch": "The review of this head ({short}) failed before it gave a verdict (its job review failed, or a job before it did; a usage limit of the model "
                   "can cause it), so the review watchdog started it again: try {tries} of 10. It starts no more after "
                   "try 10.",
-    "review-miss": "The review of this head ({short}) failed in its job review 10 times and gave no verdict, and the watchdog "
+    "review-miss": "The review of this head ({short}) failed 10 times without a verdict, and the watchdog "
                    "starts no more. Look at the failed runs of 'Claude Code Review', then run it by hand.",
     "report-miss": "The review of this head ({short}) gave its verdict, but no check verdict was written, and the watchdog "
                    "reruns nothing more. Rerun the failed jobs of the latest 'Claude Code Review' run of this pull request by hand.",

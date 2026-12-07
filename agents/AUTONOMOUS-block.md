@@ -18,8 +18,9 @@ model and the effort are the orchestrator's settings, never part of a rule.
   the loop's files links nothing: it waits in Backlog with a trigger line, agents/README.md "Setting up a product"). Anything else is created with its
   first line `Found in KEY` (a product's run that files in the loop's team writes `From: a product's run, DATE` instead:
   agents/planner.md "The issue") and its one Area label (`follow-up` is the reviewer's label: agents/README.md "Follow-ups").
-  A new issue never holds an open choice: the choice is a `Question:` issue in Escalated, assigned to the owner, that
-  blocks it (agents/planner.md "The issue", State; the owner's call, 2026-11-23).
+  A new issue with an open choice holds it in its section "Decision" (the question, the options, what each costs and
+  a recommendation) and goes to Decide, never to Triage (agents/planner.md "The issue", State; DECISIONS.md "Two states
+  wait on the owner"). A run in Todo whose section "Decision" has no answer moves the issue back to Decide and stops.
 - **The fast lane.** An issue an agent creates (work found on the way, or the reviewer's follow-up at any depth) goes to
   Todo with the label `fast-lane` when it passes the fast lane's test (agents/README.md "The fast lane", the owner's
   call, 2026-10-28). Every other issue an agent creates goes to Triage, and only the owner moves an issue out of Triage.
@@ -52,7 +53,7 @@ model and the effort are the orchestrator's settings, never part of a rule.
   branch, so pull requests merge in parallel, and nothing merges main into a pull request that is only behind. The
   workflow `branch-update` only finds a conflict with main after each merge, one pull request at a time, and moves the
   issue to In Progress; no session merges main after an approve unless that conflict sends it back.
-  A pull request that waits for the owner's merge (a code owner's file) is checked too, and a conflict on it goes back to
+  A pull request that waits for the owner's merge (a code owner's file, or a guarded file whose guard check did not pass) is checked too, and a conflict on it goes back to
   its session as for any approved pull request: one comment per head, the label `escalated` off, and the issue to In
   Progress (the owner's call, 2026-11-23). The owner only merges.
 - **Three review rounds at most** (the owner's call, 2026-11-16: two before). Round 2 checks round 1's blocking
@@ -72,7 +73,10 @@ model and the effort are the orchestrator's settings, never part of a rule.
   request through, and the issue goes to Done (the owner's call, 2026-10-25; DECISIONS.md "Delivery"). A pull request that
   changes a file of `.github/CODEOWNERS` gets no auto-merge on the reviewer's approve: the job moves its issue to Escalated
   with the files, and the owner merges it on GitHub, or adds the label `owner-approved`, which is the owner's
-  merge too: auto-merge then goes on for that head. Escalated and Decide are the two states that wait on the owner
+  merge too: auto-merge then goes on for that head. A pull request that changes a guarded file (`.github/guarded`, this
+  section of this file, an owner's limit) gets auto-merge on the approve only when the reviewer's guard check says that
+  the change weakens no guard; else it waits in Escalated in the same way, with each file and the reviewer's reason (the
+  owner's call, 2026-12-06). Escalated and Decide are the two states that wait on the owner
   (DECISIONS.md "Two states wait on the owner"): Decide for a choice, Escalated for an action on a pull request. While a pull
   request has no required checks (only when the `gates` workflow is disabled), the reviewer runs the gates on the
   branch merged with main, and "green" means that its verdict lists each required gate and each one passed (`agents/README.md`). No agent merges by hand, turns on auto-merge another way, or changes the repository's rules.
@@ -83,17 +87,19 @@ model and the effort are the orchestrator's settings, never part of a rule.
 - **Identity.** The git author is the owner; a role pushes and reviews with its own GitHub App token, so a reviewer can
   approve or request changes on an implementer's pull request, whatever the issue's Area. No attribution
   lines (the section "Rules"), never `--no-verify`.
-- **The guards.** A pull request that changes a file `.github/CODEOWNERS` names (the workflows and the scripts under
-  `.github/`, the hooks, each skill's `SKILL.md`, the reviewer's brief and its schema, this section of this file, and
-  the files that the repository adds there: its tools' settings, its lock files and the like) needs the owner's review (this file is not in CODEOWNERS: `.github/verdict.py`
-  `section_owned` makes a change the owner's when it touches this section or a `## ` heading): such a pull
-  request waits for the owner's review and merge, or the owner's label `owner-approved`, as for every Area. The
+- **The guards.** A pull request that changes a file `.github/CODEOWNERS` names (the workflows, the two lists,
+  `.github/verdict.py`, the reviewer's brief and its schema, and the product's production files that the repository
+  adds there) needs the owner's review: such a pull request waits for the owner's review and merge, or the owner's label
+  `owner-approved`, as for every Area. A guarded file (`.github/guarded`: the other scripts under `.github/`, the hooks,
+  each skill's `SKILL.md`, the tools' settings, the lock files and the like; and this section of this file or a `## `
+  heading, which `.github/verdict.py` `section_owned` finds) merges on the reviewer's approve when its guard check passes
+  (agents/reviewer.md "A guarded file"), and waits for the owner in the same way when it does not. The
   implementer's app cannot push a workflow change at all, on purpose: a run that needs a file under `.github/workflows/`
   does the rest, writes that file's change as a patch in one comment on its pull request, moves its issue to Escalated,
   and then ends its turn; the owner's label `apply-workflow-patch` applies the patch and marks the pull request ready, and the review that this mark starts reaches a
-  session through the orchestrator (agents/implementer.md step 6, the owner's call, 2026-11-16). The workflow's prose
-  (`agents/README.md`, `implementer.md`, `planner.md`) and DECISIONS.md merge on the verdict; the review
-  reads main's copies of its rules, never the branch's.
+  session through the orchestrator (agents/implementer-cases.md "A workflow patch", the owner's call, 2026-11-16). The
+  workflow's prose (`agents/README.md`, `implementer.md`, `implementer-cases.md`, `planner.md`) and DECISIONS.md are in
+  neither list and merge on the verdict; the review reads main's copies of its rules, never the branch's.
 - **No production.** An autonomous run never deploys, never reaches a product's server, and never reads the owner's
   password manager or a production secret. A key that the product's own rules name for a measurement on invented data
   is not a production secret: a run uses it only for what those rules ask.

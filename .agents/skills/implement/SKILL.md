@@ -45,7 +45,9 @@ owner can start one by hand with `/implement KEY`.
    (`python3 .github/linear.py list TEAM --key KEY`; for an issue in In Progress, also `gh pr view N -R REPO --json
    isDraft,reviews,statusCheckRollup`). An issue whose only open blocker is in In Review, or in Approved with its pull
    request open, starts as a draft stack (implementer-cases.md "A draft stack"). When it can neither start nor resume, stop and
-   say why: the open blocker's key and state, `hands-off`, size L, or another run that holds it. An issue with the Area
+   say why: the open blocker's key and state, `hands-off`, size L, or another run that holds it. An issue in Todo with a
+   section "Decision" and no answer goes back to Decide before a worktree, as implementer-cases.md "An open Decision"
+   says: stop and say so. An issue with the Area
    `workflow` starts like any other (the owner's call, 2026-11-16). This is the owner's own start, so the blocker check is yours
    (implementer.md step 4 leaves it to the start).
 2. Read `agents/implementer.md` and follow it from "Before you change a file" to the end, with each heading of

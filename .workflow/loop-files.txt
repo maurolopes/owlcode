@@ -3,7 +3,7 @@
 # (hidden ones too); `*` and `**` skip a name that starts with a dot, so a hidden folder or file has its own line; a line
 # that starts with `!` takes files out. .github/leak_guard.py reads this list (`mise run leak:count`). Each repository's
 # own files stay out: its code, its own skills, its documents (AGENTS.md, DECISIONS.md, README.md), its guards
-# (.github/CODEOWNERS), its own workflows (its gates, its caches) with their scripts, and its own tests. The loop's tests
+# (.github/CODEOWNERS, .github/guarded), its own workflows (its gates, its caches) with their scripts, and its own tests. The loop's tests
 # check only the loop's workflows (tests/test_ci.py `product_workflows`): a repository checks its own workflows in its
 # own tests.
 

@@ -34,7 +34,10 @@ A product can split the suite into shards, which run at the same time. A shard i
 and more (`web suite 1/2`; a name with no space after SUITE_JOB, as `website`, is no shard). A failed shard is judged like
 the suite's job: by the counts (RUN) that the merge job writes, when its failed step starts with SUITE_STEP. The merge job
 has the name SUITE_JOB. `gh run rerun --failed` reruns a failed job and the jobs that need it, never the jobs it needs, so a
-shard must fail when its tests fail, else a rerun would merge the old reports again.
+shard must fail when its tests fail, else a rerun would merge the old reports again. When a shard failed in a setup step
+only, the merge job fails in its suite step too: it has one report, so its counts name the other shard's checks MISSING.
+That failure is no verdict on the tests, so the run is judged by the other failed jobs alone (the merge job reruns with
+the shard, as `gh run rerun --failed` reruns the jobs that need it). A shard that failed in its suite step keeps its rule.
 
 The product's gates come from two optional values of the environment, with this product's defaults: GATES_SUITE_JOB,
 the job that runs the browser suite (default `web`), and GATES_SUITE_STEP, the start of its step's name in the gates
@@ -97,17 +100,23 @@ def is_suite_job(name: str) -> bool:
     return name == SUITE_JOB or name.startswith(SUITE_JOB + " ")
 
 
+def failed_steps(job: dict[str, Any]) -> list[str]:
+    """The names of a job's failed steps."""
+    return [str(s.get("name", "")) for s in job.get("steps", []) if s.get("conclusion") == "failure"]
+
+
 def changes_verdict(reply: dict[str, Any]) -> str | None:
     """None when the job `changes` failed only in a setup step (its checkout: the gate jobs then rerun with it), else why not.
     A gate job that failed in the step "The job changes did not pass" says only that `changes` did not pass."""
     jobs = [job for job in reply.get("jobs", []) if job.get("name") == CHANGES_JOB and job.get("conclusion") == "failure"]
     if not jobs:
         return f"keep: a gate job failed because the job {CHANGES_JOB} did not pass, and that job has no failure of its own"
-    for step in (str(s.get("name", "")) for s in jobs[0].get("steps", []) if s.get("conclusion") == "failure"):
+    steps = failed_steps(jobs[0])
+    if not steps:
+        return f"keep: job {CHANGES_JOB} failed with no failed step"
+    for step in steps:
         if not SETUP_STEPS.match(step):
             return f"keep: job {CHANGES_JOB} failed in the step {step!r}, which is not a setup step"
-    if not any(s.get("conclusion") == "failure" for s in jobs[0].get("steps", [])):
-        return f"keep: job {CHANGES_JOB} failed with no failed step"
     return None
 
 
@@ -118,11 +127,17 @@ def decide(reply: dict[str, Any], run: object = None) -> str:
     failed = [job for job in reply.get("jobs", []) if job.get("conclusion") == "failure"]
     if not failed:
         return "keep: no failed job"
+    setup_shard = any(
+        str(job.get("name")).startswith(SUITE_JOB + " ") and (steps := failed_steps(job)) and all(SETUP_STEPS.match(n) for n in steps)
+        for job in failed
+    )
     for job in failed:
-        steps = [str(s.get("name", "")) for s in job.get("steps", []) if s.get("conclusion") == "failure"]
+        steps = failed_steps(job)
         if not steps:
             return f"keep: job {job.get('name')} failed with no failed step"
         for name in steps:
+            if setup_shard and job.get("name") == SUITE_JOB and name.startswith(SUITE_STEP):
+                continue  # the merge job failed only because a shard it needs failed in a setup step (no report to merge)
             if CHANGES_STEP.match(name):
                 if (why := changes_verdict(reply)) is not None:
                     return why

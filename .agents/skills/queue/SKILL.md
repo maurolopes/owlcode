@@ -7,7 +7,7 @@ description: List everything that waits on the owner (every team of AGENTS.md "T
 
 This skill reads and prints. It moves no issue, adds no label and merges nothing: the owner acts on each row. The rules it
 reads the rows with are agents/README.md "Who moves an issue" (who acts on each case), "The guards" (the code owner's
-files and the label `owner-approved`) and "The record" (the issue is the record). It changes no file of the repository,
+files, the guarded files and the label `owner-approved`) and "The record" (the issue is the record). It changes no file of the repository,
 so it needs no worktree.
 
 Reach Linear with `.github/linear.py` (the key in the environment, never in a file) or with the harness's own Linear
@@ -74,7 +74,7 @@ A table with no row is left out. In each table, one row per pull request or issu
 | The implementer's comment on the pull request with the patch of a file under `.github/workflows/` that the app cannot push (agents/implementer-cases.md "A workflow patch") | A workflow file to change (the file, quoted) | Read the patch and add the label `apply-workflow-patch`: its workflow pushes the patch to the branch and marks the pull request ready (AGENTS.md "The guards") |
 | The implementer's comment on the issue that a second ready mark also started no review (agents/implementer-cases.md "A ready mark that starts no review") | No review runs on the pull request | Look at the Actions tab first: the review watchdog may have started it. When no review runs, start it by hand with the round left empty, `gh workflow run claude-code-review.yml -R REPO -f pr=N`, then move the issue back to In Review. Never a third ready mark and never `round=1` |
 | The implementer's question on the issue (agents/implementer.md "Asking the owner") | The implementer's question | Answer on the issue, then move it to Todo or Backlog (or Canceled) |
-| A `Question:` issue with no pull request | The question in its title | Answer on the issue. A question that blocks a work issue: move it to Done, and the work issue starts after it. Else: work moves it to Todo with a size and a work title, no work to Canceled |
+| The issue's section "Decision" (an issue in Decide with no pull request) | The question of the section | Answer on the issue with a line `The owner's call, DATE: ...`, then move it to Todo, Backlog or Canceled. An issue in Todo with no such line goes back to Decide and gets no run |
 | Nothing that fits | "not clear": name the newest comment | Read the pull request and the issue |
 
 An issue in Decide or Escalated whose pull request merged or closed is not a row: say under the table that its state is stale.

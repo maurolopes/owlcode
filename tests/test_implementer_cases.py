@@ -15,6 +15,8 @@ LIMIT = 20_000  # the common path stays under 20 kB (OWL-138 "Done when")
 
 # The old brief's sentences that the move changed on purpose, each with the reason.
 REWRITTEN = {
+    'When the new issue needs a choice that the owner has not made, file it with no open choice in its text, and file a `Question:` issue that blocks it, as agents/planner.md "The issue" (State) says: the owner then moves the work issue to Todo with no search for a decision.':
+        'OWL-127: the choice is the new issue\'s section "Decision", and the issue goes to Decide (DECISIONS.md "Two states wait on the owner")',
     "When it failed in attempt 1 with no job (`gh api repos/OWNER/REPO/actions/runs/ID/jobs --jq .total_count` prints 0) and ended less than 25 minutes ago, the review watchdog's rerun can come: when `gates-retry` failed at startup too (as on 2026-11-09), the watchdog's pass every 15 minutes reruns such a run 5 minutes or more after its end.":
         "OWL-133: the watchdog also starts on the end of a gates or review run, so its pass is no longer every 15 minutes",
     'It carries `restart`: remove the label before anything else (`unlabel KEY restart`).':
@@ -63,6 +65,14 @@ REWRITTEN = {
     'Then mark the pull request ready again (`gh pr ready N`), and check the mark as "When you are done" step 6 says: that mark, not a push, starts round 2.':
         'step 6 of "The round in order" says it: "that mark, not a push, starts the next round"',
     '6. `gh pr ready N`, then check within 2 minutes that a review run started ("When you are done" step 6).': "as above",
+    'When the change needs a file that `.github/CODEOWNERS` names, or touches AGENTS.md\'s section "Autonomous runs" or a `## ` heading (agents/README.md "The guards" lists them), the owner must review it.':
+        "OWL-130: CODEOWNERS names only the owner's files; AGENTS.md's section is a guarded change",
+    "Push it with the rest, as the other change of the fast lane's rule 4 (`limits.toml`): the pull request goes through its review, then waits for the owner's merge or the label `owner-approved`, whatever the issue's Area.":
+        "OWL-130: an owner's limit in limits.toml is a guarded change, which the guard check decides",
+    'When the pull request changes a code owner\'s file, that approve sends the issue back to Escalated with the label `escalated` and the owner merges it, as for the first approve (agents/README.md "The guards").':
+        "OWL-130: a guarded file whose guard check did not pass waits too",
+    "Then read the check `verdict` of the head (`gh pr checks N`): when it passes already, the owner's rerun came before your run, and the issue is in Approved, merged, or in Escalated for a code owner's file without the owner's label (the owner merges it); do nothing more and stop.":
+        "OWL-130: as above, a guarded file whose guard check did not pass",
 }
 
 
