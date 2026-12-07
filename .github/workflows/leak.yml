@@ -58,7 +58,7 @@ jobs:
           LEAK_PATTERNS_FILE: ${{ runner.temp }}/leak-patterns.txt
           BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
-          { cd head && git -c core.quotePath=false ls-files; printf '%s\n' "$BRANCH"; } | /usr/bin/python3 -I main/.github/leak_guard.py stdin > "$RUNNER_TEMP/out" \
+          { cd head && git -c core.quotePath=false ls-files && printf '%s\n' "$BRANCH"; } | /usr/bin/python3 -I main/.github/leak_guard.py stdin > "$RUNNER_TEMP/out" \
             || { echo "paths and branch: $(tail -n 1 "$RUNNER_TEMP/out")"; exit 1; }
       - name: Each commit message of the pull request
         env:

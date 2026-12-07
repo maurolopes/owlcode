@@ -942,14 +942,14 @@ def test_a_second_review_of_a_head_posted_since_the_run_started_is_found(tmp_pat
         run, calls, _ = run_job(tmp_path / case, "posted", [("pulls/7/reviews", "\n".join(json.dumps(r) for r in reviews), 0)], None,
                                 {"GITHUB_OUTPUT": str(out), "STARTED": "2026-11-25T13:46:00Z", "HEAD": "abc123", "CHECK": "99"})
         assert run.returncode == 0, run.stderr
-        ended.extend(c for c in calls if "check-runs/99" in c and "conclusion=neutral" in c)
+        ended.extend(c for c in calls if "check-runs/99" in c and "conclusion=failure" in c)
         return out.read_text()
 
     def review(at: str, head: str = "abc123", state: str = "CHANGES_REQUESTED") -> dict:
         return {"user": {"login": "maurolopes-reviewer[bot]"}, "commit_id": head, "submitted_at": at, "state": state}
 
     assert posted("two", [review("2026-11-25T13:50:00Z"), review("2026-11-25T13:52:00Z", state="APPROVED")]) == "second=true\n"
-    assert len(ended) == 1, "a second review ends this run's check as neutral"
+    assert len(ended) == 1, "a second review ends this run's check as failure: GitHub counts a neutral required check as passed (OWL-99)"
     # OWL-49: a run with an inline comment posts its verdict and a COMMENTED review; that is one verdict, not two
     assert posted("verdict-and-inline", [review("2026-11-25T13:50:00Z"), review("2026-11-25T13:50:05Z", state="COMMENTED")]) == "second=false\n"
     assert posted("one", [review("2026-11-25T13:50:00Z")]) == "second=false\n"
