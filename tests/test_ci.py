@@ -1882,14 +1882,14 @@ def test_a_rerun_merges_a_guarded_file_only_on_its_guard_check(tmp_path: Path):
     assert run.returncode != 0 and MERGE not in calls, "a failed read of the reviews merges nothing"
     # an owner's file and a guarded file that waits: one comment with the owner's files, then the guard check's words
     both = ("pulls/7/files", "".join(json.dumps({"filename": name, "status": "modified", "patch": "+a"}) + "\n"
-                                     for name in (".github/verdict.py", "tools/start.py")), 0)
+                                     for name in (".github/verdict.py", ".workflow/start.py")), 0)
     keeps = FAKE_LINEAR + 'if sys.argv[1] == "comment":\n    open(os.path.join(os.environ["FAKE"], "said.md"), "w").write(open(sys.argv[-1]).read())\n'
     run, calls = rerun_merge(tmp_path / "both", [open_, both, reviews("unsure"), ("issues/7/events", "", 0)],
                              files={**listed, ".github/linear.py": keeps})
     assert run.returncode == 0 and MERGE not in calls and ADD_LABEL in calls, run.stdout + run.stderr
     said = (tmp_path / "both" / "fake" / "said.md").read_text()
-    assert "changes a file of CODEOWNERS" in said and "- .github/verdict.py" in said and "- tools/start.py" not in said
-    assert said.rstrip().endswith("Its guard check did not pass for these files: tools/start.py (unsure: the input is not checked).")
+    assert "changes a file of CODEOWNERS" in said and "- .github/verdict.py" in said and "- .workflow/start.py" not in said
+    assert said.rstrip().endswith("Its guard check did not pass for these files: .workflow/start.py (unsure: the input is not checked).")
 
 
 def test_each_app_token_that_runs_a_commits_graphql_query_has_contents():

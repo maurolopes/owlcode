@@ -96,9 +96,9 @@ model and the effort are the orchestrator's settings, never part of a rule.
   implementer's app cannot push a workflow change at all, on purpose: a run that needs a file under `.github/workflows/`
   does the rest, writes that file's change as a patch in one comment on its pull request, moves its issue to Escalated,
   and then ends its turn; the owner's label `apply-workflow-patch` applies the patch and marks the pull request ready, and the review that this mark starts reaches a
-  session through the orchestrator (agents/implementer.md step 6, the owner's call, 2026-11-16). The workflow's prose
-  (`agents/README.md`, `implementer.md`, `planner.md`) and DECISIONS.md merge on the verdict; the review
-  reads main's copies of its rules, never the branch's.
+  session through the orchestrator (agents/implementer-cases.md "A workflow patch", the owner's call, 2026-11-16). The
+  workflow's prose (`agents/README.md`, `implementer.md`, `implementer-cases.md`, `planner.md`) and DECISIONS.md are in
+  neither list and merge on the verdict; the review reads main's copies of its rules, never the branch's.
 - **No production.** An autonomous run never deploys, never reaches a product's server, and never reads the owner's
   password manager or a production secret. A key that the product's own rules name for a measurement on invented data
   is not a production secret: a run uses it only for what those rules ask.

@@ -7,7 +7,7 @@ description: List everything that waits on the owner (every team of AGENTS.md "T
 
 This skill reads and prints. It moves no issue, adds no label and merges nothing: the owner acts on each row. The rules it
 reads the rows with are agents/README.md "Who moves an issue" (who acts on each case), "The guards" (the code owner's
-files and the label `owner-approved`) and "The record" (the issue is the record). It changes no file of the repository,
+files, the guarded files and the label `owner-approved`) and "The record" (the issue is the record). It changes no file of the repository,
 so it needs no worktree.
 
 Reach Linear with `.github/linear.py` (the key in the environment, never in a file) or with the harness's own Linear

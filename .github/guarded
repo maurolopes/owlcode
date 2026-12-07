@@ -6,12 +6,12 @@
 # `guards` says `weakens: no` for each such file (agents/reviewer.md "A guarded file"); else its issue waits in Escalated
 # for the owner's merge or the label `owner-approved`. AGENTS.md's section "Autonomous runs" and its `## ` headings, and an
 # owner's key of limits.toml, are guarded too: .github/verdict.py holds that (`section_owned`, `limits_owned`).
-# The workflow's prose (agents/README.md, implementer.md, implementer-cases.md, planner.md) and DECISIONS.md check nothing
-# and run nowhere, so they merge on the verdict: the lines with no second word take them out of their folder. A skill's other files check
-# nothing either; its SKILL.md is guarded: its frontmatter can grant tools or declare hooks in the owner's session. A new
-# file in agents/ is guarded until a line here says otherwise. `orchestrator/deploy/` and `.workflow/agent_user.py` run
-# only when the owner runs them, so the owner checks them then: the launcher `.workflow/approved_run.py` shows what changed
-# since the owner's last yes.
+# The workflow's prose (agents/README.md, implementer.md, implementer-cases.md, planner.md) and DECISIONS.md check
+# nothing and run nowhere, so they merge on the verdict: the lines with no second word take them out of their folder. A
+# skill's other files check nothing either; its SKILL.md is guarded: its frontmatter can grant tools or declare hooks in
+# the owner's session. A new file in agents/ is guarded until a line here says otherwise. `orchestrator/deploy/` and
+# `.workflow/agent_user.py` run only when the owner runs them, so the owner checks them then: the launcher
+# `.workflow/approved_run.py` shows what changed since the owner's last yes.
 /.github/              guarded
 /.githooks/            guarded
 /.workflow/            guarded
