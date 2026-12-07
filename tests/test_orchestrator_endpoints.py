@@ -524,4 +524,26 @@ def test_the_check_compares_each_product_s_daemon_with_the_app(tmp_path: Path) -
     assert orch.check_daemon_versions(cfgs, lambda e: "0.17.4", lambda: "") == [], "an unreadable app gives no line"
     assert orch.check_daemon_versions(cfgs, lambda e: "0.19.1", lambda: "0.9.2") == [
         (orch.OK, "ABC: Paseo daemon 0.19.1, the app 0.9.2"), (orch.OK, "XYZ: Paseo daemon 0.19.1, the app 0.9.2")]
-    assert orch.check_daemon_versions(orch.team_configs(config(tmp_path, host="herdr")), lambda e: "1.0.0", lambda: "1.0.0") == []
+    herdr = config(tmp_path, f'paseo_host = "{HOST_A}"\nagent_user = "acme-abc"\n', host="herdr")
+    assert orch.check_daemon_versions(orch.team_configs(herdr), lambda e: "1.0.0", lambda: "1.0.0") == [], "herdr has no Paseo daemon"
+
+
+def test_the_version_probes_call_paseo(tmp_path: Path) -> None:
+    calls: list[tuple[list[str], Any]] = []
+
+    def run(argv: Any, env: Any = None) -> Any:
+        calls.append((list(argv), env))
+        return orch.subprocess.CompletedProcess(argv, answer["code"], answer["out"], "")
+    answer: dict[str, Any] = {"code": 0, "out": '{"localDaemon": "running", "daemonVersion": "0.17.4"}'}
+    endpoint = orch.Endpoint(host=HOST_A, password_item="abc-pw")
+    assert orch.ask_daemon_version(endpoint, run, lambda item: "secret") == "0.17.4"
+    assert calls[0] == (["paseo", "--host", HOST_A, "daemon", "status", "--json"], {orch.PASSWORD_VARIABLE: "secret"})
+    answer["out"] = '{"localDaemon": "stopped"}'
+    assert orch.ask_daemon_version(endpoint, run, lambda item: "secret") == ""
+    answer["code"] = 1
+    with pytest.raises(RuntimeError):
+        orch.ask_daemon_version(endpoint, run, lambda item: "secret")
+    answer.update(code=0, out="0.19.1\n")
+    assert orch.ask_app_version(run) == "0.19.1\n" and calls[-1][0] == ["paseo", "--version"]
+    answer["code"] = 1
+    assert orch.ask_app_version(run) == ""
