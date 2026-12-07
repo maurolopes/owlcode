@@ -547,3 +547,18 @@ def test_the_version_probes_call_paseo(tmp_path: Path) -> None:
     assert orch.ask_app_version(run) == "0.19.1\n" and calls[-1][0] == ["paseo", "--version"]
     answer["code"] = 1
     assert orch.ask_app_version(run) == ""
+
+
+def test_run_check_prints_the_daemon_version_lines(tmp_path: Path) -> None:
+    lines: list[str] = []
+    ok: Callable[[], object] = lambda: None  # noqa: E731 (a one-line stub)
+    versions = {HOST_A: "0.17.4", HOST_B: "0.19.1"}
+    probes = orch.Probes(environ={"LINEAR_API_KEY": "x"}, linear=ok, github=ok, log=lambda: "", sessions=lambda: [],
+                         installed=lambda: (None, []), state=lambda: None, run_started=lambda key: None,
+                         paseo_profile=lambda: ("claude",), paseo_endpoint=ok_probe,
+                         paseo_daemon_version=lambda e: versions[e.host], paseo_app_version=lambda: "0.19.1")
+    extra = XYZ.replace('run_cwd = "~/product-two"', f'run_cwd = "/Users/acme-xyz/product-two"\nagent_user = "acme-xyz"\npaseo_host = "{HOST_B}"')
+    orch.run_check(config(tmp_path, f'paseo_host = "{HOST_A}"\nagent_user = "acme-abc"\n', extra), probes, lines.append)
+    assert ("WARN ABC: Paseo daemon 0.17.4 is older than the app 0.19.1: when it runs no agent, run sudo -iu acme-abc paseo "
+            "daemon stop, then sudo -iu acme-abc /usr/bin/python3 -I agent_user.py paseo-daemon") in lines
+    assert "ok   XYZ: Paseo daemon 0.19.1, the app 0.19.1" in lines
