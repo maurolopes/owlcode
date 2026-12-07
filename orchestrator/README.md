@@ -337,7 +337,9 @@ Until the last step the service halts the starts, and `owlcode check` and the ha
 1. The service's session: `owlcode unlock` (`launchctl asuser UID`, then `security unlock-keychain`). It is skipped when the
    lock probe, run in that session, finds the keychain unlocked.
 2. For each product whose `agent_user` is its own user: `sudo -iu USER /usr/bin/python3 -I agent_user.py paseo-daemon`, which
-   asks for that user's keychain at a hidden prompt. It is skipped when the lock probe finds that keychain unlocked.
+   asks for that user's keychain at a hidden prompt. It is skipped only when the lock probe finds that keychain unlocked and
+   `paseo daemon status --json`, run as that user, says `localDaemon` is `running` (OWL-145: `paseo-daemon` unlocks the
+   keychain and can then fail, for example with no Tailscale address, so an unlocked keychain alone is not "done").
 3. The service user's keychain in the owner's own session: `sudo -u USER -H security unlock-keychain KEYCHAIN`. It is skipped
    when the lock probe finds it unlocked.
 4. `owlcode check`. `owlcode up` prints only its FAIL and `wait` lines, or `ok   the loop is up: N products, M runs can start`

@@ -973,6 +973,23 @@ def test_a_fix_start_keeps_to_max_runs(tmp_path: Path) -> None:
     assert runner.fix_waits == {}
 
 
+def test_fix_waits_with_no_working_session_hold_no_slot_and_start_up_to_max_runs(tmp_path: Path) -> None:
+    """OWL-145 (R1-1 of PR 69): after a host restart ended every session, `max_runs + 1` fix waits with no working session do not
+    count each other's slots for ever: `max_runs` of them start in one round, and the last waits for a slot that a started session
+    frees (the started sessions hold the slots; the waits of the others hold none)."""
+    runner, _host, writes, clock = runner_of(tmp_path, max_runs=2)
+    clock.now = T0 + 7200
+    keys = ("ABC-6", "ABC-7", "ABC-8")
+    issues = [waiting_issue(key=k) for k in keys]
+    prs = [pr(6, "abc-6-w", reviews=ASKED), pr(7, "abc-7-x", reviews=ASKED), pr(8, "abc-8-y", reviews=ASKED)]
+    assert runner.held(issues, prs, set()) == {}  # no session works: no wait holds a slot
+    lines = runner.fix_round(issues, prs, dry=False)
+    assert lines == ["started a fix session for ABC-6 (claude-sonnet-5-5, medium)", "started a fix session for ABC-7 (claude-sonnet-5-5, medium)"]
+    assert runner.fix_waits == {"ABC-8": orch.SLOT_WAIT} and not [w for w in writes.done if w[0] == "move"]  # a slot is all that ABC-8 lacks: no escalation
+    clock.now += 600  # the two started sessions end: their slots free
+    assert runner.fix_round([waiting_issue(key="ABC-8")], [prs[2]], dry=False) == ["started a fix session for ABC-8 (claude-sonnet-5-5, medium)"]
+
+
 def marks(at: float | None, seen: list[int] | None = None) -> Any:
     """`left_draft` of a fake: the time of the pull request's last ready mark, and the numbers it was asked for."""
     def read(number: int) -> float | None:
@@ -8109,9 +8126,11 @@ def test_the_key_is_optional_one_line_and_checked_and_tested(tmp_path: Path) -> 
 
 def test_the_halt_banner_names_owlcode_up_for_a_cause_that_a_restart_of_the_mac_leaves() -> None:
     """OWL-139: a locked keychain or a daemon that did not start is cleared by `owlcode up`; another cause is not."""
-    for cause in ("the agent's keychain is locked", "Paseo daemon not started on pi: Tailscale is not connected"):
+    for cause in ("paseo start failed for ABC-1 (claude): credential failure", "Paseo daemon not started on pi: exit 1",
+                  "cells on pi only: Paseo daemon not started on pi: exit 2"):  # the texts that the orchestrator writes
         assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}: run owlcode up"]
-    cause = "Paseo daemon not started on claude: a key is not in the Keychain"  # an unlock does not add a key
-    assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}"]
+    for cause in ("Paseo daemon not started on claude: a key is not in the Keychain",  # an unlock does not add a key
+                  "Paseo daemon not started on pi: Tailscale is not connected"):  # `up` does not connect Tailscale
+        assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}"]
     assert orch.halt_banner({"halted": "model not found"}) == ["halted: model not found"]
     assert orch.halt_banner({}) == []

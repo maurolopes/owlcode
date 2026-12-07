@@ -2657,6 +2657,10 @@ class UpFake(CheckFake):
         if list(cmd)[:4] == ["sudo", "-n", "launchctl", "asuser"]:  # the lock probe in the service's own session
             self.calls.append(list(cmd))
             return subprocess.CompletedProcess(cmd, installer.LOCKED if self.over.get("service_locked") else 0, "", "")
+        if list(cmd)[-3:] == ["daemon", "status", "--json"]:  # the done test of a project's daemon step (OWL-145)
+            self.calls.append(list(cmd))
+            stopped = cmd[3] in self.over.get("daemon_stopped", ())  # sudo -n -u USER -H ...
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"localDaemon": "stopped" if stopped else "running"}), "")
         return super().__call__(cmd, **kw)
 
     def tty(self, cmd: Sequence[str]) -> int:
@@ -2664,7 +2668,9 @@ class UpFake(CheckFake):
         self.said.append("typed " + cmd[-1] if cmd[-1].endswith("paseo-daemon") else "typed " + " ".join(cmd[:3]))
         code = self.over.get("tty_code", {}).get(cmd[-1], 0)
         if code == 0 and cmd[-1].endswith("paseo-daemon"):
-            self.over["locked"].remove(cmd[2])
+            if cmd[2] in self.over["locked"]:
+                self.over["locked"].remove(cmd[2])
+            self.over["daemon_stopped"] = [u for u in self.over.get("daemon_stopped", ()) if u != cmd[2]]
         if code == 0 and cmd[-2:-1] == ["unlock-keychain"] and cmd[1] == "-u" and cmd[2] in self.over["locked"]:
             self.over["locked"].remove(cmd[2])
         return code
@@ -2708,8 +2714,8 @@ def test_up_skips_each_step_that_is_done_with_one_ok_line_and_types_nothing(tmp_
     code, said, err = fake.up(tmp_path)
     assert code == 0, err
     assert fake.typed == []
-    assert said == ["ok   the keychain of agents is unlocked in the service's session", "ok   the keychain of acme-abc is unlocked",
-                    "ok   the keychain of acme-def is unlocked", "ok   the keychain of agents is unlocked in your session",
+    assert said == ["ok   the keychain of agents is unlocked in the service's session", "ok   the Paseo daemon of acme-abc runs, and its keychain is unlocked",
+                    "ok   the Paseo daemon of acme-def runs, and its keychain is unlocked", "ok   the keychain of agents is unlocked in your session",
                     "ok   the loop is up: 2 products, 3 runs can start"]
 
 
@@ -2717,7 +2723,22 @@ def test_up_does_only_the_steps_that_are_not_done(tmp_path: Path) -> None:
     fake = UpFake(locked=("acme-def",))
     code, said, _ = fake.up(tmp_path)
     assert code == 0 and [c[2] for c in fake.typed] == ["acme-def"]
-    assert "ok   the keychain of acme-abc is unlocked" in said and "The keychain of acme-def:" in said
+    assert "ok   the Paseo daemon of acme-abc runs, and its keychain is unlocked" in said and "The keychain of acme-def:" in said
+
+
+def test_up_starts_the_daemon_of_a_user_whose_keychain_is_unlocked_but_whose_daemon_does_not_run(tmp_path: Path) -> None:
+    """OWL-145: `paseo-daemon` unlocks the keychain and can then fail (`NO_TAILNET`): the next `up` must not skip the daemon."""
+    fake = UpFake(daemon_stopped=("acme-abc",))
+    code, said, err = fake.up(tmp_path)
+    assert code == 0, err
+    assert [c[2] for c in fake.typed] == ["acme-abc"] and fake.typed[0][-1] == "paseo-daemon"
+    assert "The Paseo daemon of acme-abc does not run (its keychain is unlocked):" in said
+    assert "ok   the Paseo daemon of acme-def runs, and its keychain is unlocked" in said
+
+
+def test_up_counts_a_daemon_status_that_cannot_be_read_as_not_done(tmp_path: Path) -> None:
+    assert installer.daemon_runs(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", ""), "acme-abc", "/Users/acme-abc") is False
+    assert installer.daemon_runs(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "not json", ""), "acme-abc", "/Users/acme-abc") is False
 
 
 def test_up_stops_at_a_failed_step_with_its_own_line_and_runs_no_later_step(tmp_path: Path) -> None:
