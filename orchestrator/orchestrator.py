@@ -2007,7 +2007,7 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
 
 # A halt whose cause an unlock or a daemon start clears: after a restart of the Mac the step is `owlcode up`. The causes
 # that the orchestrator writes for a locked keychain: `credential failure` (`Halt.stop`: a start that failed on a keychain
-# error) and `Paseo daemon not started on NAME: exit N` (`daemon_step`: `paseo-daemon` failed with no hint, which a locked
+# error; it also covers a key that the host refuses, which `owlcode up` does not clear: a known imprecision) and `Paseo daemon not started on NAME: exit N` (`daemon_step`: `paseo-daemon` failed with no hint, which a locked
 # keychain gives). `Tailscale is not connected` is no such cause (`owlcode up` does not connect Tailscale), and a key that is
 # missing from the keychain is none either (OWL-145).
 HALT_AFTER_RESTART = re.compile(r"credential failure|Paseo daemon not started on .*: exit \d+", re.IGNORECASE)

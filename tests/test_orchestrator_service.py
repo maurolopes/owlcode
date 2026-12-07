@@ -2739,6 +2739,8 @@ def test_up_starts_the_daemon_of_a_user_whose_keychain_is_unlocked_but_whose_dae
 def test_up_counts_a_daemon_status_that_cannot_be_read_as_not_done(tmp_path: Path) -> None:
     assert installer.daemon_runs(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", ""), "acme-abc", "/Users/acme-abc") is False
     assert installer.daemon_runs(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "not json", ""), "acme-abc", "/Users/acme-abc") is False
+    assert installer.daemon_runs(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "sudo: a password is required"), "acme-abc", "/Users/acme-abc") is False
+    assert installer.daemon_runs(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "[]", ""), "acme-abc", "/Users/acme-abc") is False
 
 
 def test_up_stops_at_a_failed_step_with_its_own_line_and_runs_no_later_step(tmp_path: Path) -> None:
