@@ -5561,6 +5561,8 @@ class Probes:
     visibility: Callable[[str], str] = lambda _: "private"  # a repository's visibility, `gh api repos/OWNER/NAME --jq .visibility`
     app_repos: Callable[[], Sequence[str]] = lambda: ()  # the repositories of the service's app installation (OWNER/NAME)
     paseo_endpoint: Callable[[Endpoint], None] = lambda _: None  # a cheap call to a session endpoint's daemon; raises with its error
+    paseo_daemon_version: Callable[[Endpoint], str] = lambda _: ""  # the version of a session endpoint's daemon; raises with its error
+    paseo_app_version: Callable[[], str] = lambda: ""  # the version of the Paseo app's CLI that the orchestrator's user runs
 
 
 def check_endpoints(cfgs: Sequence[Config], probe: Callable[[Endpoint], None]) -> list[Line]:
@@ -5583,6 +5585,60 @@ def check_endpoints(cfgs: Sequence[Config], probe: Callable[[Endpoint], None]) -
         lines.append((OK, f"{c.team}: Paseo at {c.endpoint.name()} answers") if error is None
                      else (FAIL, f"{c.team}: Paseo at {c.endpoint.name()}: {error}"))
     return lines
+
+
+PASEO_VERSION = re.compile(r"\d+\.\d+\.\d+")
+
+
+def version_key(text: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in text.split("."))
+
+
+def check_daemon_versions(cfgs: Sequence[Config], daemon: Callable[[Endpoint], str], app: Callable[[], str]) -> list[Line]:
+    """On Paseo, one line for each product that has its own user and its own daemon (`agent_user`, `paseo_host`): the
+    daemon's version against the app's. An app update puts new code on disk, and the daemon runs the old code until it
+    starts again. The WARN names the restart that the README gives (OWL-115). A version that cannot be read gives no line:
+    `check_endpoints` already reports a daemon that does not answer."""
+    mine = [c for c in cfgs if c.agent_user and c.agent_user != c.service_user and c.endpoint.host]
+    if not mine or cfgs[0].session_host != "paseo":
+        return []
+    try:
+        found = PASEO_VERSION.search(app())
+        app_v = found.group(0) if found else ""
+    except Exception:
+        app_v = ""
+    if not app_v:
+        return []
+    lines: list[Line] = []
+    for c in mine:
+        try:
+            found = PASEO_VERSION.search(daemon(c.endpoint))
+        except Exception:
+            continue
+        if not found:
+            continue
+        daemon_v = found.group(0)
+        if version_key(daemon_v) < version_key(app_v):
+            lines.append((WARN, f"{c.team}: Paseo daemon {daemon_v} is older than the app {app_v}: when it runs no agent, run "
+                                f"sudo -iu {c.agent_user} paseo daemon stop, then sudo -iu {c.agent_user} /usr/bin/python3 -I "
+                                "agent_user.py paseo-daemon"))
+        else:
+            lines.append((OK, f"{c.team}: Paseo daemon {daemon_v}, the app {app_v}"))
+    return lines
+
+
+def ask_daemon_version(endpoint: Endpoint, run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo,
+                       password: Callable[[str], str] = keychain_password) -> str:
+    """`paseo [--host HOST] daemon status --json`: the daemon's `daemonVersion`; it raises when the call or its answer fails."""
+    done = PaseoHost(run, endpoint=endpoint, password=password).call("daemon", "status", "--json")
+    if done.returncode != 0:
+        raise RuntimeError(f"paseo exited {done.returncode}")
+    return str(json.loads(done.stdout).get("daemonVersion") or "")
+
+
+def ask_app_version(run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo) -> str:
+    done = run(["paseo", "--version"])
+    return done.stdout or "" if done.returncode == 0 else ""
 
 
 def ask_endpoint(endpoint: Endpoint, run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo,
@@ -5609,6 +5665,7 @@ def run_check(cfg: Config, probes: Probes, emit: Callable[[str], None] = print) 
     lines.append(check_token(cfg))
     lines += preflight(cfg, probes.profile_key, probes.model, probes.paseo_profile, probes.cell_key)
     lines += check_endpoints(team_configs(cfg), probes.paseo_endpoint)
+    lines += check_daemon_versions(team_configs(cfg), probes.paseo_daemon_version, probes.paseo_app_version)
     if cfg.harness == "pi":
         try:
             current = probes.provider()
@@ -5770,6 +5827,7 @@ def real_probes(cfg: Config) -> Probes:
                   paseo_profile=lambda: read_paseo_profile(Path.home()),
                   home_copy=lambda: read_home_copy(Path.home(), agent_wrapper()), visibility=visibility,
                   app_repos=installation, paseo_endpoint=ask_endpoint,
+                  paseo_daemon_version=ask_daemon_version, paseo_app_version=ask_app_version,
                   provider=lambda: run_quiet(["/usr/bin/python3", "-I", str(agent_wrapper()), "provider-check",
                                                  "--profile", cfg.inference_profile]).returncode == 0)
 
