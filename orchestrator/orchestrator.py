@@ -2005,16 +2005,16 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     return lines
 
 
-# A halt whose cause an unlock or a daemon start clears: after a restart of the Mac the step is `owlcode up`. The causes
-# that the orchestrator writes for a locked keychain: `credential failure` (`Halt.stop`: a start that failed on a keychain
-# error; it also covers a key that the host refuses, which `owlcode up` does not clear: a known imprecision) and `Paseo daemon not started on NAME: exit N` (`daemon_step`: `paseo-daemon` failed with no hint, which a locked
-# keychain gives). `Tailscale is not connected` is no such cause (`owlcode up` does not connect Tailscale), and a key that is
-# missing from the keychain is none either (OWL-145).
-HALT_AFTER_RESTART = re.compile(r"credential failure|Paseo daemon not started on .*: exit \d+", re.IGNORECASE)
+# A halt whose cause an unlock clears: after a restart of the Mac the step is `owlcode up`. The cause that the orchestrator
+# writes for a start that failed on a keychain error is `credential failure` (`Halt.stop`; it also covers a key that the host
+# refuses, which `owlcode up` does not clear: a known imprecision). `Paseo daemon not started on NAME: exit N` is no such cause:
+# `daemon_step` drives the service's own daemon, which `owlcode up` does not start. `Tailscale is not connected` is none (`up`
+# does not connect Tailscale), and a key missing from the keychain is none either (OWL-145).
+HALT_AFTER_RESTART = re.compile(r"credential failure", re.IGNORECASE)
 
 
 def halt_banner(plan: Mapping[str, Any]) -> list[str]:
-    """The banner line of a halt. A cause that a restart of the Mac leaves (a start that failed on a locked keychain, a daemon that exited) names
+    """The banner line of a halt. A cause that a restart of the Mac leaves (a start that failed on a locked keychain) names
     `owlcode up` as the step (OWL-139)."""
     if not plan.get("halted"):
         return []
