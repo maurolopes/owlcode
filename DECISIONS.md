@@ -126,8 +126,8 @@ say so and ask the owner first.
   the owner's action** (2026-11-24). The rule takes effect in this repository in three steps, since one pull request
   was too large (the owner's comment on OWL-1, 2026-12-06: split over about 400 lines). OWL-1 brings Decide and the
   label `decide` for started work: a run's question, a `needs-decision` verdict and a round past the last go there.
-  OWL-127 brings the section "Decision" for a new issue; until then a new issue's choice stays a `Question:` issue, as
-  agents/planner.md "The issue" says. OWL-128 renames Escalated to Merge; until then the state is named Escalated and
+  OWL-127 brings the section "Decision" for a new issue, in place of the `Question:` issue (agents/planner.md "The
+  issue", State). OWL-128 renames Escalated to Merge; until then the state is named Escalated and
   its label `escalated`. The rule:
   - One feature is one issue. Its open choice is a section "Decision" in that issue: the question, the options, what
     each costs and a recommendation. This reverses the rule of 2026-11-23 that put each choice in a second issue,

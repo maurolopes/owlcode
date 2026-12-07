@@ -22,6 +22,8 @@ The argument is the owner's idea, in a few words or a paragraph. If there is non
 6. When the idea is unclear in a way that changes the split (who it is for, what done looks like), ask the owner once
    in the session, with your recommendation, before you write anything. Ask every other open choice in the session
    too, before you file: the options, what each costs and your recommendation. Write each answer into the issue as
-   `The owner's call, DATE: ...`. No issue leaves this skill with an open choice, and "Needs the owner" names no
-   choice "before the merge" (planner.md "Before you write" step 3, "The issue"; the owner's call, 2026-11-23).
+   `The owner's call, DATE: ...`. A choice that the owner leaves open goes into the issue's section "Decision", and
+   the issue goes to Decide, never to Triage (`create` files such a text in Decide by itself). "Needs the owner" names
+   no choice "before the merge" (planner.md "Before you write" step 3, "The issue", State; DECISIONS.md "Two states
+   wait on the owner").
 7. End with the report that planner.md asks for, as a short list, with each issue's link.

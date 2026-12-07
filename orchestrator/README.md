@@ -317,6 +317,18 @@ and the plan's row `yours` lists the key with `no session claimed it after 2 sta
 again. The owner moves the issue out of Todo and back, which starts the count again. A setup failure is no try: its start line
 stays on the issue, and the count skips it (a restart of the service forgets that skip).
 
+**An open choice gets no run** (OWL-127). An issue in Todo that could start, whose text has a section "Decision" (a heading
+`Decision`) and no answer, gets no start: the round moves it back to Decide and writes one comment, so no session makes a
+worktree for it (DECISIONS.md "Two states wait on the owner"). An answer is a line in that section, or a comment, that
+starts with `The owner's call` or `Decider's answer` (`decision_open`; `.github/triage.py` reads the same). The comment:
+
+```
+No answer to the section Decision: the issue goes back to Decide and no run starts. Answer it with a line `The owner's call, DATE: ...` on the issue, then move the issue to Todo.
+```
+
+A dry run prints `would move KEY to Decide: its section Decision has no answer` and writes nothing. A failed write is tried
+again in the next round.
+
 **Retired config keys.** A change that retires a config key (the code refuses it, or the example drops it) adds it to `RETIRED` in
 `deploy/install.py` (a key or a whole table; a retired value goes into `RENAMED`), and the refusal's message names
 `owlcode install` as the fix. The install then removes the key from root's config, shows the edit with the new keys as one diff and

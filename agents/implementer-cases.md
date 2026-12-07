@@ -38,13 +38,22 @@ implement what it says on the same branch and pull request ("Before you change a
 or `escalated` from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
 you now. The next review is round 1 again, and the review workflow also removes both labels at the start of a round.
 
+## An open Decision
+
+An issue in Todo with a section "Decision" and no answer (no line that starts with `The owner's call` or `Decider's
+answer`, in that section or in a comment: agents/planner.md "The issue", State) is a choice not made. Before the claim
+and before a worktree, move it back to Decide (`state KEY Decide`) with one comment, `No answer to the section
+Decision: back to Decide.`, and stop. The orchestrator does the same before it starts a run (orchestrator/README.md "An
+open choice gets no run"), so this case is for a start by hand.
+
 ## A new issue that waits
 
 When the new issue's work needs the change of your branch (code that
 main gets only at your merge), add `--blocked-by KEY` (your issue): its run then starts after your merge, not on a
-main without the change. When the new issue needs a choice that the owner has not made, file it with no open
-choice in its text, and file a `Question:` issue that blocks it, as agents/planner.md "The issue" (State) says:
-the owner then moves the work issue to Todo with no search for a decision.
+main without the change. When the new issue needs a choice that the owner has not made, put the choice in its
+section "Decision" (the question, the options, what each costs and a recommendation) and file it in Decide, as
+agents/planner.md "The issue" (State) says: `linear.py create` files such a text in Decide by itself. It is no fast-lane
+issue: the owner, or the decider, answers it and moves it to Todo.
 
 ## What the owner sees
 

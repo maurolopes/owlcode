@@ -17,6 +17,8 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
                                      [--priority urgent|high|medium|low] [--size XS|S|M|L] [--assignee me|NAME]
                                      [--related KEY]... [--blocks KEY]... [--blocked-by KEY]... [--project NAME]
                                                                a new issue, in Triage unless --state names another state;
+                                                               a text with a section "Decision" and no answer goes to
+                                                               Decide, and refuses another --state;
                                                                --assignee: `me` is the key's user (the owner: agents/README.md
                                                                "Setting up a product"), else a name, display name or email;
                                                                --related, --blocks and --blocked-by link it to the
@@ -583,7 +585,13 @@ class Linear:
         assignee, linked as related to the issues `related` names, as a blocker of the ones `blocks` names and as blocked
         by the ones `blocked_by` names, in the project named `project`; its identifier and url. Every name and key is checked before the issue exists, so a typo files nothing. Every link
         is tried; when some fail after the issue exists, the failure names the issue and each missing link, so a run
-        links them instead of filing the issue again."""
+        links them instead of filing the issue again. A text with a section "Decision" and no answer (`triage.decision_open`)
+        goes to Decide, and another state named for it files nothing (agents/planner.md "The issue", State)."""
+        if load_triage().decision_open({"description": body}):
+            if state is not None and state != DECIDE:
+                raise Failed(f"the text has a section Decision with no answer: such an issue is filed in {DECIDE}, "
+                             f"not in {state} (agents/planner.md \"The issue\", State)")
+            state = DECIDE
         team = self.team(team_key)
         issue_input: dict[str, Any] = {"teamId": team["id"], "title": title, "description": body}
         if assignee:
@@ -1022,7 +1030,7 @@ def parser() -> argparse.ArgumentParser:
     comment = sub.add_parser("comment", help="add a comment to the issue")
     comment.add_argument("key")
     comment.add_argument("--body-file", required=True, type=Path)
-    create = sub.add_parser("create", help="a new issue, in Triage unless --state says otherwise")
+    create = sub.add_parser("create", help="a new issue, in Triage unless --state says otherwise (an open section Decision: Decide)")
     create.add_argument("team")
     create.add_argument("--title", required=True)
     create.add_argument("--body-file", required=True, type=Path)

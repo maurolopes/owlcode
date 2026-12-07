@@ -146,14 +146,13 @@ agents/README.md "Follow-ups" has the rules; what you do with them:
   the verdict's `issue`.
 - A follow-up finding whose fix needs a choice that the owner has not made (a product, design, cost or security
   choice that nothing records) is no line of the collecting issue (agents/README.md "Follow-ups"). With the
-  approve, file it as its own work issue, with no open choice in its text: `python3 .github/linear.py create TEAM
-  --title TITLE --body-file FILE --label follow-up --label AREA --priority PRIORITY --size SIZE`, with `--state Todo
-  --label fast-lane` when it passes the fast lane's test (agents/README.md "The fast lane"). The file's first line
-  is `From: PR #N, round R, <head commit>, depth D`, then the finding with its id, path and line. Then file the
-  question that blocks it: `python3 .github/linear.py create TEAM --title "Question: ..." --body-file FILE --label AREA
-  --priority PRIORITY --state Escalated --assignee me --blocks WORK-KEY`, with the options, what each costs, and your
-  recommendation. In the verdict the finding has `follow_up: true` and counts in the five. Name both keys in the
-  review's follow-up list; when no line went to the collecting issue, the verdict's `issue` is the work issue's key.
+  approve, file it as its own issue in Decide: `python3 .github/linear.py create TEAM --title TITLE --body-file FILE
+  --label follow-up --label AREA --priority PRIORITY --size SIZE` (a text with an open section "Decision" goes to
+  Decide by itself). The file's first line is `From: PR #N, round R, <head commit>, depth D`, then the finding with
+  its id, path and line, then the section `## Decision` with the question, the options, what each costs, and your
+  recommendation (agents/planner.md "The issue", State). In the verdict the finding has `follow_up: true` and counts in
+  the five. Name its key in the review's follow-up list; when no line went to the collecting issue, the verdict's
+  `issue` is that issue's key.
 - With a `request-changes`, file nothing: the findings stay in the review. The exception is a pull request that merged or
   closed while you reviewed ("The verdict", the issue's step): it can no longer change, so put the lines into the
   collecting issue as for an approve, with every finding of the review, and mark each blocking or `fix_now` line as such (`- [ ] R1-2

@@ -26,7 +26,12 @@ URL = re.compile(r"https?://\S+")
 LINEAR_LINK = re.compile(r"linear\.app/[^/\s]+/issue/([A-Za-z]{2,7}-\d{1,6})(?![0-9])")
 HANDS_OFF = "hands-off"
 FAST_LANE = "fast-lane"
-QUESTION = "Question:"
+QUESTION = "Question:"  # the title of an older issue that only held the owner's choice: no diff (before OWL-127)
+# The section "Decision" of an issue with an open choice (agents/planner.md "The issue", State), and the first words of a
+# line that answers it, in the section or in a comment: the owner's (`The owner's call, DATE: ...`) or the decider's
+# (`Decider's answer, DATE: ...`, agents/decider.md). orchestrator.py holds the same three (a test keeps them equal).
+DECISION = re.compile(r"^#+\s*Decision\s*$", re.IGNORECASE)
+ANSWERS = ("The owner's call", "Decider's answer")
 FAST_SIZES = ("XS", "S")
 STALE_PUSH = timedelta(hours=24)
 # A path of a file in an issue's text: folders and a name with an extension (`app/store.py`, `.github/triage.py`,
@@ -120,6 +125,36 @@ def needs_owner(issue: Mapping[str, Any]) -> str:
     return "" if bare.casefold() in EMPTY_NEEDS else text
 
 
+def decision(issue: Mapping[str, Any]) -> str | None:
+    """The text of the issue's section "Decision" (the lines under a heading `Decision`, up to the next heading), or None
+    when the issue has no such section."""
+    held: list[str] | None = None
+    for line in lines(issue):
+        bare = line.strip()
+        if held is None:
+            if DECISION.match(bare):
+                held = []
+        elif HEADING.match(bare):
+            break
+        else:
+            held.append(bare)
+    return None if held is None else "\n".join(held).strip()
+
+
+def answer_line(text: str) -> bool:
+    """A line of the text starts with an answer's first words (a bullet and bold before them count)."""
+    return any(line.strip().lstrip("-*•> ").startswith(ANSWERS) for line in text.splitlines())
+
+
+def decision_open(issue: Mapping[str, Any]) -> bool:
+    """The issue has a section "Decision" and no answer: no line in that section and no comment that starts with the
+    owner's or the decider's answer (`ANSWERS`)."""
+    found = decision(issue)
+    if found is None or answer_line(found):
+        return False
+    return not any(answer_line(str(c.get("body") or "")) for c in issue.get("comments") or [])
+
+
 def paths(issue: Mapping[str, Any], documents: bool = False) -> list[str]:
     """The paths of files that the issue's title and text name, each once, in order. The documents are left out unless
     `documents` is true."""
@@ -129,7 +164,8 @@ def paths(issue: Mapping[str, Any], documents: bool = False) -> list[str]:
 
 
 def makes_pull_request(issue: Mapping[str, Any]) -> bool:
-    """The owner's own work (`hands-off`) and a `Question:` issue have no diff (agents/planner.md "The issue")."""
+    """The owner's own work (`hands-off`) has no diff (agents/planner.md "The issue"), and neither has an older `Question:`
+    issue (before OWL-127 a new issue's choice was such an issue; now it is the issue's section "Decision")."""
     return HANDS_OFF not in issue.get("labels", []) and not str(issue.get("title") or "").startswith(QUESTION)
 
 
@@ -305,7 +341,7 @@ def linked(issue: Mapping[str, Any]) -> set[str]:
 
 
 def related_missing(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
-    """Issues that can run (`ACTIVE`, not `hands-off`, not a `Question:`) whose texts name a file in common (`paths`: no
+    """Issues that can run (`ACTIVE`, not `hands-off`, not an older `Question:`) whose texts name a file in common (`paths`: no
     document), with no link between them. The orchestrator runs two issues apart only by a blocked-by or related link and
     by the Area: it reads no path. One case for each issue with the newer issues it shares a file with, so a group of N
     issues gives N - 1 cases, not a case for each pair."""
@@ -351,6 +387,15 @@ def todo_large(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
             if issue.get("size") == "L" and makes_pull_request(issue)]
 
 
+def decision_unanswered(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
+    """An issue in Triage or Todo with a section "Decision" and no answer: it belongs in Decide (DECISIONS.md "Two states
+    wait on the owner"), and a run that the orchestrator starts on it in Todo only moves it back there."""
+    return [case(issue, "a section Decision with no answer: move it to Decide, or write the answer (`The owner's call, "
+                        "DATE: ...`)")
+            for issue in sorted((i for i in issues if i.get("state") in ("Triage", "Todo")), key=number)
+            if decision_open(issue)]
+
+
 def hands_off_stale(issues: Iterable[Mapping[str, Any]], mise_tasks: Collection[str] | None,
                     owlcode_commands: Collection[str] | None) -> list[Case]:
     """An open issue with `hands-off` whose text or comments name `mise run TASK` with a TASK that `mise_tasks` lacks, or
@@ -382,6 +427,7 @@ CHECKS: dict[str, str] = {
     "related_missing": "two issues that can run and name a file in common (no document), with no link between them",
     "wrong_team": "in a product, an issue in Triage or Todo that names a file of the loop (with the team's repository only)",
     "todo_large": "an issue in Todo of size L",
+    "decision_unanswered": "an issue in Triage or Todo with a section Decision and no answer to it",
     "hands_off_stale": "an open `hands-off` issue that names a `mise run` task or an `owlcode` command that does not exist (reads only the `mise.toml` and `bin/owlcode` of the checkout that runs it: a team of another repository gets no case, and a checkout with no `bin/owlcode` gets no `owlcode` case)",
 }
 
@@ -407,6 +453,7 @@ def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any
         "related_missing": related_missing(issues),
         "wrong_team": wrong_team(issues, loop_file),
         "todo_large": todo_large(issues),
+        "decision_unanswered": decision_unanswered(issues),
         "hands_off_stale": hands_off_stale(issues, mise_tasks, owlcode_commands),
     }
     return {"read": {"open_issues": len(issues), "open_pull_requests": len(pulls), "at": now.isoformat(timespec="seconds")},

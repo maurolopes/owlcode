@@ -190,8 +190,8 @@ and the closes of a host that is no longer `session_host`.
 Triage, Backlog (parked: work that waits for a condition, or an open blocker; a condition gets a measurable `Take it when:` line, and with no trigger the owner gives one or cancels the issue; an open blocker is named by its link: `planner.md` "The issue"; a flake issue that the hunt cannot make fail again is parked this way, never canceled: "A flake that did not repeat" below), Todo, In Progress,
 In Review, Escalated, Approved, Done (merged), Canceled (the owner dropped the issue), Decide, and Linear's own Duplicate.
 Decide and Escalated wait on the owner (DECISIONS.md "Two states wait on the owner"): Decide holds an issue with an open
-choice (a run's question, a `needs-decision` verdict, a pull request still blocked after the last round), Escalated an
-action of the owner on a pull request. Only
+choice (a new issue's section "Decision", a run's question, a `needs-decision` verdict, a pull request still blocked
+after the last round), Escalated an action of the owner on a pull request. Only
 the owner moves an issue from Triage to Todo or to Backlog, and from Backlog to Todo (in a triage, the owner's answer in
 the session is the move: `planner.md` "The triage"), and only the owner answers an issue in Decide or Escalated, but for one case: the decider answers an issue in Decide
 whose choice passes the three tests of `decider.md` and is on no item of its list. The owner
@@ -210,7 +210,8 @@ the claim right after it show as one move to In Progress. So no agent moves an i
 Progress, except the reviewer through its request-changes: a new such move would count as an answer. The review workflow's move to Approved on the owner's label `owner-approved` is the owner's
 answer, which the workflow carries to Linear ("The guards"), and so is the owner's rerun of failed gates on an approved head that `verdict-rerun` carries (move to Approved; the workflow takes the label `escalated` off): it starts the review rounds again, as any answer
 does. A rerun that `gates-retry` started (a setup failure or a `web` job with only flaky tests, once, attempt 1 only) is carried the same way when it passes, and it also starts the rounds again. An agent creates
-an issue in Todo only in the fast lane ("The fast lane"); every other issue it creates starts in Triage. The implementer
+an issue in Todo only in the fast lane ("The fast lane"), and in Decide when it holds an open choice (its section
+"Decision": `planner.md` "The issue", State); every other issue it creates starts in Triage. The implementer
 never takes an issue from Backlog. Labels: `follow-up` (an issue the reviewer filed from a pull request's non-blocking findings: "Follow-ups"), `fast-lane` (an
 issue an agent created in Todo: "The fast lane"), `hands-off` (the owner works on it:
 no agent touches it, except that the implementer may add one comment with the live steps of its own pull request and relate the two issues, nothing else: "When you are done" step 5 of agents/implementer.md; the owner's own work, such as an account, a sign-up, a secret or data on the server, is assigned to
@@ -226,19 +227,21 @@ of any Area that needs a file under `.github/workflows/` says so under "Needs th
 rubric of planner.md "The issue"; the orchestrator chooses a run's model and effort level by them; an implementer
 adds a missing one before its first push, never removes one: implementer-cases.md "Harder than its labels"). A task the
 implementer found on the way carries its Area label, and `fast-lane` when it took the fast lane: its first line says
-`Found in ABC-12` (a product's run that files in the loop's team writes `From: a product's run, DATE` instead: planner.md "The issue"). A work issue never holds an open choice (the owner's call, 2026-11-23): the planner asks
-the owner in the session before it files (planner.md "Before you write" step 3), and an agent with no person there
-(work found on the way, a follow-up, a flake) files a `Question:` issue that blocks the work issue (planner.md "The
-issue", State). So the owner moves any issue from Triage to Todo without a search for a decision in its text. A follow-up carries `follow-up` and the Area label of the pull request's issue. A pull request carries its issue's Area
+`Found in ABC-12` (a product's run that files in the loop's team writes `From: a product's run, DATE` instead: planner.md "The issue"). An issue in Triage never holds an open choice (DECISIONS.md "Two states wait on
+the owner"): the planner asks the owner in the session before it files (planner.md "Before you write" step 3), and a
+choice still open, also one that an agent with no person there meets (work found on the way, a follow-up, a flake),
+is the issue's section "Decision", and the issue goes to Decide (planner.md "The issue", State). One feature is one
+issue: no second issue holds its choice. So the owner moves any issue from Triage to Todo without a search for a
+decision in its text. A follow-up carries `follow-up` and the Area label of the pull request's issue. A pull request carries its issue's Area
 label on GitHub too (the same seven names): the owner sends a fix to the session of its Area, and GitHub shows no Area
 otherwise (`gh pr list --label frontend`). Every issue that
 becomes a pull request also has a priority and a size (Linear's estimate, T-shirt: XS, S, M; L means split), set by the
 agent that creates it. Moving it out of Triage is the owner's check of both; a fast-lane issue's are checked by the
-fast lane's test (XS or S). After that, no agent changes them (the one exception is the size of a `Question:` issue, set on the owner's answer). A question that
-only the owner can answer, with no work for an implementer yet, is an issue titled `Question: ...` in Escalated, assigned
-to the owner. When it waits in front of a work issue, it blocks that issue: the orchestrator starts no issue with an open
-blocker, and the owner's answer closes it (Done). When the owner answers it with work, the session sets the size and the title that names the work that the owner accepts, with the
-harness's Linear connection, before it moves the issue to Todo (`planner.md` "The triage", step 5). A larger feature is a Linear project whose description is its specification (`planner.md`).
+fast lane's test (XS or S). After that, no agent changes them (the one exception is the size that the owner accepts
+with the answer to a section "Decision", which the session sets with the harness's Linear connection before the move to
+Todo: `planner.md` "The triage", step 5). The answer is a line that starts with `The owner's call, DATE:` or `Decider's
+answer, DATE:`, in the section or in a comment; an issue in Todo whose section has no such line goes back to Decide and
+gets no run (orchestrator/README.md "An open choice gets no run"). A larger feature is a Linear project whose description is its specification (`planner.md`).
 
 On GitHub, the label `escalated` marks each open pull request whose issue is in Escalated, and the label `decide` each
 one whose issue is in Decide (the same names as the states). The owner's filters for the pull requests that wait on them
@@ -277,6 +280,8 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 |---|---|---|---|
 | Triage | Todo | The owner | The owner accepts the issue |
 | (new) | Todo | The implementer or the reviewer | It creates an issue that passes the fast lane's test, with the label `fast-lane` ("The fast lane") |
+| (new) | Decide | The agent that files it | The issue holds an open choice in its section "Decision" (`planner.md` "The issue", State; `linear.py create` files it there) |
+| Todo | Decide | The orchestrator, or the implementer of a start by hand | The issue's section "Decision" has no answer: one comment, and no run (orchestrator/README.md "An open choice gets no run") |
 | Todo | Canceled | The owner | The owner drops an issue before it starts, a fast-lane issue included |
 | Triage | Backlog | The owner | The owner parks the issue: it waits for a condition or for an open blocker |
 | Backlog | Todo | The owner | The condition holds, or the last blocker closed |
@@ -467,15 +472,13 @@ These rules bound them at both ends.
   follow-up. Anything else is not written: a finding that nobody acts on is read by nobody (the owner's call,
   2026-10-28). That bucket also hid misjudgements: on 2026-10-28 two round-2 findings went there as "wording" while each
   one said that a document was wrong, which passes the floor.
-- **A finding that needs the owner's choice gets its own issue and a `Question:` blocker** (the owner's call,
-  2026-11-23: a work issue never holds an open choice). Its fix needs a product, design, cost or security
-  choice that nothing records, so it is no line of the collecting issue: one open blocker there would hold the other
-  findings. With the approve, the reviewer files it as its own work issue, as any other follow-up: in Triage, or in
-  Todo with `fast-lane` when it passes the fast lane's test ("The fast lane"). It has `follow-up`, the Area label,
-  a priority and a size, its first line the review's `From:` line, and no open choice in its text. Then it files a
-  `Question:` issue that blocks it, in Escalated and assigned to the owner (planner.md "The issue", State;
-  reviewer.md "Follow-ups"). The owner answers on the question and moves it to Done. A work issue in Triage leaves it
-  by the owner's move as any other; in Todo or not, the orchestrator starts it only after the question is closed.
+- **A finding that needs the owner's choice gets its own issue in Decide** (DECISIONS.md "Two states wait on the
+  owner"). Its fix needs a product, design, cost or security choice that nothing records, so it is no line of the
+  collecting issue: one open choice there would hold the other findings. With the approve, the reviewer files it as its
+  own issue, with `follow-up`, the Area label, a priority and a size, its first line the review's `From:` line, and
+  the choice in its section "Decision" (planner.md "The issue", State; reviewer.md "Follow-ups"). It goes to Decide,
+  never to the fast lane. The owner, or the decider, answers on the issue and moves it to Todo, and it then starts as
+  any other follow-up.
 - **The floor.** A finding becomes a line of the follow-up only when a person would schedule it: a test that is missing,
   a behaviour that is wrong where nothing reaches it yet, a rule a document should hold and does not, a cost that grows
   with use. A wording preference, a name, a comment or a structure the reviewer would write differently is not written.
