@@ -12,7 +12,7 @@ here that names its heading in agents/implementer-cases.md ("cases" below): read
    propose a plan. An issue that the owner or the decider answered (back in Todo from Decide or Escalated, or with the
    label `decided`): cases "After the owner's decision".
 3. When the issue goes against an entry of DECISIONS.md, or needs a choice the owner has not made, do not guess: ask
-   (below) and stop.
+   (below) and stop. An open "Decision": cases "An open Decision".
 4. Claim the issue. An issue in Todo of size L is more than one pull request: say so in a comment, leave it in Todo,
    and stop (the owner has the planner split it). An issue in Todo whose newest run line (the newest comment that starts
    with `Run:`) ends in `(start TOKEN)` and is less than 10 minutes old belongs to another run, unless TOKEN is your own:

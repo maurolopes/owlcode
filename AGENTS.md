@@ -121,8 +121,8 @@ rules are there). The skills read this table. A product's own AGENTS.md holds it
   in its environment (an Actions secret, the agents' keychain), or the session signs in to the service itself (Linear's
   MCP server).
 - **Every issue an agent creates has its one Area label and a size when it is created**, in a session with the owner
-  too: the size as agents/planner.md "The issue" defines it, and a priority. The owner's own work (`hands-off`) and a
-  `Question:` issue have no diff and get no size.
+  too: the size as agents/planner.md "The issue" defines it, and a priority. The owner's own work (`hands-off`) has no diff and
+  gets no size.
 - **What the owner types or reads is shown before the merge**: an issue that changes a config key, a command's output
   or a message the owner reads gives the exact lines in its "Done when", and its pull request pastes the real ones
   (agents/planner.md "The issue", agents/implementer.md step 4).
@@ -156,8 +156,9 @@ model and the effort are the orchestrator's settings, never part of a rule.
   the loop's files links nothing: it waits in Backlog with a trigger line, agents/README.md "Setting up a product"). Anything else is created with its
   first line `Found in KEY` (a product's run that files in the loop's team writes `From: a product's run, DATE` instead:
   agents/planner.md "The issue") and its one Area label (`follow-up` is the reviewer's label: agents/README.md "Follow-ups").
-  A new issue never holds an open choice: the choice is a `Question:` issue in Escalated, assigned to the owner, that
-  blocks it (agents/planner.md "The issue", State; the owner's call, 2026-11-23).
+  A new issue with an open choice holds it in its section "Decision" (the question, the options, what each costs and
+  a recommendation) and goes to Decide, never to Triage (agents/planner.md "The issue", State; DECISIONS.md "Two states
+  wait on the owner"). A run in Todo whose section "Decision" has no answer moves the issue back to Decide and stops.
 - **The fast lane.** An issue an agent creates (work found on the way, or the reviewer's follow-up at any depth) goes to
   Todo with the label `fast-lane` when it passes the fast lane's test (agents/README.md "The fast lane", the owner's
   call, 2026-10-28). Every other issue an agent creates goes to Triage, and only the owner moves an issue out of Triage.

@@ -1264,6 +1264,37 @@ def no_claim_note(starts: int, error: str) -> str:
     return f"{NO_CLAIM}{starts} starts. {why} Run owlcode check, then move the issue to Todo again."
 
 
+# The section "Decision" of an issue with an open choice and the first words of its answer: .github/triage.py's DECISION
+# and ANSWERS (a test keeps them equal; DECISIONS.md "Two states wait on the owner")
+DECISION = re.compile(r"^#+\s*Decision\s*$", re.IGNORECASE)
+ANSWERS = ("The owner's call", "Decider's answer")
+HEADING = re.compile(r"^#+\s")
+UNDECIDED_NOTE = ("No answer to the section Decision: the issue goes back to Decide and no run starts. Answer it with a line "
+                  "`The owner's call, DATE: ...` on the issue, then move the issue to Todo.")
+
+
+def decision_open(issue: Mapping[str, Any]) -> bool:
+    """The issue's text has a section "Decision" (a heading `Decision`, up to the next heading) and no answer: no line in
+    that section and no comment that starts with `ANSWERS` (a bullet and bold before them count). .github/triage.py
+    `decision_open` reads the same."""
+    def answered(text: str) -> bool:
+        return any(line.strip().lstrip("-*•> ").startswith(ANSWERS) for line in text.splitlines())
+
+    held: list[str] | None = None
+    for line in str(issue.get("description") or "").splitlines():
+        bare = line.strip()
+        if held is None:
+            if DECISION.match(bare):
+                held = []
+        elif HEADING.match(bare):
+            break
+        else:
+            held.append(bare)
+    if held is None or answered("\n".join(held)):
+        return False
+    return not any(answered(str(c.get("body") or "")) for c in issue.get("comments") or [])
+
+
 DECIDER = "Decider:"  # the first word of a decider's claim line (agents/decider.md "Before you read" step 3)
 
 
@@ -1689,7 +1720,7 @@ OWNER_REASONS = (
 class Event:
     """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
     escalation_failed, no_claim, no_claim_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
-    would_start_decider, decider_line_failed, decider_read_failed or draft_read_failed. A start carries the run's model and effort level.
+    would_start_decider, decider_line_failed, decider_read_failed, draft_read_failed, undecided, would_decide or undecided_failed. A start carries the run's model and effort level.
     `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text."""
 
     kind: str
@@ -4404,6 +4435,10 @@ class Runner:
             for key in stuck:
                 lines += self.say_no_claim(next(i for i in issues if str(i["identifier"]) == key), counts[key])
         candidates = [i for i in issues if can_start(i, self.cfg) and str(i["identifier"]) not in recent | set(stuck)]
+        # An open choice gets no run: the issue goes back to Decide before a session makes its worktree.
+        undecided = [i for i in candidates if decision_open(i)]
+        lines += self.send_to_decide(undecided, dry)
+        candidates = [i for i in candidates if i not in undecided]
         for key in [k for k in self.todo_wake if k not in in_todo]:
             del self.todo_wake[key]
         # A follow-up waits for the merge of its pull request: main does not hold the change before it.
@@ -4678,6 +4713,32 @@ class Runner:
                     self.tries.pop(key, None)
                     self.discounted.pop(key, None)
         return max(len(starts) + (key in self.unwritten) - self.discounted.get(key, 0), self.tries.get(key, 0))
+
+    def send_to_decide(self, issues: Sequence[Mapping[str, Any]], dry: bool) -> list[Event]:
+        """Move each issue in Todo whose section "Decision" has no answer (`decision_open`) back to Decide, with one note
+        (`UNDECIDED_NOTE`): a run would only stop there (DECISIONS.md "Two states wait on the owner"). The note comes first
+        and the move last, so a failed write leaves the issue in Todo and the next round tries again; a note that is the
+        issue's newest comment already (its move failed) is not written twice. A dry round and a round with no writer
+        move nothing."""
+        events: list[Event] = []
+        for issue in issues:
+            key = str(issue["identifier"])
+            if dry or self.writes is None:
+                events.append(Event("would_decide", key, f"would move {key} to Decide: its section Decision has no answer"))
+                continue
+            comments = sorted(issue.get("comments") or [], key=lambda c: str(c.get("created") or ""))
+            try:
+                if not comments or str(comments[-1].get("body") or "") != UNDECIDED_NOTE:
+                    self.writes.comment(key, UNDECIDED_NOTE)
+                self.writes.move(key, self.cfg.decide)
+            except Exception as e:
+                events += self.failure("undecided", key, e, Event("undecided_failed", key,
+                                                                    f"the move of {key} to Decide, or its note, failed: {type(e).__name__}",
+                                                                    type(e).__name__))
+                continue
+            self.failed.pop(("undecided", key), None)
+            events.append(Event("undecided", key, f"moved {key} to Decide: its section Decision has no answer"))
+        return events
 
     def say_no_claim(self, issue: Mapping[str, Any], starts: int) -> list[Event]:
         """One note on an issue that its starts did not get claimed (`no_claim_note`): none when a note newer than its last start is

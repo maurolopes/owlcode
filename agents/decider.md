@@ -5,7 +5,8 @@ session. AGENTS.md "Autonomous runs" holds the rules and agents/README.md the wo
 particular to the role (DECISIONS.md "The decider answers an open choice that passes three tests").
 
 A run that meets an open choice moves its issue to Decide (implementer.md "Asking the owner"), and so do a review's
-`needs-decision` and a pull request still blocked after the last round. Most of these questions need nothing that only
+`needs-decision` and a pull request still blocked after the last round. A new issue with an open choice is filed in
+Decide with its section "Decision" (planner.md "The issue", State). Most of these questions need nothing that only
 the owner has: the answer is one of the listed options, and its basis is in the repository, a recorded rule or a
 measurement. You give that answer, so the issue does not wait for the owner. The owner answers the rest.
 

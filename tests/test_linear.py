@@ -31,7 +31,8 @@ ISSUE = {"id": "uuid-12", "identifier": "ABC-12", "title": "Hide stale postings"
          "state": {"name": "In Review", "type": "started"}, "team": {"id": "team-uuid", "key": "ABC"}, "labels": {"nodes": [{"name": "follow-up"}]}}
 STATES = [{"id": "s-triage", "name": "Triage", "type": "triage", "position": 0}, {"id": "s-todo", "name": "Todo", "type": "unstarted", "position": 1},
           {"id": "s-progress", "name": "In Progress", "type": "started", "position": 2}, {"id": "s-nd", "name": "Escalated", "type": "started", "position": 4},
-          {"id": "s-approved", "name": "Approved", "type": "started", "position": 5}]
+          {"id": "s-approved", "name": "Approved", "type": "started", "position": 5},
+          {"id": "s-decide", "name": "Decide", "type": "unstarted", "position": 1.5}]
 
 
 # a team before `setup`: the default states, one automation to change and one that is right, the triage inbox off
@@ -45,8 +46,7 @@ BARE = {"id": "team-uuid", "key": "ABC", "triageEnabled": False,
                                           {"id": "a-main", "event": "start", "state": {"id": "s-done", "name": "Done"}, "targetBranch": {"id": "b-main"}}]}}
 # the same team after it: every state, every automation as wanted, the inbox on
 READY = {"id": "team-uuid", "key": "ABC", "triageEnabled": True,
-         "states": {"nodes": [*STATES, {"id": "s-decide", "name": "Decide", "type": "unstarted", "position": 1.5},
-                              {"id": "s-review", "name": "In Review", "type": "started", "position": 3}, {"id": "s-done", "name": "Done", "type": "completed", "position": 6}]},
+         "states": {"nodes": [*STATES, {"id": "s-review", "name": "In Review", "type": "started", "position": 3}, {"id": "s-done", "name": "Done", "type": "completed", "position": 6}]},
          "gitAutomationStates": {"nodes": [{"id": "a-draft", "event": "draft", "state": {"id": "s-progress", "name": "In Progress"}, "targetBranch": None},
                                            {"id": "a-start", "event": "start", "state": {"id": "s-review", "name": "In Review"}, "targetBranch": None},
                                            {"id": "a-merge", "event": "merge", "state": {"id": "s-done", "name": "Done"}, "targetBranch": None}]}}
@@ -307,6 +307,25 @@ def test_create_files_a_fast_lane_issue_in_todo_with_its_area(tmp_path: Path, ca
     assert linear.run(argv, post=fake) == 0
     create = fake.calls[-1][1]["input"]
     assert create["stateId"] == "s-todo" and sorted(create["labelIds"]) == ["l-fe", "l-fl", "l-fu"]
+    capsys.readouterr()
+
+
+def test_create_files_an_open_decision_in_decide_and_refuses_another_state(tmp_path: Path, capsys):
+    """agents/planner.md "The issue", State: an issue with an open choice is filed in Decide with its section Decision."""
+    body = tmp_path / "d.md"
+    body.write_text("Found in ABC-12\n\n## Decision\n\nWhich limit? Option 1: 10 minutes. Option 2: 30.\n\n## Done when\n\n* A test.")
+    fake = Fake()
+    assert linear.run(["create", "ABC", "--title", "t", "--body-file", str(body)], post=fake) == 0
+    assert fake.calls[-1][1]["input"]["stateId"] == "s-decide"
+    for state in ("Todo", "Triage"):
+        fake = Fake()
+        assert linear.run(["create", "ABC", "--title", "t", "--body-file", str(body), "--state", state], post=fake) == 1
+        assert f"such an issue is filed in Decide, not in {state}" in capsys.readouterr().err
+        assert "Create" not in [name for name, _ in fake.calls]
+    body.write_text(body.read_text().replace("30.", "30.\n\nThe owner's call, 2026-12-07: option 2."))
+    fake = Fake()
+    assert linear.run(["create", "ABC", "--title", "t", "--body-file", str(body), "--state", "Todo"], post=fake) == 0
+    assert fake.calls[-1][1]["input"]["stateId"] == "s-todo", "an answered choice is no open one"
     capsys.readouterr()
 
 

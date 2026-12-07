@@ -3033,6 +3033,59 @@ def test_the_second_miss_writes_one_note_with_the_last_error_line_and_no_third_s
     assert other.start_round(todo, [], dry=False) == ["ABC-635: no session claimed it after 2 starts: noted on the issue"]
 
 
+OPEN_CHOICE = "Found in ABC-1\n\n## Decision\n\nWhich limit? Option 1: 10 minutes. Option 2: 30.\n\n## Done when\n\n* A test."
+
+
+def test_an_open_decision_gets_no_start_and_goes_back_to_decide(tmp_path: Path) -> None:
+    runner, host, writes, _ = runner_of(tmp_path)
+    todo = [issue("ABC-7", description=OPEN_CHOICE, area="docs")]
+    assert runner.start_round(todo, [], dry=True) == ["would move ABC-7 to Decide: its section Decision has no answer"]
+    assert not writes.done and not host.starts
+    assert runner.start_round(todo, [], dry=False) == ["moved ABC-7 to Decide: its section Decision has no answer"]
+    assert not host.starts, "no session, so no worktree"
+    assert writes.done == [("comment", "ABC-7", orch.UNDECIDED_NOTE), ("move", "ABC-7", "Decide")]
+
+
+def test_an_answered_decision_starts_and_a_failed_note_is_tried_again(tmp_path: Path) -> None:
+    runner, _, writes, _ = runner_of(tmp_path)
+    in_comment = dict(issue("ABC-7", description=OPEN_CHOICE, area="docs"),
+                      comments=[{"created": stamp(0), "body": "The owner's call, 2026-12-07: option 2."}])
+    in_text = issue("ABC-8", description=OPEN_CHOICE.replace("30.", "30.\n\n- **Decider's answer, 2026-12-07:** option 1."),
+                    area="backend")
+    assert runner.start_round([in_comment, in_text], [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium)",
+                                                                        "started ABC-8 (claude-sonnet-5-5, medium)"]
+    assert not [w for w in writes.done if w[0] == "move"]
+    other, other_host, other_writes, _ = runner_of(tmp_path)
+    other_writes.fail = True  # the comment fails, before the move: the issue stays in Todo
+    todo = [issue("ABC-9", description=OPEN_CHOICE, area="docs")]
+    assert other.start_round(todo, [], dry=False) == ["the move of ABC-9 to Decide, or its note, failed: RuntimeError"]
+    assert other.start_round(todo, [], dry=False) == [], "the same error is not printed again"
+    assert not other_writes.done
+    other_writes.fail = False
+    assert other.start_round(todo, [], dry=False) == ["moved ABC-9 to Decide: its section Decision has no answer"]
+    assert other_writes.done == [("comment", "ABC-9", orch.UNDECIDED_NOTE), ("move", "ABC-9", "Decide")]
+    assert not other_host.starts
+    # the note was written and the move failed: the next round moves it and writes no second note
+    noted = [dict(issue("ABC-10", description=OPEN_CHOICE, area="docs"),
+                  comments=[{"created": stamp(0), "body": orch.UNDECIDED_NOTE}])]
+    other_writes.done.clear()
+    assert other.start_round(noted, [], dry=False) == ["moved ABC-10 to Decide: its section Decision has no answer"]
+    assert other_writes.done == [("move", "ABC-10", "Decide")]
+
+
+def test_decision_reads_as_triage_py_reads_it() -> None:
+    spec = importlib.util.spec_from_file_location("triage_for_orchestrator", REAL_REPO / ".github" / "triage.py")
+    assert spec is not None and spec.loader is not None
+    triage = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = triage
+    spec.loader.exec_module(triage)
+    assert orch.DECISION.pattern == triage.DECISION.pattern and orch.ANSWERS == triage.ANSWERS
+    for text in (OPEN_CHOICE, OPEN_CHOICE.replace("30.", "30.\n\nThe owner's call, 2026-12-07: option 1."), "## Why\n\nNo choice.",
+                 OPEN_CHOICE.replace("## Done when", "## Done when\n\nThe owner's call, 2026-12-07: below the section")):
+        one = issue("ABC-1", description=text)
+        assert orch.decision_open(one) == triage.decision_open(dict(one, comments=[]))
+
+
 def test_an_error_line_holds_no_key_and_no_prompt() -> None:
     assert orch.error_line("a\nError: Not logged in\nplease do the task") == "Error: Not logged in"
     assert orch.error_line("error: bad key lin_api_0123456789abcdefghijklmnopqrstuv") == ""
