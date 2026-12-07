@@ -77,8 +77,9 @@ it may be one of these pull requests' reviews, and a second review would count a
 A review that failed. The review can fail in its job `review` with no verdict, as at the model's usage limit: on 2026-12-06
 two reviews did, the job `report` wrote a failed check `verdict`, and the pull request waited, since a rerun of the failed
 jobs does not run `report` and the steps above need a head with no check. So a head that has a failed check `verdict` (and
-no passed one) and no review of BOT with a verdict, whose latest review run failed with the job `review` failed, in
-any attempt, is a candidate when the pull request is ready, has no `escalated` or `decide` label and no review runs for it.
+no passed one) and no review of BOT with a verdict, whose latest review run failed with the job `review` not passed
+(failed, skipped because the job `start` failed, or absent after a startup failure), in any attempt, is a candidate when
+the pull request is ready, has no `escalated` or `decide` label and no review runs for it.
 The review is started again by `workflow_dispatch` with `pr` (`redispatch`), at most once in RETRY_EVERY (30 minutes) and
 at most MAX_TRIES (10) times per head: 5 hours, one usage-limit window. The count does not change the review's round: no
 verdict was posted. The tries have one comment, which the watchdog edits at each try: its marker holds the head, the count
@@ -295,7 +296,7 @@ def retries(pull: Mapping[str, Any], bot: str, head: str) -> tuple[int, datetime
 
 def retry_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: Mapping[str, Any], now: datetime, bot: str,
                  unknown: bool) -> str | None:
-    """`redispatch`, `review-miss` or None for a head whose review failed in its job `review` with no verdict ("A review
+    """`redispatch`, `review-miss` or None for a head whose latest review run failed with its job `review` not passed and no verdict ("A review
     that failed" in the module's docstring). The caller checked that the pull request is ready and no review run is busy."""
     head = str(pull.get("headRefOid") or "")
     done = verdict_conclusions(pull)
@@ -309,8 +310,10 @@ def retry_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: M
     found = jobs.get(str(run.get("id")))
     if not isinstance(found, Mapping):
         return None  # its jobs were not read: the next pass decides
+    # a failed run whose job `review` did not pass is a failed try: also when `start` failed (`review` skipped) or GitHub
+    # failed the run at startup (no job)
     if next((j.get("conclusion") for j in found.get("jobs") or [] if isinstance(j, Mapping) and j.get("name") == "review"),
-            None) not in FAILED:
+            None) == "success":
         return None
     count, last, _ = retries(pull, bot, head)
     if count >= MAX_TRIES:
@@ -482,10 +485,10 @@ TEXTS = {
                    "watchdog starts no more. Mark the pull request ready again, or run the workflow 'Claude Code Review' by hand.",
     "rerun-report": "The review of this head ({short}) gave its verdict, but its job report failed and wrote no check verdict, "
                     "so the review watchdog runs the failed jobs of run {run} again. The review itself does not run again.",
-    "redispatch": "The review of this head ({short}) failed in its job review and gave no verdict (a usage limit of the model "
+    "redispatch": "The review of this head ({short}) failed before it gave a verdict (its job review failed, or a job before it did; a usage limit of the model "
                   "can cause it), so the review watchdog started it again: try {tries} of 10. It starts no more after "
                   "try 10.",
-    "review-miss": "The review of this head ({short}) failed in its job review 10 times and gave no verdict, and the watchdog "
+    "review-miss": "The review of this head ({short}) failed 10 times without a verdict, and the watchdog "
                    "starts no more. Look at the failed runs of 'Claude Code Review', then run it by hand.",
     "report-miss": "The review of this head ({short}) gave its verdict, but no check verdict was written, and the watchdog "
                    "reruns nothing more. Rerun the failed jobs of the latest 'Claude Code Review' run of this pull request by hand.",

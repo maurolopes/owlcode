@@ -258,6 +258,19 @@ def test_a_review_that_failed_in_its_job_review_with_no_verdict_is_started_again
     assert pick(failed_head(comments=(retry(2, "2026-11-05T09:00:00+00:00"),), pushed=OLD)) == [(7, "redispatch")]
 
 
+def test_a_review_run_that_failed_before_its_job_review_counts_as_a_failed_try():
+    """PR 59 follow-up: a run that failed in `start` (`review` skipped) or at startup (no job) stopped the tries."""
+    failed = run(7, status="completed", conclusion="failure")
+    start_failed = {"total_count": 4, "jobs": [{"name": "start", "conclusion": "failure"}, {"name": "review", "conclusion": "skipped"},
+                                               {"name": "report", "conclusion": "skipped"}]}
+    no_jobs = {"total_count": 0, "jobs": []}
+    for read in (start_failed, no_jobs):
+        assert choose(failed_head(), runs=(failed,), jobs={"1": read}) == [(7, "redispatch")]
+        spent = failed_head(comments=(retry(10, "2026-11-05T09:00:00+00:00"),))
+        assert choose(spent, runs=(failed,), jobs={"1": read}) == [(7, "review-miss")]
+    assert choose(failed_head(), runs=(failed,), jobs={"1": jobs("report")}) == [], "only `report` failed: not a failed try"
+
+
 def test_a_failed_verdict_is_left_alone_when_the_review_gave_its_verdict_or_the_pull_request_waits_on_the_owner():
     failed = run(7, status="completed", conclusion="failure")
     review_failed = {"1": jobs("review", "report")}
