@@ -89,7 +89,9 @@ workflow waits for a run of the push first, then checks that a review started an
 step 6 of "When you are done" asks of any ready mark). When no review started, or the mark failed, its comment says so
 and gives the owner's step. The workflow's commit is then on the branch, and your local branch is behind it. Write one
 patch in one comment; a newer comment replaces it. Never add the label yourself. Then end your turn: "When you are
-done" step 7 says how the review that the owner's step starts reaches a session.
+done" step 7 says how the review that the owner's step starts reaches a session. When the pull request conflicts with main, GitHub
+starts no review for it: the comment on the pull request says so, and the review watchdog starts the workflow `branch-update`,
+which sends the pull request back to its session to merge main (OWL-160).
 
 So keep the logic out of the workflow file (a script has tests and your app can push it; a workflow file needs the
 owner): new or changed logic of a workflow goes into a script under `.github/`, and the workflow only calls it. A

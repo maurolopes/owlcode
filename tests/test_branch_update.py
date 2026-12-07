@@ -88,8 +88,7 @@ def test_a_queue_pull_request_that_github_has_not_computed_is_pending():
     assert update.choose(reply(pull(6, mergeable="UNKNOWN"), pull(4)), {4}) == "pending 6"
     assert update.choose(reply(pull(6, mergeable="UNKNOWN")), {6}) == "", "tried already"
     for left in (pull(1, mergeable="UNKNOWN", draft=True), pull(2, mergeable="UNKNOWN", auto=None),
-                 pull(3, mergeable="UNKNOWN", checks="FAILURE"), pull(5, mergeable="UNKNOWN", verdict=None),
-                 owners(8, mergeable="UNKNOWN", verdict="FAILURE")):
+                 pull(3, mergeable="UNKNOWN", checks="FAILURE"), owners(8, mergeable="UNKNOWN", verdict="FAILURE")):
         assert update.choose(reply(left)) == "", left["number"]
 
 
@@ -113,7 +112,7 @@ def test_a_pull_request_that_waits_for_the_owners_merge_is_updated_after_the_aut
 def test_a_needs_decision_and_an_unfinished_escalated_pull_request_are_left_out():
     """A needs-decision or a third round of before OWL-1 carries `escalated` too (now `decide`), with a failed `verdict` or
     none; a draft or failed gates are an implementer's round first."""
-    for left in (owners(3, verdict="FAILURE"), owners(3, verdict=None), owners(3, draft=True), owners(3, checks="FAILURE")):
+    for left in (owners(3, verdict="FAILURE"), owners(3, draft=True), owners(3, checks="FAILURE")):
         assert update.choose(reply(left)) == ""
 
 
@@ -133,8 +132,9 @@ def test_a_head_without_a_successful_verdict_never_takes_the_updates():
     stuck = pull(1, auto="2026-10-28T08:00:00Z", verdict=None)
     assert update.choose(reply(stuck, pull(2))) == f"update 2 {2:040d}"
     assert update.choose(reply(pull(1, auto="2026-10-28T08:00:00Z", verdict="FAILURE"), pull(2))) == f"update 2 {2:040d}"
-    assert update.choose(reply(pull(1, checks=None))) == "", "no check at all: no verdict"
-    assert update.choose(reply(pull(1, app="github-actions"))) == "", "a workflow job named verdict is not the reviewer's check"
+    assert update.choose(reply(pull(1, checks=None))) == f"update 1 {1:040d} lost", "no check at all: OWL-160's case, see below"
+    assert update.choose(reply(pull(1, app="github-actions"))) == f"update 1 {1:040d} lost", \
+        "a workflow job named verdict is not the reviewer's check"
     assert update.choose(reply(pull(1, app="maurolopes-reviewer"))) == f"update 1 {1:040d}", "a name GraphQL shows"
 
 
@@ -572,7 +572,7 @@ def test_the_stderr_of_a_call_reaches_the_log_so_a_failed_write_shows_its_reason
     (bin_ / "gh").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
     monkeypatch.setattr(update, "linear", lambda *a: update.Result(0, "", ""))
-    assert update.conflict("owner/repo", "7", "a" * 40, False, ENV) is False
+    assert update.conflict("owner/repo", "7", "a" * 40, "", ENV) is False
     seen = capsys.readouterr()
     assert "HTTP 403: rate limit" in seen.err and "::warning::PR #7: the comment on the conflict failed" in seen.out
 
@@ -594,3 +594,27 @@ def test_no_workflow_matches_a_run_by_its_name() -> None:
         assert "workflow_run.name" not in code, file.name
     head = UPDATE.read_text().split("\nname: ", 1)[0]
     assert "workflow_run.path" in head and "run-name" in head, "the top comment says why the path is used"
+
+
+def lost(number: int, **more) -> dict:
+    """A ready pull request that conflicts with main and whose head has no check at all: GitHub started no workflow for it."""
+    return pull(number, auto=None, **{"checks": None, "verdict": None, **more})
+
+
+def test_a_ready_pull_request_that_conflicts_and_has_no_verdict_is_sent_back_after_the_approved_ones():
+    """OWL-160: a conflict that came before the review leaves the head with no gates, no review and no `verdict`, so no
+    approved pull request holds its place in the queue and nothing else sees it."""
+    assert update.choose(reply(lost(4))) == f"update 4 {4:040d} lost"
+    assert update.choose(reply(lost(2), lost(4))) == f"update 2 {2:040d} lost", "the lowest number first"
+    assert update.choose(reply(lost(2), pull(9))) == f"update 9 {9:040d}", "an approved auto-merge goes first"
+    assert update.choose(reply(lost(2), owners(9))) == f"update 9 {9:040d} escalated", "then the owner's merges"
+    assert update.choose(reply(lost(2)), {2}) == "", "tried already"
+    assert update.choose(reply(lost(3, labels=("escalated",)))) == f"update 3 {3:040d} escalated", "the label goes off"
+    assert update.choose(reply(lost(2, mergeable="UNKNOWN"))) == "pending 2", "GitHub has not computed it yet"
+
+
+def test_a_pull_request_that_is_no_lost_case_is_left_alone():
+    ran = pull(6, auto=None, verdict="FAILURE")  # a review ran: its own rules apply
+    for left in (lost(1, draft=True), lost(2, behind=0), lost(3, labels=("decide",)), lost(4, checks="FAILURE"),
+                 lost(5) | {"headRef": None}, ran, lost(7) | {"isCrossRepository": True}):
+        assert update.choose(reply(left)) == "", left["number"]

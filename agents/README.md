@@ -93,7 +93,9 @@ loop's numbers ("What to measure"). A product can add its own skills.
    `branch-update` checks such a pull request for a conflict too (the label `escalated`, no auto-merge, a successful
    `verdict`), after the auto-merge ones, so the owner finds it ready to merge. A conflict on it goes back to its
    session as on any other approved pull request (the owner's call, 2026-11-23): one comment per head, the label
-   `escalated` off and the issue to In Progress, so the orchestrator wakes the session that opened the pull request. The
+   `escalated` off and the issue to In Progress, so the orchestrator wakes the session that opened the pull request. A ready
+   pull request with no check `verdict` at all whose head conflicts with main (GitHub starts no gates and no review for it)
+   is picked last, and takes the same path (OWL-160). The
    owner's merge is no new round. A merge of
    main into it is carried like any other; a real commit after its approve gets a new review as round 1, and
    that review's verdict moves the issue out of Escalated, as from In Review: an approve back
@@ -652,7 +654,10 @@ What keeps an agent from merging its own work, or from changing the rules that w
   `rerun-gates` waits once the same way for a `gates` run that failed with no job less than 5 minutes ago. It acts on a pull request that is not a draft, whose head has no check `verdict` and no queued or running
   review, 15 minutes or more after its last ready mark or push. When the owner approved that head on GitHub and the label
   `owner-approved` is not there, it comments once that the label is the owner's Approved here; it never adds the label.
-  A pull request with `escalated` and no such approve waits on the owner: nothing. Else it starts the review again by
+  A head that conflicts with main (`mergeable` is CONFLICTING) comes first: GitHub runs no workflow for it, so no review
+  can start. The watchdog comments once per head and starts the workflow `branch-update` by `workflow_dispatch`, which
+  sends the pull request back to its session (OWL-160); it writes no `approve-note` on such a head. A pull request with
+  `escalated` and no such approve waits on the owner: nothing. Else it starts the review again by
   `workflow_dispatch`, once per head, and says so in a comment; when that review leaves no check either, one comment for
   the owner, and no more starts. Each comment holds a marker for the head, which is the watchdog's only state. It runs
   main's code only, on the runner of `LOOP_WATCH_RUNNER` (bullet "The runners"), writes no check, and comments with the reviewer app's token (pull requests write,
