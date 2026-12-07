@@ -683,7 +683,8 @@ def test_a_run_of_an_outdated_head_is_never_rerun_after_a_sleep(monkeypatch, tmp
     """R1-1: the head B pushed during the sleep has a newer run in the same group: a rerun of A's run would cancel it."""
     old = gates_run(11, f"{7:040d}", ended="2026-11-05T11:50:00Z", number=7)
     new = gates_run(12, f"{8:040d}", ended=OLD, status="in_progress", conclusion=None, number=7)  # type: ignore[arg-type]
-    assert stalled((pull(7), pull(8)), old, new) == [], "head 7's run is outdated"
+    assert stalled((pull(7),), old, new) == [], "head 7's run is outdated: the pulls were read before head 8 was pushed"
+    assert stalled((pull(7), pull(8)), old, new) == [], "also when the pulls know both heads"
     assert stalled((pull(7),), old) == [11], "no newer run: it counts"
     other = gates_run(13, f"{9:040d}", ended=OLD, number=9)
     assert stalled((pull(7), pull(9)), old, other) == [11, 13], "another pull request's run does not count"

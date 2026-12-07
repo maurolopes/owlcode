@@ -384,19 +384,26 @@ def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[st
 def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime) -> list[int]:
     """The ids of the `gates` runs to check for a failure at startup ("Gates that never started" in the docstring)."""
     heads = {str(p.get("headRefOid")) for p in pulls if p.get("headRefOid")}
+    runs = [r for r in runs if r.get("event") == "pull_request"]
+
+    def numbers(run: Mapping[str, Any]) -> set[int]:  # the run's own list: its display_title is the pull request's title
+        return {int(p["number"]) for p in run.get("pull_requests") or [] if isinstance(p, Mapping) and "number" in p}
+
+    # a pull request's newest gates run, of any head, also one that `pulls` (read before a sleep) does not know: a head
+    # pushed since has its own run, and a rerun of an older head's run would cancel it (the same concurrency group)
+    newest: dict[int, int] = {}
+    for run in runs:
+        for number in numbers(run):
+            newest[number] = max(newest.get(number, 0), int(run.get("id") or 0))
     latest: dict[str, Mapping[str, Any]] = {}
     for run in runs:
         head = str(run.get("head_sha") or "")
-        if head in heads and run.get("event") == "pull_request" and int(run.get("id") or 0) > int(latest.get(head, {}).get("id") or 0):
+        if head in heads and int(run.get("id") or 0) > int(latest.get(head, {}).get("id") or 0):
             latest[head] = run
-    newest: dict[int, int] = {}  # a pull request's newest gates run: its head moved on when an older head's run is not it
-    for run in latest.values():
-        for number in run_numbers(run):
-            newest[number] = max(newest.get(number, 0), int(run.get("id") or 0))
     found = []
     for run in latest.values():
-        if any(newest[number] > int(run.get("id") or 0) for number in run_numbers(run)):
-            continue  # a newer head has its own run: a rerun of this one would cancel it (the same concurrency group)
+        if any(newest[number] > int(run.get("id") or 0) for number in numbers(run)):
+            continue
         ended = when(run.get("updated_at"))
         if (run.get("status") == DONE and run.get("conclusion") in FAILED and run.get("run_attempt") == 1
                 and ended is not None and now - ended >= RETRY_WAIT):
