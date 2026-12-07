@@ -236,7 +236,7 @@ def fake_gh(tmp_path: Path, draft: str = "true", **cfg: Any) -> dict[str, str]:
     (tmp_path / "cfg.json").write_text(json.dumps({"draft": draft} | cfg))
     return {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GH_LOG": str(tmp_path / "gh.log"), "GH_CFG": str(tmp_path / "cfg.json"),
             "PR": "7", "GITHUB_REPOSITORY": "o/r", "BRANCH": "feat", "READY_POLL_SECONDS": "0.01",
-            "READY_PUSH_WAIT_SECONDS": "0.05", "READY_CHECK_SECONDS": "0.05", "READY_MERGEABLE_SECONDS": "0.05"}
+            "READY_PUSH_WAIT_SECONDS": "0.05", "READY_CHECK_SECONDS": "0.05", "READY_MERGEABLE_SECONDS": "5"}
 
 
 def ready_run(tmp_path: Path, env: dict[str, str], applied: bool = True) -> tuple[str, str]:

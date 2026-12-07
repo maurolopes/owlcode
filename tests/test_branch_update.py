@@ -46,7 +46,7 @@ CHECKS = {"SUCCESS": [check_run("python", "SUCCESS", 10)], "FAILURE": [check_run
 
 def pull(number: int, behind: int = 1, auto: str | None = "2026-10-28T10:00:00Z", checks: str | None = "SUCCESS",
          draft: bool = False, verdict: str | None = "SUCCESS", app: str | None = None, mergeable: str | None = None,
-         labels: tuple[str, ...] = (), runs: list[dict] | None = None) -> dict:
+         labels: tuple[str, ...] = (), runs: list[dict] | None = None, said: tuple[str, ...] = ()) -> dict:
     """One pull request as the query reads it. GraphQL gives the reviewer app's check `app: null` (measured 2026-10-28).
     `runs` replaces the head's checks that `checks` names, and the verdict's when it holds one. `behind` names the pull
     requests that main does not merge into cleanly: 1 and more, GitHub's CONFLICTING; 0, MERGEABLE (`mergeable` says other)."""
@@ -56,7 +56,7 @@ def pull(number: int, behind: int = 1, auto: str | None = "2026-10-28T10:00:00Z"
     rollup = {"contexts": {"nodes": contexts}} if contexts else None
     return {"number": number, "isDraft": draft, "headRefOid": f"{number:040d}", "mergeable": mergeable or ("CONFLICTING" if behind else "MERGEABLE"),
             "autoMergeRequest": {"enabledAt": auto} if auto else None,
-            "headRef": {"name": f"branch-{number}"}, "labels": {"nodes": [{"name": n} for n in labels]},
+            "headRef": {"name": f"branch-{number}"}, "comments": {"nodes": [{"body": b} for b in said]}, "labels": {"nodes": [{"name": n} for n in labels]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]}}
 
 
@@ -572,7 +572,7 @@ def test_the_stderr_of_a_call_reaches_the_log_so_a_failed_write_shows_its_reason
     (bin_ / "gh").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
     monkeypatch.setattr(update, "linear", lambda *a: update.Result(0, "", ""))
-    assert update.conflict("owner/repo", "7", "a" * 40, "", ENV) is False
+    assert update.conflict("owner/repo", "7", "a" * 40, (), ENV) is False
     seen = capsys.readouterr()
     assert "HTTP 403: rate limit" in seen.err and "::warning::PR #7: the comment on the conflict failed" in seen.out
 
@@ -609,10 +609,10 @@ def test_a_ready_pull_request_that_conflicts_and_has_no_verdict_is_sent_back_aft
     assert update.choose(reply(lost(2), pull(9))) == f"update 9 {9:040d}", "an approved auto-merge goes first"
     assert update.choose(reply(lost(2), owners(9))) == f"update 9 {9:040d} escalated", "then the owner's merges"
     assert update.choose(reply(lost(2)), {2}) == "", "tried already"
-    assert update.choose(reply(lost(3, labels=("escalated",)))) == f"update 3 {3:040d} escalated", "the label goes off"
+    assert update.choose(reply(lost(3, labels=("escalated",)))) == f"update 3 {3:040d} lost escalated", "the label goes off"
     assert update.choose(reply(lost(2, mergeable="UNKNOWN"))) == "pending 2", "GitHub has not computed it yet"
     assert update.choose(reply(lost(4, checks="FAILURE"))) == f"update 4 {4:040d} lost", "its gates never ran: the conflict is the news"
-    assert update.choose(reply(pull(5, verdict=None))) == f"update 5 {5:040d}", "an auto-merge to turn off is the plain pick"
+    assert update.choose(reply(pull(5, verdict=None))) == f"update 5 {5:040d} lost auto", "an auto-merge to turn off is named"
 
 
 def test_a_pull_request_that_is_no_lost_case_is_left_alone():
@@ -633,9 +633,27 @@ def test_a_lost_pull_request_with_a_conflict_gets_the_comment_and_the_issue_move
     comments = [c for c in calls if c.startswith("pr comment 3")]
     assert len(comments) == 1 and "Auto-merge is off" not in comments[0]
     assert comments[0].split("--body ", 1)[1].startswith(verdict.CONFLICT)
+    assert "as round 1" not in comments[0] and "its rounds say" in comments[0], "a lost pull request may have had a verdict: no round named"
     assert not any("--disable-auto" in c or "-X DELETE" in c for c in calls), "no auto-merge and no label to turn off"
     assert any(c.startswith("pr view 3") and "headRefName" in c for c in calls), "the issue's move reads the branch"
     run, calls = run_update(tmp_path / "label", [conflict, *view, ("issues/3/comments", "", 0)],
                             reply(lost(3, labels=("escalated",))), more={"LINEAR_API_KEY": "key"}, files=files)
     assert run.returncode == 0, run.stdout + run.stderr
     assert "api -X DELETE repos/owner/repo/issues/3/labels/escalated" in calls and not any("--disable-auto" in c for c in calls)
+    run, calls = run_update(tmp_path / "auto", [conflict, *view, ("issues/3/comments", "", 0)], reply(pull(3, verdict=None)),
+                            more={"LINEAR_API_KEY": "key"}, files=files)
+    assert "pr merge 3 -R owner/repo --disable-auto" in calls, "a lost pull request with auto-merge on turns it off"
+
+
+def test_a_lost_pull_request_is_sent_back_once_per_head(tmp_path: Path):
+    """R1-1: after its report a lost head has nothing to turn off, and a later run (a merge into main) leaves it alone, so
+    the issue the owner parked or canceled does not move to In Progress again."""
+    words = update.conflict_words(f"{3:040d}")
+    told = lost(3, said=(f"{words} An implementer merges main.",))
+    assert update.choose(reply(told)) == "", "reported: nothing more"
+    assert update.choose(reply(lost(3, said=(update.conflict_words("f" * 40),)))) == f"update 3 {3:040d} lost", "a new head"
+    assert update.choose(reply(lost(3, labels=("escalated",), said=(words,)))) == f"update 3 {3:040d} lost escalated", \
+        "the label is still there: the retry"
+    assert update.choose(reply(pull(3, verdict=None, said=(words,)))) == f"update 3 {3:040d} lost auto", "auto-merge still on: the retry"
+    run, calls = run_update(tmp_path, [], reply(told), more={"LINEAR_API_KEY": "key"}, files={".github/linear.py": FAKE_LINEAR})
+    assert run.returncode == 0 and updates(calls) == [] and not any(c.startswith(("pr ", "api -X")) for c in calls), "only the read: no update, comment or move"
