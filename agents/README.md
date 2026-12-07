@@ -673,7 +673,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   long jobs. The other short jobs run on GitHub's `ubuntu-latest` (the review's
   `start`, `report` and `carry`, branch-update's `update`, gates-failed's `failed`, verdict-rerun's `rerun`, gates-retry's `retry`,
   `attribution`, the gates' `changes`): a short job waited minutes behind the gates for a Namespace machine. The
-  watchdog's `watch` has a cron of 96 runs a day (GitHub ran it about 2.7 times a day) and a run on the end of each `gates` and review run, and GitHub bills each job as at least a minute (a pass on a run end holds its runner up to about 20 minutes in the rare case of a head that waits: OWL-148): a repository that
+  watchdog's `watch` has a cron of 96 runs a day (GitHub ran it about 2.7 times a day) and a run on the end of each `gates` and review run, and GitHub bills each job as at least a minute (a pass on a run end holds its runner up to about 35 minutes in the rare case of a head that waits: OWL-148, OWL-155): a repository that
   pays for GitHub minutes sets `LOOP_WATCH_RUNNER`. tests/test_ci.py names each job's runner, so a new job chooses one
   on purpose. The product's own jobs and their containers are in the files that its AGENTS.md points to.
   The short jobs run main's `.github/*.py` scripts with the runner's `python3` (3.12), not the project's 3.14:
