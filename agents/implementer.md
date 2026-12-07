@@ -39,8 +39,8 @@ here that names its heading in agents/implementer-cases.md ("cases" below): read
 5. Start the worktree with the issue's key in the branch name, in lower case (`mise run start abc-12-short-name`): Linear
    links the pull request to the issue by that key. An issue that has a branch already:
    cases "A branch that exists".
-6. A change that needs a file that `.github/CODEOWNERS` or `.github/guarded` names (a workflow file too), or that
-   touches AGENTS.md's section "Autonomous runs" or a `## ` heading: cases "A code owner's file".
+6. A change that needs a file that `.github/CODEOWNERS` or `.github/guarded` names, or that touches AGENTS.md's
+   section "Autonomous runs" or a `## ` heading: cases "A code owner's file".
 
 ## While you work
 
