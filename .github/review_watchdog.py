@@ -47,6 +47,16 @@ or the push of its head, is 15 minutes old or more (WAIT). Then, in this order:
    per head (`dispatch`). When that run left no check either, WAIT after its comment, one comment for the owner
    (`second-miss`), once per head, and no more dispatches.
 
+A second pass. A pass that starts on the end of a run (`GITHUB_EVENT_NAME` is `workflow_run`) comes before the waits
+for that head pass, and the cron comes hours later in a quiet repository (OWL-148: the owner's call, 2026-12-06).
+So after its own pass, `watch` asks `choose` the same question for each later minute, up to WAIT, and takes the first
+minute that brings an action that is new (`review_wait`). When there is one, it sleeps that long and makes one more
+pass: it reads everything again, so what the first pass wrote is in its state. A normal head has its check "Under
+review" or its verdict, so most passes sleep 0. `rerun-gates` does the same for a `gates` run that failed less than
+RETRY_WAIT ago and has no job (`gates_wait`). The cron passes never sleep. The workflow's `timeout-minutes` covers both
+sleeps. The concurrency group keeps one pass at a time: a start during a sleep waits as the one pending run, and
+that run reads every pull request.
+
 A report that failed. The review can post its approve or its request for changes and then fail in its job
 `report`, which completes the check: on 2026-11-16 that job of a review failed in its checkout,
 the head kept the check "Under review" in progress, and the pull request waited 4.7 hours with nobody told. So before the
@@ -80,7 +90,8 @@ hours. So each pass also takes the latest `gates` run of each open pull request'
 attempt 1, RETRY_WAIT or more ago (gates-retry had its turn), its id is printed. `rerun-gates` reads that run's jobs and
 reruns the whole run only when it has none: a run with a failed gate keeps its jobs and stays red. A rerun is attempt 2,
 so it happens once. Only a current head counts: the rerun of an outdated head would cancel the gates of the new one, which
-share its concurrency group. Standard library only (DECISIONS.md "Tooling").
+share its concurrency group. A run is left out when a newer `gates` run of the same pull request exists (a head pushed during a
+sleep), and `watch` removes pulls.json before its second read, so a failed read leaves no old heads. Standard library only (DECISIONS.md "Tooling").
 """
 
 from __future__ import annotations
@@ -91,7 +102,8 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping
+import time
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -372,18 +384,58 @@ def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[st
 def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime) -> list[int]:
     """The ids of the `gates` runs to check for a failure at startup ("Gates that never started" in the docstring)."""
     heads = {str(p.get("headRefOid")) for p in pulls if p.get("headRefOid")}
+    runs = [r for r in runs if r.get("event") == "pull_request"]
+
+    def numbers(run: Mapping[str, Any]) -> set[int]:  # the run's own list: its display_title is the pull request's title
+        return {int(p["number"]) for p in run.get("pull_requests") or [] if isinstance(p, Mapping) and "number" in p}
+
+    # a pull request's newest gates run, of any head, also one that `pulls` (read before a sleep) does not know: a head
+    # pushed since has its own run, and a rerun of an older head's run would cancel it (the same concurrency group)
+    newest: dict[int, int] = {}
+    for run in runs:
+        for number in numbers(run):
+            newest[number] = max(newest.get(number, 0), int(run.get("id") or 0))
     latest: dict[str, Mapping[str, Any]] = {}
     for run in runs:
         head = str(run.get("head_sha") or "")
-        if head in heads and run.get("event") == "pull_request" and int(run.get("id") or 0) > int(latest.get(head, {}).get("id") or 0):
+        if head in heads and int(run.get("id") or 0) > int(latest.get(head, {}).get("id") or 0):
             latest[head] = run
     found = []
     for run in latest.values():
+        if any(newest[number] > int(run.get("id") or 0) for number in numbers(run)):
+            continue
         ended = when(run.get("updated_at"))
         if (run.get("status") == DONE and run.get("conclusion") in FAILED and run.get("run_attempt") == 1
                 and ended is not None and now - ended >= RETRY_WAIT):
             found.append(int(run["id"]))
     return sorted(found)
+
+
+def review_wait(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime, owner: str,
+                bot: str, jobs: Mapping[str, Any] | None = None, limit: timedelta = WAIT) -> timedelta | None:
+    """How long until a head that waits gets an action, in whole minutes, `limit` at most, or None. It asks `choose` the
+    same question for each later minute and takes the first minute with an action that is new: no rule of `choose` is
+    copied here ("A second pass" in the module's docstring)."""
+    pulls, runs = list(pulls), list(runs)
+    known = {(a["pr"], a["action"]) for a in choose(pulls, runs, now, owner, bot, jobs)}
+    for minutes in range(1, int(limit.total_seconds() // 60) + 1):
+        later = choose(pulls, runs, now + timedelta(minutes=minutes), owner, bot, jobs)
+        if any((a["pr"], a["action"]) not in known for a in later):
+            return timedelta(minutes=minutes)
+    return None
+
+
+def gates_wait(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime,
+               has_jobs: Callable[[int], bool]) -> timedelta | None:
+    """How long until a `gates` run that failed just now is old enough for `stalled_gates`, in whole minutes, or None. A run
+    that has jobs is a red gate, not a failure at startup, and is not waited for."""
+    pulls, runs = list(pulls), list(runs)
+    known = set(stalled_gates(pulls, runs, now))
+    for minutes in range(1, int(RETRY_WAIT.total_seconds() // 60) + 1):
+        new = set(stalled_gates(pulls, runs, now + timedelta(minutes=minutes))) - known
+        if any(not has_jobs(run_id) for run_id in new):
+            return timedelta(minutes=minutes)
+    return None
 
 
 def pull_requests(reply: object) -> list[dict[str, Any]]:
@@ -476,39 +528,75 @@ def act(env: Mapping[str, str], action: Mapping[str, Any]) -> None:
     say(f"::notice::PR #{pr} ({short}): {name}")
 
 
-def watch(env: Mapping[str, str], now: datetime, folder: Path = Path()) -> int:
-    """The step "Start a lost review again, or say what the pull request waits for"."""
+def watch_pass(env: Mapping[str, str], now: datetime, folder: Path) -> tuple[int, timedelta | None]:
+    """One pass of `watch`: its exit code, and how long until a head that waits gets an action (`review_wait`)."""
     repo, dispatch = env["GITHUB_REPOSITORY"], env.get("DISPATCH", "")
     owner, name = repo.split("/", 1)
     read = gh("api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"query={QUERY}")
     if read.returncode:
-        return read.returncode
+        return read.returncode, None
     (folder / "pulls.json").write_text(read.stdout)
     listed = gh("api", f"repos/{repo}/actions/workflows/claude-code-review.yml/runs?per_page=50", token=dispatch)
     if listed.returncode:
-        return listed.returncode
+        return listed.returncode, None
     pulls, runs = pull_requests(json.loads(read.stdout)), workflow_runs(json.loads(listed.stdout))
     jobs = read_jobs(repo, failed_reviews(pulls, runs), dispatch)
     actions = choose(pulls, runs, now, env["OWNER"], env["REVIEWER"], jobs)
     say(f"{len(actions)} actions")
     for action in actions:
         act(env, action)
-    return 0
+    return 0, review_wait(pulls, runs, now, env["OWNER"], env["REVIEWER"], jobs)
 
 
-def rerun_gates(env: Mapping[str, str], folder: Path = Path()) -> int:
-    """The step "Rerun the gates that GitHub failed at startup": a run with a failed gate keeps its jobs and stays red."""
+def at_run_end(env: Mapping[str, str]) -> bool:
+    """Whether this pass started on the end of a run: a cron pass sleeps for nothing, since the next one is a cron too."""
+    return env.get("GITHUB_EVENT_NAME") == "workflow_run"
+
+
+def watch(env: Mapping[str, str], now: datetime, folder: Path = Path(), sleep: Callable[[float], None] = time.sleep,
+          clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> int:
+    """The step "Start a lost review again, or say what the pull request waits for". On the end of a run it makes one
+    more pass after the wait of a head that waits ("A second pass" in the module's docstring)."""
+    code, wait = watch_pass(env, now, folder)
+    if code or wait is None or not at_run_end(env):
+        return code
+    say(f"::notice::a head waits {wait.total_seconds() / 60:.0f} minutes: one more pass after the wait")
+    sleep(wait.total_seconds())
+    (folder / "pulls.json").unlink(missing_ok=True)  # a failed second read leaves none: `rerun-gates` reads no old heads
+    return watch_pass(env, clock(), folder)[0]
+
+
+def rerun_gates(env: Mapping[str, str], folder: Path = Path(), sleep: Callable[[float], None] = time.sleep,
+                clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> int:
+    """The step "Rerun the gates that GitHub failed at startup": a run with a failed gate keeps its jobs and stays red. On
+    the end of a run, a `gates` run that failed less than RETRY_WAIT ago is waited for once."""
     repo = env["GITHUB_REPOSITORY"]
     pulls_file = folder / "pulls.json"
     if not pulls_file.is_file() or not pulls_file.stat().st_size:
         say("no pull requests read")
         return 0
-    listed = gh("api", f"repos/{repo}/actions/workflows/{env.get('GATES_WORKFLOW') or 'gates.yml'}/runs?event=pull_request&per_page=100")
+    gates = f"repos/{repo}/actions/workflows/{env.get('GATES_WORKFLOW') or 'gates.yml'}/runs?event=pull_request&per_page=100"
+
+    def job_count(run_id: int) -> subprocess.CompletedProcess[str]:
+        return gh("api", f"repos/{repo}/actions/runs/{run_id}/jobs", "--jq", ".total_count")
+
+    listed = gh("api", gates)
     if listed.returncode:
         return listed.returncode
-    now = datetime.now(UTC)
-    for run_id in stalled_gates(pull_requests(json.loads(pulls_file.read_text())), workflow_runs(json.loads(listed.stdout)), now):
-        count = gh("api", f"repos/{repo}/actions/runs/{run_id}/jobs", "--jq", ".total_count")
+    pulls = pull_requests(json.loads(pulls_file.read_text()))
+    now = clock()
+    if at_run_end(env):
+        wait = gates_wait(pulls, workflow_runs(json.loads(listed.stdout)), now,
+                          lambda run_id: job_count(run_id).stdout.strip() != "0")
+        if wait is not None:
+            say(f"::notice::a gates run failed {wait.total_seconds() / 60:.0f} minutes before its rerun: wait once")
+            sleep(wait.total_seconds())
+            listed = gh("api", gates)
+            if listed.returncode:
+                return listed.returncode
+            now = clock()
+    for run_id in stalled_gates(pulls, workflow_runs(json.loads(listed.stdout)), now):
+        count = job_count(run_id)
         if count.returncode:
             return count.returncode
         if count.stdout.strip() != "0":
