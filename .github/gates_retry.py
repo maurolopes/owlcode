@@ -56,6 +56,11 @@ SETUP_STEPS = re.compile(
 )
 
 
+# A gate job of a product fails in this step when its job `changes` did not pass: the step is no setup step, so the job
+# `changes` and its failed step decide (OWL-99).
+CHANGES_JOB = "changes"
+CHANGES_STEP = re.compile(r"^The job changes did not pass")
+
 SUITE_JOB = os.environ.get("GATES_SUITE_JOB") or "web"
 SUITE_STEP = os.environ.get("GATES_SUITE_STEP") or "Unit tests and the browser suite"
 
@@ -91,6 +96,20 @@ def is_suite_job(name: str) -> bool:
     return name == SUITE_JOB or name.startswith(SUITE_JOB + " ")
 
 
+def changes_verdict(reply: dict[str, Any]) -> str | None:
+    """None when the job `changes` failed only in a setup step (its checkout: the gate jobs then rerun with it), else why not.
+    A gate job that failed in the step "The job changes did not pass" says only that `changes` did not pass."""
+    jobs = [job for job in reply.get("jobs", []) if job.get("name") == CHANGES_JOB and job.get("conclusion") == "failure"]
+    if not jobs:
+        return f"keep: a gate job failed because the job {CHANGES_JOB} did not pass, and that job has no failure of its own"
+    for step in (str(s.get("name", "")) for s in jobs[0].get("steps", []) if s.get("conclusion") == "failure"):
+        if not SETUP_STEPS.match(step):
+            return f"keep: job {CHANGES_JOB} failed in the step {step!r}, which is not a setup step"
+    if not any(s.get("conclusion") == "failure" for s in jobs[0].get("steps", [])):
+        return f"keep: job {CHANGES_JOB} failed with no failed step"
+    return None
+
+
 def decide(reply: dict[str, Any], run: object = None) -> str:
     """`rerun`, `rerun all`, or `keep: REASON`, for one run's jobs and, for the browser suite, its counts."""
     if "jobs" in reply and not reply["jobs"]:
@@ -103,7 +122,10 @@ def decide(reply: dict[str, Any], run: object = None) -> str:
         if not steps:
             return f"keep: job {job.get('name')} failed with no failed step"
         for name in steps:
-            if is_suite_job(str(job.get("name"))) and name.startswith(SUITE_STEP):
+            if CHANGES_STEP.match(name):
+                if (why := changes_verdict(reply)) is not None:
+                    return why
+            elif is_suite_job(str(job.get("name"))) and name.startswith(SUITE_STEP):
                 if (why := flaky_only(run)) is not None:
                     return f"keep: job {job.get('name')} failed in the browser suite: {why}"
             elif not SETUP_STEPS.match(name):

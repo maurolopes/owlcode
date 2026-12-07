@@ -501,3 +501,14 @@ def test_bump_on_main_stops_before_the_worktree_when_the_blocks_change(on_main, 
     assert "the bump is not pure" in run.stderr and f"mise run loop:bump {four[:12]}" in run.stderr
     assert "AGENTS.md: the block of agents/AGENTS-block.md differs" in run.stderr
     assert not (product / ".claude").exists() and "gh" not in log.read_text()
+
+
+def test_tail_holds_the_last_lines_of_stdout_and_stderr() -> None:
+    """OWL-99: a tool that prints its error to stdout keeps it behind mise's own stderr lines."""
+    module = load_script()
+    run = subprocess.CompletedProcess(["x"], 1, "step\nerror: the lock does not match\n", "mise: task failed\n")
+    assert module.tail(run) == "step | error: the lock does not match | mise: task failed"
+    assert module.tail(subprocess.CompletedProcess(["x"], 1, "", "only stderr\n")) == "only stderr"
+    assert module.tail(subprocess.CompletedProcess(["x"], 1, "", "")) == "no message"
+    many = subprocess.CompletedProcess(["x"], 1, "\n".join(f"o{i}" for i in range(9)), "e")
+    assert module.tail(many, 2) == "o8 | e"

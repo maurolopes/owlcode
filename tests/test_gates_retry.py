@@ -43,6 +43,19 @@ def test_a_job_that_failed_in_a_setup_step_is_rerun_and_a_failed_gate_is_not():
     assert decide({}) == "keep: no failed job"
 
 
+def test_a_gate_job_that_failed_because_changes_did_not_pass_is_judged_by_the_changes_job():
+    """OWL-99: the gate jobs fail in the step "The job changes did not pass", which is no setup step. The job `changes` decides:
+    its checkout failed: rerun; its own `diff` step failed, or it has no failure of its own: keep."""
+    decide = gates_retry.decide
+    gate = job("python", "failure", ("The job changes did not pass",))
+    checkout = job("changes", "failure", ("Run actions/checkout@" + "a" * 40,))
+    assert decide({"jobs": [checkout, gate, job("web", "failure", ("The job changes did not pass",))]}) == "rerun"
+    assert decide({"jobs": [job("changes", "failure", ("Diff against main",)), gate]}).startswith("keep: job changes failed in the step")
+    assert decide({"jobs": [job("changes", "failure"), gate]}).startswith("keep: job changes failed with no failed step")
+    assert decide({"jobs": [job("changes", "success"), gate]}).startswith("keep: a gate job failed because the job changes")
+    assert decide({"jobs": [checkout, gate, job("web", "failure", ("Run npm ci",))]}).startswith("keep"), "a failed gate keeps the run"
+
+
 SUITE = "Unit tests and the browser suite (the runner's Google Chrome; the suite builds the app first and drives the build)"
 NOT_RUN = {"name": "a saved item stays first", "location": "lambda.spec.mjs:295"}
 

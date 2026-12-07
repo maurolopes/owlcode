@@ -22,7 +22,7 @@
     python3 -I .github/review_jobs.py posted
         `report`, before the step that writes the verdict: whether a second review of the head was posted since this
         run started (env PR, HEAD, REVIEWER, STARTED, CHECK, GITHUB_REPOSITORY, GH_TOKEN); it writes `second=true` or `second=false`, and
-        on `true` it ends this run's check `verdict` as neutral
+        on `true` it ends this run's check `verdict` as failure (GitHub counts a neutral required check as passed)
     python3 -I .github/review_jobs.py carry
         `carry`: the approve's check on a branch update, a failed one on a dismissal (env COMMAND, PR, HEAD, REVIEWER,
         GITHUB_REPOSITORY, GH_TOKEN); it writes reviews.jsonl and check.json
@@ -323,9 +323,9 @@ def posted() -> int:
     say(f"{count} review(s) of {env('HEAD')} by {env('REVIEWER')} since {env('STARTED')}")
     second = count > 1
     if second and os.environ.get("CHECK"):  # this run writes no verdict, so its check ends here, never in progress for ever
-        gh("api", "-X", "PATCH", f"{checks_api()}/{env('CHECK')}", "-f", "status=completed", "-f", "conclusion=neutral",
+        gh("api", "-X", "PATCH", f"{checks_api()}/{env('CHECK')}", "-f", "status=completed", "-f", "conclusion=failure",
            "-f", "output[title]=A second review of this head", "-f", "output[summary]=Another review of this commit was posted "
-           "since this run started, so this run writes no verdict.", stdout=subprocess.DEVNULL)
+           "since this run started, so this run writes no verdict. The other review's run writes its own.", stdout=subprocess.DEVNULL)
     output(second="true" if second else "false")  # after the PATCH: a failed one leaves no `second`, so the verdict is written
     return 0
 
