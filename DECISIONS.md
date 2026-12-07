@@ -56,13 +56,13 @@ say so and ask the owner first.
     "A guarded file merges on the reviewer's guard check" below), and the implementer's app keeps no Workflows permission on purpose. Since 2026-10-28 (the owner's
     call: 10 of 35 pull requests of a night waited for the owner's merge, from 11 minutes to 5.6 hours, and 4 of them
     changed no guard) the workflow's prose (`agents/README.md`, `implementer.md`, `planner.md`) and DECISIONS.md merge
-    on the verdict; each skill's `SKILL.md` stays the owner's, since its frontmatter can grant tools or declare hooks in
+    on the verdict; each skill's `SKILL.md` stayed the owner's (guarded since 2026-12-06), since its frontmatter can grant tools or declare hooks in
     the owner's session (the owner's call, 2026-10-28). A product's limits file (`limits.toml`) is not in CODEOWNERS: a
     pull request that changes or removes a value, or adds a key of the owner's list (`OWNER_LIMITS` and
-    `OWNER_LIMIT_PREFIXES` in `.github/verdict.py`: the money, plan and sandbox limits), waits for the owner's merge,
-    and every other change to the file merges on the verdict (the owner's call, 2026-11-04: a pull request waited 72
+    `OWNER_LIMIT_PREFIXES` in `.github/verdict.py`: the money, plan and sandbox limits), waited for the owner's merge
+    (a guarded change since 2026-12-06), and every other change to the file merges on the verdict (the owner's call, 2026-11-04: a pull request waited 72
     minutes to add one new limit). AGENTS.md is not in CODEOWNERS either: a change merges on the verdict, except one
-    that touches its section "Autonomous runs" or a `## ` heading, which waits for the owner (`section_owned` in
+    that touches its section "Autonomous runs" or a `## ` heading, which waited for the owner (a guarded change since 2026-12-06; `section_owned` in
     `.github/verdict.py`; the owner's call, 2026-11-09: AGENTS.md was the reason for 22 of 69 owner's merges, and the
     only owned file in 6). A skill's other files and a doc check nothing, so they need no more trust than the code
     (the owner's call, 2026-11-23: of 92 pull requests that the owner merged in one week, 17 changed an owned file that
