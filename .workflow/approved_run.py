@@ -6,8 +6,9 @@ reviewer's verdict, and the owner checks them when they run, not when they merge
 more rights than the agents have: it runs only when the owner runs a command (as root, or as the owner). So this
 launcher stands between the owner and those scripts. It shows the commits and the diff of each guarded file since the
 commit of the owner's last yes, and runs the script only after a new yes. With no change since the last yes it runs
-with no question. A no runs nothing and records nothing. This file stays the owner's (CODEOWNERS): it is the one file
-that guards root's code, and `install.py` cannot check itself (a changed `install.py` could skip showing its own diff).
+with no question. A no runs nothing and records nothing. This file is guarded (.github/guarded: it merges only when the
+reviewer's guard check says that the change weakens no guard): it is the one file that guards root's code, and
+`install.py` cannot check itself (a changed `install.py` could skip showing its own diff).
 
     /usr/bin/python3 -I .workflow/approved_run.py orchestrator/deploy/install.py -- [check | restart | unlock | set | profile | pause | resume | --config F]
     sudo /usr/bin/python3 -I .workflow/approved_run.py .workflow/agent_user.py -- admin | check

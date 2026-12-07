@@ -18,8 +18,10 @@ approved pull requests. Products keep a pinned copy of the loop's files, and a c
    property, a broken documented promise, or failed checks. It requests small fixes in the same files once, makes
    follow-up issues for other findings, and sends the issue to the owner after at most three rounds.
 8. Once the reviewer approves and required checks pass, GitHub merges the pull request automatically. A change to the
-   files that check the agents' work (the workflows and scripts of `.github/`, the hooks, the guards, the reviewer's
-   brief: `.github/CODEOWNERS`) waits for the owner's review and merge.
+   workflows or to the guard's own files (`.github/CODEOWNERS`: the two lists, `verdict.py`, the reviewer's brief and its
+   schema) waits for the owner's review and merge. A change to the other files that check the agents' work (the scripts
+   of `.github/`, the hooks, the guards: `.github/guarded`) merges on the approve when the reviewer's guard check says
+   that it weakens no guard, and waits for the owner otherwise.
 
 ## What you need
 
@@ -116,8 +118,8 @@ owlcode github-setup OWNER/REPO [FLAG ...]          set up a product's GitHub re
 ```
 
 Each command runs the script that its `mise` task ran before, through `.workflow/approved_run.py` (`version` runs in the owlcode process, with no script and no sudo; `watch` and `notify-test` run the installed `orchestrator.py` through `sudo` and skip it too; `models-check` runs as the
-agents' user and skips the launcher; `github-setup` skips it too: `.workflow/github_setup.py` is a code owner's file, and it
-runs as you, with your `gh` login, for one repository at a time: agents/README.md "Setting up a product", step 3). `owlcode admin` takes the agents' user from `[service] user` of
+agents' user and skips the launcher; `github-setup` skips it too: `.workflow/github_setup.py` is guarded (`.github/guarded`: it merges only when the reviewer's
+guard check says that it weakens no guard), and it runs as you, with your `gh` login, for one repository at a time: agents/README.md "Setting up a product", step 3). `owlcode admin` takes the agents' user from `[service] user` of
 `/usr/local/etc/orchestrator.toml` and stops when the file has none: it never makes a user named after the checkout.
 `owlcode admin --project TEAM` takes the user from the `agent_user` of that team's table instead, with the team's
 repository and `paseo_port`, and refuses a table with no `agent_user` or with `[service] user` there (agents/README.md "Setting up a product", step 7).

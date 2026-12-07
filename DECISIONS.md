@@ -52,27 +52,47 @@ say so and ask the owner first.
   - **The ruleset and the code owners.** The ruleset `main` requires each product's gates and the check `verdict` (not
     an up-to-date branch: pull requests merge in parallel, below) and the code owners' review, with the owner on the
     bypass list. `.github/CODEOWNERS` names the owner for the guards (the files that check the agents' work, run beside
-    a key, or ship), and the implementer's app keeps no Workflows permission on purpose. Since 2026-10-28 (the owner's
+    a key, or ship; since 2026-12-06 only the workflows and the guard's own files, and the rest is guarded: the entry
+    "A guarded file merges on the reviewer's guard check" below), and the implementer's app keeps no Workflows permission on purpose. Since 2026-10-28 (the owner's
     call: 10 of 35 pull requests of a night waited for the owner's merge, from 11 minutes to 5.6 hours, and 4 of them
     changed no guard) the workflow's prose (`agents/README.md`, `implementer.md`, `planner.md`) and DECISIONS.md merge
-    on the verdict; each skill's `SKILL.md` stays the owner's, since its frontmatter can grant tools or declare hooks in
+    on the verdict; each skill's `SKILL.md` stayed the owner's (guarded since 2026-12-06), since its frontmatter can grant tools or declare hooks in
     the owner's session (the owner's call, 2026-10-28). A product's limits file (`limits.toml`) is not in CODEOWNERS: a
     pull request that changes or removes a value, or adds a key of the owner's list (`OWNER_LIMITS` and
-    `OWNER_LIMIT_PREFIXES` in `.github/verdict.py`: the money, plan and sandbox limits), waits for the owner's merge,
-    and every other change to the file merges on the verdict (the owner's call, 2026-11-04: a pull request waited 72
+    `OWNER_LIMIT_PREFIXES` in `.github/verdict.py`: the money, plan and sandbox limits), waited for the owner's merge
+    (a guarded change since 2026-12-06), and every other change to the file merges on the verdict (the owner's call, 2026-11-04: a pull request waited 72
     minutes to add one new limit). AGENTS.md is not in CODEOWNERS either: a change merges on the verdict, except one
-    that touches its section "Autonomous runs" or a `## ` heading, which waits for the owner (`section_owned` in
+    that touches its section "Autonomous runs" or a `## ` heading, which waited for the owner (a guarded change since 2026-12-06; `section_owned` in
     `.github/verdict.py`; the owner's call, 2026-11-09: AGENTS.md was the reason for 22 of 69 owner's merges, and the
     only owned file in 6). A skill's other files and a doc check nothing, so they need no more trust than the code
     (the owner's call, 2026-11-23: of 92 pull requests that the owner merged in one week, 17 changed an owned file that
     is no guard). `orchestrator/deploy/` and `.workflow/agent_user.py` are not in CODEOWNERS either: a merge runs none of
     their code, which runs only when the owner runs a command (as root or as the owner), so the owner checks them when
-    they run. The owned launcher `.workflow/approved_run.py` shows their commits and diff since the owner's last yes,
+    they run. The launcher `.workflow/approved_run.py` (owned then, guarded since 2026-12-06) shows their commits and diff since the owner's last yes,
     asks one yes, records it in a file that only root can write, and runs only the bytes it showed; with no change it
     asks nothing (the owner's call, 2026-11-23: these files were in up to 36 of those 92 pull requests; `install.py`
     cannot check its own diff, so the launcher does). The review reads main's copies of its rules, so a pull request
     cannot change the rules of its own review, and the reviewer blocks a line here that names no owner's call or issue.
-    `.github/linear.py` stays the owner's: the review job runs it beside the reviewer app's token.
+    `.github/linear.py` stayed the owner's: the review job runs it beside the reviewer app's token (guarded since the
+    entry below).
+  - **A guarded file merges on the reviewer's guard check** (the owner's calls, 2026-12-06, OWL-124). An approved pull
+    request that changed a file of CODEOWNERS waited for the owner's merge: of the 236 pull requests that two teams merged
+    from 2026-11-22 to 2026-12-06, 102 waited for it (43%), for 272 hours in all, with a median of 18.5 minutes, and 18
+    waited more than 4 hours: the largest wait of the loop. The calls: (1) the owner does not read these diffs, so the
+    merge checks nothing, and a model's check takes its place; (2) the owner's merge stays for the workflows and the
+    guard's own files: `.github/workflows/` (the implementer's app cannot push there), `.github/CODEOWNERS`, the new list
+    `.github/guarded`, `.github/verdict.py`, `agents/reviewer.md` and `agents/verdict.schema.json`, and a product keeps
+    its own production files (its deploy and infrastructure folders) in its own CODEOWNERS; (3) the reviewer makes the
+    check in the same review, and no second model runs. Every other pattern of CODEOWNERS moved to `.github/guarded`
+    (CODEOWNERS' syntax), and AGENTS.md's section "Autonomous runs" and an owner's limit became guarded changes too. For
+    each one the reviewer answers whether the change weakens a guard (`no`, `yes` or `unsure`, with one sentence:
+    agents/reviewer.md "A guarded file"). An approve merges only when each answer is `no`; `yes`, `unsure` or a missing
+    answer waits for the owner as a code owner's file does, and the owner's label `owner-approved` lifts it. `yes` is no
+    finding: an issue can ask for a weaker guard, and its pull request then waits. In the window, about 33 of the 91 pull
+    requests with the workflow's notice changed a file of call 2, so about 58 would have merged on the review. A
+    repository with no list keeps its CODEOWNERS as before, until it splits its own. The launcher
+    `.workflow/approved_run.py`, `.workflow/github_setup.py` and `.github/linear.py` are guarded under these calls: the
+    guard check, not the owner's read at the merge, holds them.
   - **The setup.** The reviewer app's ID is an Actions variable and its key a secret (an ID is public; no secret in a
     file on the owner's machine, AGENTS.md "How to work here"). A Linear team is made by `python3 .github/linear.py setup
     TEAM`, and Linear's GitHub integration syncs issues one way, GitHub to Linear: Linear is the record, so nothing of it
@@ -196,7 +216,7 @@ say so and ask the owner first.
     `orchestrator`. The service never runs the checkout: it runs a copy that the owner installs, after the install
     prints the commits and a dry round of the new and the installed code side by side. It runs as the agents' user,
     never in the owner's account, since its code is agent-written, from a service file and a copy that the agents' user
-    cannot write (`orchestrator/deploy/`, which the owner checks when it runs, through the owned launcher
+    cannot write (`orchestrator/deploy/`, which the owner checks when it runs, through the launcher
     `.workflow/approved_run.py`). It holds no permission that the agents lack, so a merged change cannot widen its
     power; more is a new owner's decision. An update from main with no install was rejected: a broken merge at night
     would stop or misdirect the loop, and nothing but the orchestrator starts the run that fixes it. The code names no
