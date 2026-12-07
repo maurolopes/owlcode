@@ -95,6 +95,21 @@ def test_a_failed_shard_of_a_split_suite_is_judged_by_the_suite_counts():
     assert decide({"jobs": [job("website", "failure", (SUITE,))]}, counts(flaky=1)).startswith("keep"), "no space: no shard"
 
 
+def test_a_shard_that_failed_in_a_setup_step_makes_the_merge_job_fail_and_the_run_is_rerun():
+    """OWL-153: one shard has no report, so the merge job fails in its suite step with MISSING checks."""
+    decide = gates_retry.decide
+    merge = job("web", "failure", (SUITE,))
+    setup = job("web 1/2", "failure", (MISE,))
+    missing = counts(checks={"whole": True, "missing": ["a check of shard 2"], "new": []})
+    assert decide({"jobs": [setup, merge]}, missing) == "rerun"
+    assert decide({"jobs": [setup, merge]}) == "rerun", "no counts file either"
+    assert decide({"jobs": [setup, job("web 2/2", "failure", (SUITE,)), merge]},
+                  counts(unexpected=[{"location": "x.spec.mjs:1"}])).startswith("keep: job web 2/2 failed in the browser suite")
+    assert decide({"jobs": [setup, job("python", "failure", ("Run uv sync --frozen",)), merge]}, missing).startswith("keep")
+    assert decide({"jobs": [job("web 1/2", "success"), job("web 2/2", "success"), merge]}, missing).startswith(
+        "keep: job web failed in the browser suite"), "both shards passed: the merge job keeps its rule"
+
+
 def test_a_test_that_did_not_run_takes_all_its_checks_and_a_check_of_a_test_that_ran_keeps():
     """Lambda.spec.mjs:314 holds three checks that no other test has. When it does not run, its three names
     are MISSING, and the job is rerun. A MISSING name that no test that did not run holds stopped running in a test that
