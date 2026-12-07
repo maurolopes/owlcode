@@ -528,10 +528,27 @@ def test_a_bump_in_a_worktree_prints_the_same_line_as_a_note(world, tmp_path: Pa
 
 
 def test_a_product_with_the_guarded_list_gets_no_such_line(on_main, tmp_path: Path) -> None:
-    product, environ, _, _ = on_main
+    product, environ, _, log = on_main
     guarded_commit(tmp_path / "origin", environ)
     put(product, {".github/guarded": "/.workflow/ guarded\n"})
     commit(product, environ, "the list")
     git(product, environ, "push", "-q")
     run = sync(product, environ, "bump")
+    assert run.returncode == 0, run.stderr
     assert ".github/guarded is missing" not in run.stderr + run.stdout
+    assert "gh pr create" in log.read_text(), "the bump went through to its pull request"
+
+
+@pytest.mark.parametrize(("path", "text", "line"), [
+    ("tests/test_y.py", 'for x in ("guarded",): pass\n', True),
+    ("agents/note.md", "see .github/guarded\n", False),
+    ("tests/test_z.py", "nothing here\n", False),
+])
+def test_only_a_listed_test_that_reads_the_list_gives_the_line(world, tmp_path: Path, path: str, text: str, line: bool) -> None:
+    product, environ, _ = world
+    origin = tmp_path / "origin"
+    put(origin, {LIST: ".workflow/loop-files.txt\nagents/\ntests/\n", path: text})
+    new = commit(origin, environ, "a listed file")
+    run = sync(product, environ, "bump", new)
+    assert run.returncode == 0, run.stderr
+    assert (".github/guarded is missing" in run.stdout) is line
