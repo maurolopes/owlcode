@@ -49,12 +49,13 @@ or the push of its head, is 15 minutes old or more (WAIT). Then, in this order:
 
 A second pass. A pass that starts on the end of a run (`GITHUB_EVENT_NAME` is `workflow_run`) comes before the waits
 for that head pass, and the cron comes hours later in a quiet repository (OWL-148: the owner's call, 2026-12-06).
-So after its own pass, `watch` asks `choose` the same question for each later minute, up to WAIT, and takes the first
-minute that brings an action that is new (`review_wait`). When there is one, it sleeps that long and makes one more
+So after its own pass, `watch` asks `choose` the same question for each later minute, up to WAIT (up to RETRY_EVERY for a
+`redispatch`, the next try of a review that failed: OWL-155, the owner's call, 2026-12-07), and takes the first minute that
+brings an action that is new (`review_wait`). When there is one, it sleeps that long and makes one more
 pass: it reads everything again, so what the first pass wrote is in its state. A normal head has its check "Under
 review" or its verdict, so most passes sleep 0. `rerun-gates` does the same for a `gates` run that failed less than
 RETRY_WAIT ago and has no job (`gates_wait`). The cron passes never sleep. The workflow's `timeout-minutes` covers both
-sleeps. The concurrency group keeps one pass at a time: a start during a sleep waits as the one pending run, and
+sleeps (RETRY_EVERY at most, then RETRY_WAIT). The concurrency group keeps one pass at a time: a start during a sleep waits as the one pending run, and
 that run reads every pull request.
 
 A report that failed. The review can post its approve or its request for changes and then fail in its job
@@ -412,16 +413,20 @@ def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str
 
 
 def review_wait(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime, owner: str,
-                bot: str, jobs: Mapping[str, Any] | None = None, limit: timedelta = WAIT) -> timedelta | None:
-    """How long until a head that waits gets an action, in whole minutes, `limit` at most, or None. It asks `choose` the
-    same question for each later minute and takes the first minute with an action that is new: no rule of `choose` is
-    copied here ("A second pass" in the module's docstring)."""
+                bot: str, jobs: Mapping[str, Any] | None = None, limit: timedelta = WAIT,
+                retry_limit: timedelta = RETRY_EVERY) -> timedelta | None:
+    """How long until a head that waits gets an action, in whole minutes, or None. It asks `choose` the same question for
+    each later minute and takes the first minute with an action that is new: no rule of `choose` is copied here ("A second
+    pass" in the module's docstring). It looks ahead `limit` for any action, and `retry_limit` for a `redispatch` (the next
+    try of a review that failed: OWL-155)."""
     pulls, runs = list(pulls), list(runs)
     known = {(a["pr"], a["action"]) for a in choose(pulls, runs, now, owner, bot, jobs)}
-    for minutes in range(1, int(limit.total_seconds() // 60) + 1):
+    for minutes in range(1, int(max(limit, retry_limit).total_seconds() // 60) + 1):
         later = choose(pulls, runs, now + timedelta(minutes=minutes), owner, bot, jobs)
-        if any((a["pr"], a["action"]) not in known for a in later):
-            return timedelta(minutes=minutes)
+        reach = timedelta(minutes=minutes)
+        if any((a["pr"], a["action"]) not in known and reach <= (retry_limit if a["action"] == "redispatch" else limit)
+               for a in later):
+            return reach
     return None
 
 

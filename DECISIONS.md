@@ -370,7 +370,7 @@ say so and ask the owner first.
   seconds. They cost GitHub-hosted minutes, at least 1 minute a job. tests/test_ci.py lists each job's runner, so a new
   job chooses one on purpose. The review watchdog's `watch` is short, and the owner sets `LOOP_WATCH_RUNNER` to Namespace (the owner's call,
   2026-11-05): it runs 96 times a day, about 2,880 billed GitHub minutes a month, and a slow start does not matter to
-  it. A pass on a run end holds its runner up to about 20 minutes in the rare case of a head that waits (OWL-148, the owner's call, 2026-12-06). The runner is a third party that sees the code and the secret the Claude workflows use
+  it. A pass on a run end holds its runner up to about 35 minutes in the rare case of a head that waits (OWL-148, the owner's call, 2026-12-06; 35 for the next try of a failed review, OWL-155, the owner's call, 2026-12-07). The runner is a third party that sees the code and the secret the Claude workflows use
   (`CLAUDE_CODE_OAUTH_TOKEN`).
 - **The workflow block in AGENTS.md** (2026-10-16/17): pull requests only, a worktree per change started by
   `mise run start`, merge commits, no agent attribution.
