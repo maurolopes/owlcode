@@ -295,7 +295,7 @@ def retries(pull: Mapping[str, Any], bot: str, head: str) -> tuple[int, datetime
 
 def retry_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: Mapping[str, Any], now: datetime, bot: str,
                  unknown: bool) -> str | None:
-    """`redispatch`, `review-miss` or None for a head whose review failed in its job `review` with no verdict ("A review
+    """`redispatch`, `review-miss` or None for a head whose latest review run failed with its job `review` not passed and no verdict ("A review
     that failed" in the module's docstring). The caller checked that the pull request is ready and no review run is busy."""
     head = str(pull.get("headRefOid") or "")
     done = verdict_conclusions(pull)
@@ -480,10 +480,10 @@ TEXTS = {
                    "watchdog starts no more. Mark the pull request ready again, or run the workflow 'Claude Code Review' by hand.",
     "rerun-report": "The review of this head ({short}) gave its verdict, but its job report failed and wrote no check verdict, "
                     "so the review watchdog runs the failed jobs of run {run} again. The review itself does not run again.",
-    "redispatch": "The review of this head ({short}) failed in its job review and gave no verdict (a usage limit of the model "
+    "redispatch": "The review of this head ({short}) failed before it gave a verdict (its job review failed, or a job before it did; a usage limit of the model "
                   "can cause it), so the review watchdog started it again: try {tries} of 10. It starts no more after "
                   "try 10.",
-    "review-miss": "The review of this head ({short}) failed in its job review 10 times and gave no verdict, and the watchdog "
+    "review-miss": "The review of this head ({short}) failed 10 times without a verdict, and the watchdog "
                    "starts no more. Look at the failed runs of 'Claude Code Review', then run it by hand.",
     "report-miss": "The review of this head ({short}) gave its verdict, but no check verdict was written, and the watchdog "
                    "reruns nothing more. Rerun the failed jobs of the latest 'Claude Code Review' run of this pull request by hand.",
