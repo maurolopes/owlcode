@@ -106,7 +106,8 @@ def origin(branch: str, key: str | None) -> str:
 
 def facts(flake: Mapping[str, Any], run: str, head: str) -> str:
     """The run, the head, the error and the trace, for a comment or a new issue."""
-    trace = (f"the artifact `screenshots` of the run, at `web/{flake['trace']}`" if flake.get("trace")
+    artifact = str(flake.get("artifact") or "screenshots")  # a split suite uploads one artifact for each shard
+    trace = (f"the artifact `{artifact}` of the run, at `web/{flake['trace']}`" if flake.get("trace")
              else "none kept")
     error = str(flake.get("error") or "(no error text)").replace("```", "'''")
     return (f"- Run: {run} (head `{head[:12]}`)\n- Test: `{flake.get('file')}:{flake.get('line')}` "

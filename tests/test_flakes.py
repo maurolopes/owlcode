@@ -43,6 +43,13 @@ def test_a_new_flake_gets_its_issue_in_the_fast_lane():
     body = action["body"]
     assert body.startswith("Found in ABC-12\n"), "the origin line first (agents/planner.md)"
     assert RUN in body and HEAD[:12] in body and "toBeVisible() failed" in body and "web/.screenshots/pw-results/x/trace.zip" in body
+    assert "the artifact `screenshots` of the run" in body, "a record with no `artifact` keeps the default name"
+
+
+def test_a_flake_record_with_an_artifact_names_that_artifact_in_the_trace_line():
+    [action] = plan([{**flake(), "artifact": "screenshots-1-2"}], [])
+    assert "the artifact `screenshots-1-2` of the run, at `web/.screenshots/pw-results/x/trace.zip`" in action["body"]
+    assert "`screenshots`" not in action["body"]
 
 
 def test_a_second_flake_of_a_test_comments_on_its_open_issue_and_makes_it_urgent():
