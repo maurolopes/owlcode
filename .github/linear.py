@@ -108,6 +108,27 @@ FAST_LANE = "fast-lane"
 ORIGIN = re.compile(r"(Found in |From:)")
 TRIGGER = "Take it when:"
 KEY = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2,7}-\d{1,6})(?![0-9])")
+# The section "Decision" of an issue with an open choice and the first words of its answer: triage.py's DECISION and
+# ANSWERS (a test keeps them equal). `create` reads them here, with no triage.py: the review job runs main's copy of this
+# file alone (review_steps.py `trusted`).
+DECISION = re.compile(r"^#+\s*Decision\s*$", re.IGNORECASE)
+ANSWERS = ("The owner's call", "Decider's answer")
+
+
+def decision_open(text: str) -> bool:
+    """The text has a section "Decision" (a heading `Decision`, up to the next heading) with no line that starts with
+    `ANSWERS` (a bullet and bold before them count): triage.py `decision_open` for a new issue, which has no comments."""
+    held: list[str] | None = None
+    for line in text.splitlines():
+        bare = line.strip()
+        if held is None:
+            if DECISION.match(bare):
+                held = []
+        elif re.match(r"^#+\s", bare):
+            break
+        else:
+            held.append(bare)
+    return held is not None and not any(line.lstrip("-*\u2022> ").startswith(ANSWERS) for line in held)
 # The branch of a pure bump of the loop's files (`mise run loop:bump`; OWL-56) holds 12 hex digits that can read as a key
 # (`loop-bump-123abcdef012` -> BUMP-123): such a name never gives a key, only the title can.
 BUMP_BRANCH = re.compile(r"loop-bump-[0-9a-f]{12}")
@@ -585,9 +606,9 @@ class Linear:
         assignee, linked as related to the issues `related` names, as a blocker of the ones `blocks` names and as blocked
         by the ones `blocked_by` names, in the project named `project`; its identifier and url. Every name and key is checked before the issue exists, so a typo files nothing. Every link
         is tried; when some fail after the issue exists, the failure names the issue and each missing link, so a run
-        links them instead of filing the issue again. A text with a section "Decision" and no answer (`triage.decision_open`)
+        links them instead of filing the issue again. A text with a section "Decision" and no answer (`decision_open`)
         goes to Decide, and another state named for it files nothing (agents/planner.md "The issue", State)."""
-        if load_triage().decision_open({"description": body}):
+        if decision_open(body):
             if state is not None and state != DECIDE:
                 raise Failed(f"the text has a section Decision with no answer: such an issue is filed in {DECIDE}, "
                              f"not in {state} (agents/planner.md \"The issue\", State)")

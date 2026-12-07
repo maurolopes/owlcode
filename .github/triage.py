@@ -29,7 +29,7 @@ FAST_LANE = "fast-lane"
 QUESTION = "Question:"  # the title of an older issue that only held the owner's choice: no diff (before OWL-127)
 # The section "Decision" of an issue with an open choice (agents/planner.md "The issue", State), and the first words of a
 # line that answers it, in the section or in a comment: the owner's (`The owner's call, DATE: ...`) or the decider's
-# (`Decider's answer, DATE: ...`, agents/decider.md). orchestrator.py holds the same three (a test keeps them equal).
+# (`Decider's answer, DATE: ...`, agents/decider.md). orchestrator.py and linear.py hold the same (a test keeps them equal).
 DECISION = re.compile(r"^#+\s*Decision\s*$", re.IGNORECASE)
 ANSWERS = ("The owner's call", "Decider's answer")
 FAST_SIZES = ("XS", "S")

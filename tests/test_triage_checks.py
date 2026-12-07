@@ -266,6 +266,32 @@ def test_decision_open_ends_with_the_owners_or_the_deciders_answer():
     assert not triage.decision_open(issue("ABC-1", "Todo", description="## Why\n\nNo choice.")), "no section: nothing open"
 
 
+def test_linear_pys_decision_reads_as_triage_pys_with_no_triage_py():
+    """`create` runs in the review job from main's linear.py alone (review_steps.py `trusted`): its check needs no file
+    beside it, and reads a new issue's text as triage.py does."""
+    assert triage.DECISION.pattern == linear.DECISION.pattern and triage.ANSWERS == linear.ANSWERS
+    for text in (DECISION_TEXT, DECISION_TEXT.replace("30.", "30.\n\n- **The owner's call, 2026-12-07:** option 2."),
+                 "## Why\n\nNo choice.", DECISION_TEXT + "\n\nDecider's answer, 2026-12-07: below the section"):
+        assert linear.decision_open(text) == triage.decision_open(issue("ABC-1", "Todo", description=text))
+
+
+
+def test_create_files_an_open_choice_from_a_linear_py_with_no_triage_py(tmp_path):
+    alone = tmp_path / "trusted"
+    alone.mkdir()
+    (alone / "linear.py").write_text((REAL_REPO / ".github" / "linear.py").read_text())
+    spec = importlib.util.spec_from_file_location("linear_alone", alone / "linear.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    body = tmp_path / "d.md"
+    body.write_text(DECISION_TEXT)
+    fake = Fake()
+    assert module.run(["create", "ABC", "--title", "t", "--body-file", str(body)], post=fake) == 0
+    assert fake.calls[-1][1]["input"]["stateId"] == "s-decide"
+
+
 def test_decision_unanswered_lists_an_open_choice_in_triage_or_todo():
     issues = [issue("ABC-1", "Triage", description=DECISION_TEXT), issue("ABC-2", "Todo", description=DECISION_TEXT),
               issue("ABC-3", "Decide", description=DECISION_TEXT), issue("ABC-4", "Backlog", description=DECISION_TEXT),
