@@ -979,6 +979,10 @@ load, with the orchestrator's share (`pytest workers N` in the run line) as the 
 bump's pull request with its issue (a bump with no issue is a pure bump): `tests/test_pytest_workers.py` imports the plugin, so
 without `pythonpath` the product's pytest stops at collection and the bump's gates go red.
 
+A product that splits its browser suite into shards uploads one trace artifact for each shard and attempt, and writes the
+artifact's name in the field `artifact` of each flake record (OWL-157): `.github/flakes.py` names that artifact in the
+flake issue, and names `screenshots` for a record with no such field.
+
 1. **Two GitHub Apps** under the owner's account, implementer and reviewer, with the permissions in "The guards",
    installed on the repository. An app's private key can mint a token for each repository that the app is installed on.
    So **a public repository gets its own app pair**, installed on that repository only: its keys then reach nothing
