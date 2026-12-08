@@ -688,8 +688,10 @@ What keeps an agent from merging its own work, or from changing the rules that w
   For each required check of the ruleset (`python`, `leak`) that the pull request's own check rollup lacks or has not
   done, it reruns the latest `pull_request` run of that check's workflow for the head when it failed in attempt 1, with
   GitHub Actions' token. When none can be rerun, or GitHub refuses, it puts the label `recheck` on the pull request with
-  the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled` for that label (an app's label
-  starts workflows, GitHub Actions' token does not), and the review starts nothing for it. At most two tries per head, 30
+  the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled`, and their jobs run for that label only (for any other label they skip under an id and a name that are no
+  required check, so no label of an agent reruns a gate: the owner's call, 2026-12-08, OWL-164). An app's label
+  starts workflows, GitHub Actions' token does not, and the review starts nothing for it. A check whose run is in progress
+  and began less than 30 minutes ago is no miss (a rerun is not cancelled). At most two tries per head, 30
   minutes apart, with one comment that the watchdog edits; the third miss gives one comment for the owner and no more
   tries. It merges no main into the pull request and adds no commit (the rules of an approve).
 - **No agent attribution line** (AGENTS.md "Rules"). A commit with one is refused: by the commit-msg hook

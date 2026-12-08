@@ -30,7 +30,7 @@ the AGENTS.md of the repository that it changes. What they leave to this reposit
 
 - **The gates for the files of a diff** (the reviewer's gates when the `gates` workflow is off, the verdict's `gates`):
   `mise run gates` for every change. Its check is the job `python` of the workflow `gates`; for a docs-only change the job
-  `changes` skips its steps and the job passes (`.github/gates-needed.sh`): a gate job never skips as a whole.
+  `changes` skips its steps and the job passes (`.github/gates-needed.sh`): a gate job never skips as a whole (DECISIONS.md "Delivery" names the one exception: the run of a label other than `recheck`).
 - **A split by files** (planner.md "One issue or several"): the orchestrator (`orchestrator/`), the review and the other
   workflows with their scripts (`.github/`), the owner's and the agents' tools (`.workflow/`), the briefs (`agents/`),
   the skills (`.agents/skills/`) and the guards (`.agents/guards/`, `.githooks/`). The `intricate` label's security

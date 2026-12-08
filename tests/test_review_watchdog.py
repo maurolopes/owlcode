@@ -796,9 +796,9 @@ def gated(number: int, *, has: tuple[str, ...] = ("leak",), rollup: list[dict] |
 
 
 def wf(run_id: int, event: str = "pull_request", conclusion: str | None = "failure", attempt: int = 1,
-       status: str = "completed", number: int = 7) -> dict:
+       status: str = "completed", number: int = 7, created: str = OLD, started: str | None = None) -> dict:
     return {"id": run_id, "event": event, "status": status, "conclusion": conclusion, "run_attempt": attempt,
-            "head_sha": f"{number:040d}"}
+            "head_sha": f"{number:040d}", "created_at": created, "run_started_at": started or created}
 
 
 def tried(number: int, count: int, when: str) -> dict:
@@ -830,6 +830,23 @@ def test_a_missing_check_whose_run_failed_in_attempt_1_is_rerun_and_gets_no_labe
     assert again["runs"] == [], "a rerun already failed: GitHub cannot rerun it, so the label"
     [running] = recheck(gated(7), runs={GATES: [wf(5, status="queued", conclusion=None)]})
     assert running["runs"] == [], "a run that never left the queue holds its group: the label starts a new one"
+
+
+def test_a_run_in_progress_that_began_lately_is_not_cancelled_by_the_label():
+    """R1-2 of PR #90: the owner's rerun, or gates-retry, is attempt 2 of a run created long ago, but it began a minute ago. The
+    label's run would join its group and cancel it, so the pass waits RECHECK_WAIT from the run's start."""
+    began = "2026-11-05T11:59:00Z"
+    rerun = wf(5, status="in_progress", conclusion=None, attempt=2, started=began)  # created an hour ago, restarted a minute ago
+    assert recheck(gated(7, rollup=[{"name": "python", "status": "IN_PROGRESS"}, {"name": "leak", "status": "COMPLETED", "conclusion": "SUCCESS"}]),
+                   runs={GATES: [rerun]}) == []
+    assert recheck(gated(7), runs={GATES: [wf(5, status="queued", conclusion=None, created=FRESH)]}) == [], "a queued run of 10 minutes"
+    assert recheck(gated(7, comments=(tried(7, 2, OLD),)), runs={GATES: [rerun]}) == [], "no comment for the owner while it runs"
+    old = wf(5, status="in_progress", conclusion=None, started="2026-11-05T11:30:00Z")
+    assert [a["action"] for a in recheck(gated(7), runs={GATES: [old]})] == ["recheck"], "a run of 30 minutes counts as missing"
+    done = wf(5, attempt=2, conclusion="failure", started=began)
+    assert [a["action"] for a in recheck(gated(7), runs={GATES: [done]})] == ["recheck"], "a run that ended is no run in progress"
+    dispatch = wf(6, event="workflow_dispatch", status="in_progress", conclusion=None, started=began)
+    assert [a["action"] for a in recheck(gated(7), runs={GATES: [dispatch]})] == ["recheck"], "its group is another one"
 
 
 def test_a_head_with_every_required_check_done_gets_nothing_from_this_pass():
@@ -991,14 +1008,22 @@ def test_the_review_workflow_starts_nothing_for_the_label_recheck():
     assert "github.event.label.name != 'owner-approved'" in review["concurrency"]["group"], "a label has a group of its own"
 
 
-def test_gates_and_leak_start_on_the_label_recheck_and_no_other_label_cancels_or_skips_their_run():
+def test_gates_and_leak_start_on_the_label_recheck_and_skip_for_no_other_name_than_their_own():
     """`gates` and `leak` also start on `labeled`. A run for another label (the Area label at the opening, `escalated`) has a group
-    of its own, so it cancels no run of the head, and its job runs in full: a gate job never skips as a whole (OWL-30)."""
-    for name, base in (("gates.yml", {"opened", "synchronize", "reopened"}), ("leak.yml", {"opened", "synchronize", "reopened", "edited", "ready_for_review"})):
+    of its own, so it cancels no run of the head, and its jobs skip under an id and a name that are no required check, so that
+    run writes no `python` or `leak` that counts (OWL-164, the owner's call, 2026-12-08; OWL-30: a skipped required check counts
+    as passed, so no run may write a skipped `python` or `leak`)."""
+    for name, base, gate, required in (("gates.yml", {"opened", "synchronize", "reopened"}, "python-gate", "python"),
+                                       ("leak.yml", {"opened", "synchronize", "reopened", "edited", "ready_for_review"}, "leak-check", "leak")):
         flow = yaml.safe_load((REAL_REPO / ".github" / "workflows" / name).read_text())
         assert set(flow[True]["pull_request"]["types"]) == base | {"labeled"}, name
         group = flow["concurrency"]["group"]
         assert "github.event.action == 'labeled' && github.event.label.name != 'recheck'" in group and "github.run_id" in group, name
         assert flow["concurrency"]["cancel-in-progress"] is True
-        # a job that skips for a label would pass its required check with no run of its gate (OWL-30)
-        assert all("if" not in job or job["if"] == "${{ !cancelled() }}" for job in flow["jobs"].values()), name
+        # every job skips for a label other than `recheck`, and none has the name or the id of a required check
+        for job_id, job in flow["jobs"].items():
+            assert "github.event.label.name == 'recheck'" in job["if"] and "github.event.action != 'labeled'" in job["if"], (name, job_id)
+        assert required not in flow["jobs"] and gate in flow["jobs"], name
+        title = flow["jobs"][gate]["name"]
+        assert "github.event.label.name != 'recheck'" in title and title.endswith(f"|| '{required}' }}}}"), name
+        assert f"'{required} (skipped for another label)'" in title, name

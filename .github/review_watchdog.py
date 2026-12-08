@@ -110,14 +110,16 @@ request that is not a draft, whose head has a passed check `verdict` and auto-me
 of auto-merge. It reads the required checks of the default branch (the rules API) and takes those that the pull request's
 own check rollup lacks, or has not done (not completed, cancelled or stale), and that a workflow of RECHECK_WORKFLOWS
 writes (`python`: `gates.yml`, `leak`: `leak.yml`; a red check is no miss: `gates-failed` has it). A pull request that no
-check misses gets nothing. Else, in the order of the tries (at most RECHECK_TRIES per head, one comment that the watchdog
+check misses gets nothing, and so does one whose missing check has a run in progress that began less than RECHECK_WAIT ago (a
+rerun by the owner or by `gates-retry`: the label's run would cancel it). Else, in the order of the tries (at most RECHECK_TRIES per head, one comment that the watchdog
 edits, as `redispatch` does, with the count and the time in its marker):
 
 1. When the newest `pull_request` run of each missing check's workflow for the head failed in attempt 1 (`failure` or
    `startup_failure`), GitHub Actions' token reruns those runs.
 2. Else, or when GitHub refused a rerun, the reviewer app's token puts the label `recheck` on the pull request and takes it
-   off at once: `gates.yml` and `leak.yml` start on `pull_request` type `labeled` for that label, and an app's label starts
-   workflows where GitHub Actions' own token does not. The label is the one that the watchdog adds (it never adds
+   off at once: `gates.yml` and `leak.yml` start on `pull_request` type `labeled`, and their jobs run for that label only: for
+   any other label they skip under an id and a name that are no required check, so no other label reruns a gate (the owner's
+   call, 2026-12-08). An app's label starts workflows where GitHub Actions' own token does not. The label is the one that the watchdog adds (it never adds
    `owner-approved`). The review workflow starts nothing for it (`start` runs for the label `owner-approved` only).
 3. RECHECK_WAIT later, a head that still misses a check gets the second try, and RECHECK_WAIT after that, one comment for the
    owner (`recheck-miss`), once per head, and no more tries.
@@ -525,6 +527,13 @@ def newest_run(runs: Iterable[Mapping[str, Any]], head: str) -> Mapping[str, Any
     return max(mine, key=lambda r: int(r.get("id") or 0)) if mine else None
 
 
+def young_run(run: Mapping[str, Any], now: datetime) -> bool:
+    """Whether a run that is not completed began less than RECHECK_WAIT ago (`run_started_at`, which a rerun sets again, else
+    `created_at`). A run with no time counts as old: the pass then acts as it did before the check."""
+    began = when(run.get("run_started_at")) or when(run.get("created_at"))
+    return run.get("status") != DONE and began is not None and now - began < RECHECK_WAIT
+
+
 def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str], runs: Mapping[str, Mapping[str, Iterable[Mapping[str, Any]]]],
                     now: datetime, bot: str, workflows: Mapping[str, str] = RECHECK_WORKFLOWS) -> list[dict[str, Any]]:
     """The `recheck` and `recheck-miss` actions ("A missing required check" in the docstring). `runs` maps a head to the runs
@@ -537,6 +546,9 @@ def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str],
         missing = recheck_missing(pull, required, workflows, now)
         if not missing or head not in runs:
             continue
+        latest = [newest_run(runs[head].get(workflows[check], ()), head) for check in missing]
+        if any(r is not None and young_run(r, now) for r in latest):
+            continue  # a run in progress that began lately (a rerun, gates-retry): the label's run would cancel it
         count, last, comment = retries(pull, bot, head, RECHECK_FIND)
         base = {"pr": number, "head": head, "run": 0, "try": 0, "comment": 0, "checks": missing, "runs": [], "stale": False}
         if count >= RECHECK_TRIES:
@@ -545,7 +557,6 @@ def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str],
             continue
         if count and now - last < RECHECK_WAIT:
             continue
-        latest = [newest_run(runs[head].get(workflows[check], ()), head) for check in missing]
         # a failed run of attempt 1 is rerun, when each missing check has one: else one label starts them all
         rerun = [int(r["id"]) for r in latest if r is not None and failed_first(r)] if all(latest) else []
         labels = {str(n.get("name")) for n in nodes(pull.get("labels"))}
