@@ -25,7 +25,9 @@
         on `true` it ends this run's check `verdict` as failure (GitHub counts a neutral required check as passed)
     python3 -I .github/review_jobs.py carry
         `carry`: the approve's check on a branch update, a failed one on a dismissal (env COMMAND, PR, HEAD, REVIEWER,
-        GITHUB_REPOSITORY, GH_TOKEN); it writes reviews.jsonl and check.json
+        GITHUB_REPOSITORY, GH_TOKEN); it writes reviews.jsonl and check.json. The reviewer's own approve of a pull request that
+        changes a code owner's file, or a guarded file whose guard check did not pass, is carried as a failed check that waits
+        for the owner's label, as `review_report.py check` wrote it (OWL-168); the owner's approve is carried as it is
     python3 -I .github/review_jobs.py again
         `carry`: a real commit after the approve gets a new review as round 1 (env PR, HEAD, REVIEWER, MAIN,
         DISPATCH, GITHUB_REPOSITORY, GH_TOKEN; it reads reviews.jsonl, which `carry` wrote)
@@ -330,6 +332,34 @@ def posted() -> int:
     return 0
 
 
+def module(path: Path) -> Any:
+    """Main's script `path` as a module, to call its functions (the script does nothing at import)."""
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"{path} cannot be loaded")
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+def held_carry(body: dict[str, Any]) -> dict[str, Any]:
+    """The check that `carry` writes for an approve: the approve's success, unless the reviewer's own approve waits for the
+    owner's label (OWL-168). The owner's approve is the label's own: it carries as it is. The decision is main's verdict.py
+    `merges`, the text is `review_report.py`'s `held_body`, so the check says the same as the one `report` wrote."""
+    pr, repo = env("PR"), env("GITHUB_REPOSITORY")
+    verdicts = module(VERDICT)
+    last = verdicts.last_verdict(verdicts.read_reviews(Path("reviews.jsonl")), env("REVIEWER")) or {}
+    if body.get("conclusion") != "success" or last.get("owner"):
+        return body
+    files = gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100", "--paginate", "--jq", ".[]").stdout
+    done = subprocess.run([sys.executable, "-I", str(VERDICT), "merges", str(HERE / "CODEOWNERS"), "reviews.jsonl", "--reviewer",
+                           env("REVIEWER")], input=files, stdout=subprocess.PIPE, text=True, check=True)
+    data = json.loads(done.stdout)
+    reports = module(HERE / "review_report.py")
+    held = reports.held_files(data)
+    return reports.held_body(body, held, data["text"]) if held else body
+
+
 def carry() -> int:
     """The approve's check on a branch update, a failed one on a dismissal: verdict.py's `carry` or `dismissed` reads the
     reviews and says what check to write, or nothing."""
@@ -343,6 +373,8 @@ def carry() -> int:
     with open("check.json", "w") as check:
         python(VERDICT, env("COMMAND"), "reviews.jsonl", "--reviewer", env("REVIEWER"), "--head", head, stdout=check)
     if Path("check.json").stat().st_size:
+        if env("COMMAND") == "carry":
+            Path("check.json").write_text(json.dumps(held_carry(json.loads(Path("check.json").read_text()))) + "\n")
         say(Path("check.json").read_text().rstrip("\n"))
         gh("api", checks_api(), "--input", "check.json", stdout=subprocess.DEVNULL)
     return 0

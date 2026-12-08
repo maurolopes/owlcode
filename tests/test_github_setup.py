@@ -88,6 +88,22 @@ def test_an_existing_ruleset_keeps_the_owners_rules_and_its_checks_without_check
     assert not any(r["type"] == "required_status_checks" for r in fake.writes[0][2]["rules"])
 
 
+def test_a_setup_without_code_owners_removes_an_existing_code_owner_review_and_says_so(monkeypatch, capsys) -> None:
+    """OWL-168: the check `verdict` is the guard of a code owner's file and the label alone merges it, so the recommended command
+    has no `--code-owners`: the step turns an existing code owner review off and prints that line. A dry run sends nothing."""
+    current = {"id": 3, **setup.ruleset(["python", "verdict"], code_owners=True)}
+    replies = {f"repos/{NAME}/rulesets": [{"id": 3, "name": "main"}], f"repos/{NAME}/rulesets/3": current}
+    fake, said, code = run(monkeypatch, capsys, replies, "--dry-run", "--auto-merge", "--no-browser")
+    assert code == 0 and fake.writes == []
+    assert "ruleset:   removes the code owner review (the check verdict is the guard of a code owner's file)" in said
+    fake, said, code = run(monkeypatch, capsys, replies, "--auto-merge", "--no-browser")
+    [(method, path, body)] = fake.writes
+    assert (method, path) == ("PUT", f"repos/{NAME}/rulesets/3")
+    assert next(r for r in body["rules"] if r["type"] == "pull_request")["parameters"]["require_code_owner_review"] is False
+    fake, said, code = run(monkeypatch, capsys, replies, "--code-owners", "--auto-merge", "--no-browser")
+    assert fake.writes == [] and "code owner review" not in said, "the flag still keeps the review, for a repository that wants it"
+
+
 def test_a_ruleset_that_matches_sends_nothing(monkeypatch, capsys) -> None:
     wanted = setup.ruleset(["python", "verdict"], code_owners=True, bypass_admin=True)
     replies = {f"repos/{NAME}/rulesets": [{"id": 3, "name": "main"}], f"repos/{NAME}/rulesets/3": {"id": 3, **wanted}}

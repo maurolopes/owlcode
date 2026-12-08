@@ -2,6 +2,7 @@
 its steps with a fake gh (approve, request changes, needs-decision, a code owner's file, the owner's label, the gates are no part of it any more, auto-merge refused); this file holds the branches that only the script has."""
 
 import ast
+import importlib.util
 import json
 import subprocess
 import sys
@@ -40,7 +41,7 @@ def test_the_check_carries_the_approve_to_a_head_pushed_while_the_review_ran(tmp
     writes nothing, and the same head reads nothing more."""
     approve = reviews_line("APPROVED", "approve", "2026-10-28T11:00:00Z")
     carry = json.dumps({"name": "verdict", "head_sha": PUSHED, "status": "completed", "conclusion": "success"})
-    says = lambda text: {".github/verdict.py": VERDICT_FAKE.format(carry=text)}  # noqa: E731 (main's verdict.py, faked)
+    says = lambda text, owned=(): {".github/verdict.py": VERDICT_FAKE.format(carry=text, owned=list(owned))}  # noqa: E731 (faked)
     rules = [("pulls/7/reviews", approve, 0), ("headRefOid", PUSHED + "\n", 0)]
     run, calls = run_step(tmp_path / "pushed", "report", "check", rules, says(carry), check_env(tmp_path / "pushed"))
     assert run.returncode == 0, run.stdout + run.stderr
@@ -59,7 +60,9 @@ def test_the_check_carries_the_approve_to_a_head_pushed_while_the_review_ran(tmp
 
 
 VERDICT_FAKE = """import json, sys
-if sys.argv[1] == "check":
+if sys.argv[1] == "merges":
+    print(json.dumps({{"owned": {owned!r}, "guarded": [], "waits": [], "text": ""}}))
+elif sys.argv[1] == "check":
     print(json.dumps({{"name": "verdict", "head_sha": sys.argv[sys.argv.index("--head") + 1], "status": "completed",
                       "conclusion": "success", "output": {{"title": "Approved", "summary": "ok"}}}}))
 elif sys.argv[1] == "carry":
@@ -324,7 +327,7 @@ def test_an_unknown_refusal_of_auto_merge_escalates_at_once(tmp_path):
 START = ".workflow/start.py"  # a guarded file of this repository's list
 LISTED: dict[str, str] = {}  # this repository's own list (.github/guarded), which run_step copies
 UNSURE_TEXT = ("The reviewer approved PR #7. Its guard check did not pass for these files: .workflow/start.py (unsure: the new "
-               "command's input is not checked). The owner merges it, or adds the label owner-approved.\n")
+               "command's input is not checked). The owner adds the label owner-approved, or merges it.\n")
 
 
 def guarded_approve(guards: list[dict] | None) -> str:
@@ -406,3 +409,112 @@ def test_an_owners_file_and_a_guarded_file_wait_in_one_comment(tmp_path):
     run, calls = run_step(tmp_path / "passed", "report", REPORT_MERGE, [both, *view],
                           {**files, "reviews.jsonl": guarded_approve(ok)}, {"LINEAR_API_KEY": "key", "HEAD": HEAD})
     assert run.returncode == 0 and MERGE not in calls and "the guard check passed" not in run.stdout, run.stdout
+
+
+# OWL-168: the check `verdict` is the guard of a code owner's file, so the owner's label alone merges it
+
+OWNER_FILE = ".github/verdict.py"  # a file of this repository's CODEOWNERS
+OTHER_HEAD = "c" * 40
+
+
+def held_check(tmp_path: Path, files: str, guards: list[dict] | None = None, more: dict[str, str] | None = None, head_now: str = HEAD):
+    """The step `check` on the reviewer's approve (main's real verdict.py): the pull request changes `files`."""
+    view = [("--json state", "OPEN\n", 0), ("--json autoMergeRequest", "true\n", 0), ("--json headRefName", "abc-168-x\n", 0),
+            ("--json title", "A title\n", 0), ("--json headRefOid", head_now + "\n", 0)]
+    rules = [("pulls/7/reviews", guarded_approve(guards), 0), merge_files(files), *view]
+    run, calls = run_step(tmp_path, "report", "check", rules, {".github/linear.py": FAKE_LINEAR, **LISTED},
+                          {**check_env(tmp_path), "LINEAR_API_KEY": "key", **(more or {})})
+    work = tmp_path / "work"
+    return run, calls, json.loads((work / "check.json").read_text()), (tmp_path / "output").read_text()
+
+
+def test_an_approve_of_an_owners_file_gets_a_failed_check_until_the_owners_label(tmp_path):
+    """The rows of the issue: the reviewer's approve of a pull request that changes a code owner's file gives `verdict` not
+    passed, no auto-merge (an earlier one goes off), the label escalated and the issue in Escalated. The same head with the owner's
+    label gives `verdict` passed, and nothing waits (`merge` then turns auto-merge on). A label for another head lifts nothing."""
+    run, calls, body, out = held_check(tmp_path / "wait", OWNER_FILE)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert body["conclusion"] == "failure" and body["output"]["title"] == "Waits for the owner's label"
+    assert OWNER_FILE in body["output"]["summary"] and "owner-approved" in body["output"]["summary"]
+    assert out == "conclusion=failure\n" and MERGE not in calls
+    assert "api -X PATCH repos/owner/repo/check-runs/99 --input -" in calls
+    assert ADD_LABEL in calls and "pr merge 7 -R owner/repo --disable-auto" in calls
+    assert [c for c in calls if c.startswith("linear ")][-1] == "linear state ABC-9 Escalated"
+    assert "approved PR #7. It changes files that only the owner merges" in (tmp_path / "wait" / "work" / "owner.md").read_text()
+    run, calls, body, out = held_check(tmp_path / "label", OWNER_FILE, more={"OWNER_APPROVED": "true"})
+    assert run.returncode == 0 and body["conclusion"] == "success" and out == "conclusion=success\n"
+    assert ADD_LABEL not in calls and not any(c.startswith("linear ") and "Escalated" in c for c in calls)
+    run, calls, body, out = held_check(tmp_path / "other", OWNER_FILE, more={"OWNER_APPROVED": "true"}, head_now=OTHER_HEAD)
+    assert body["conclusion"] == "failure" and ADD_LABEL in calls, "the label stood for an older head"
+
+
+def test_an_approve_of_a_guarded_file_passes_only_with_its_guard_check(tmp_path):
+    """A guarded file whose guard check passed keeps today's behaviour: the check passes and nothing escalates. One whose guard
+    check did not pass waits for the label like a code owner's file, with the reviewer's reason in the check."""
+    run, calls, body, out = held_check(tmp_path / "no", START, [{"file": START, "weakens": "no", "reason": "a flag"}])
+    assert body["conclusion"] == "success" and out == "conclusion=success\n" and ADD_LABEL not in calls, run.stdout + run.stderr
+    run, calls, body, out = held_check(tmp_path / "unsure", START, [{"file": START, "weakens": "unsure", "reason": "not checked."}])
+    assert body["conclusion"] == "failure" and "unsure: not checked" in body["output"]["summary"] and ADD_LABEL in calls
+    run, calls, body, out = held_check(tmp_path / "free", "app/x.py")
+    assert body["conclusion"] == "success" and ADD_LABEL not in calls, "a free file waits for nothing"
+    review = {"user": {"login": "maurolopes-reviewer[bot]"}, "state": "CHANGES_REQUESTED", "submitted_at": "2026-12-06T11:00:00Z",
+              "body": "x\n\n```json\n" + json.dumps({"verdict": "request-changes", "round": 1}) + "\n```\n", "html_url": "u"}
+    rules = [("pulls/7/reviews", json.dumps(review) + "\n", 0), merge_files(OWNER_FILE), ("--json headRefOid", HEAD + "\n", 0)]
+    run, calls = run_step(tmp_path / "changes", "report", "check", rules, None, check_env(tmp_path / "changes"))
+    assert run.returncode == 0 and ADD_LABEL not in calls, "a failed review reads no files and escalates nothing here"
+
+
+def test_a_head_pushed_while_the_review_ran_waits_for_the_label_too(tmp_path):
+    """`check` carries the approve to a head pushed while the review ran: for a code owner's file that carried check fails too."""
+    carry = json.dumps({"name": "verdict", "head_sha": PUSHED, "status": "completed", "conclusion": "success",
+                        "output": {"title": "Approved, carried", "summary": "s"}})
+    files = {".github/verdict.py": VERDICT_FAKE.format(carry=carry, owned=[OWNER_FILE])}
+    rules = [("pulls/7/reviews", reviews_line("APPROVED", "approve", "2026-10-28T11:00:00Z"), 0), merge_files(OWNER_FILE),
+             ("--json state", "OPEN\n", 0), ("--json headRefName", "abc-168-x\n", 0), ("--json title", "A title\n", 0),
+             ("headRefOid", PUSHED + "\n", 0)]
+    run, _ = run_step(tmp_path, "report", "check", rules, {**files, ".github/linear.py": FAKE_LINEAR},
+                      {**check_env(tmp_path), "LINEAR_API_KEY": "key"})
+    assert run.returncode == 0, run.stdout + run.stderr
+    written = json.loads((tmp_path / "work" / "carry.json").read_text())
+    assert written["head_sha"] == PUSHED and written["conclusion"] == "failure"
+    assert written["output"]["title"] == "Waits for the owner's label"
+
+
+def reviews_text(owner: str = "") -> str:
+    """The reviews file of a pull request: the reviewer app's approve, or the owner's (the reviewer app posts it)."""
+    data: dict = {"pull_request": 7, "commit": HEAD, "round": 1, "verdict": "approve", "summary": "ok"}
+    if owner:
+        data["approved_by"] = owner
+    return json.dumps({"user": {"login": "maurolopes-reviewer[bot]"}, "state": "APPROVED", "submitted_at": "2026-12-06T11:00:00Z",
+                       "body": f"Summary.\n\n```json\n{json.dumps(data)}\n```\n", "html_url": "u"}) + "\n"
+
+
+def test_a_branch_update_carries_an_approve_of_an_owners_file_as_a_failed_check(tmp_path, monkeypatch):
+    """The job `carry` writes the approve's check to the head of a branch update. The reviewer's own approve of a code owner's file
+    (or a guarded one whose guard check did not pass) waits for the label on the new head too; the owner's approve, a free file and
+    a failed check carry as they are."""
+    spec = importlib.util.spec_from_file_location("review_jobs_hold", REPO / ".github" / "review_jobs.py")
+    assert spec is not None and spec.loader is not None
+    jobs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(jobs)
+    changed = {"files": ""}
+    monkeypatch.setattr(jobs, "gh", lambda *args, **kw: subprocess.CompletedProcess(args, 0, stdout=changed["files"]))
+    monkeypatch.chdir(tmp_path)
+    for name, value in (("PR", "7"), ("GITHUB_REPOSITORY", "owner/repo"), ("REVIEWER", "maurolopes-reviewer[bot]")):
+        monkeypatch.setenv(name, value)
+    passed = {"name": "verdict", "head_sha": PUSHED, "status": "completed", "conclusion": "success", "details_url": "u",
+              "output": {"title": "Approved, carried from aaaaaaa", "summary": "s"}}
+
+    def carried(name: str, reviews: str, status: dict = passed) -> dict:
+        (tmp_path / "reviews.jsonl").write_text(reviews)
+        changed["files"] = merge_files(name)[1]
+        return jobs.held_carry(dict(status))  # type: ignore[no-any-return]
+
+    held = carried(OWNER_FILE, reviews_text())
+    assert held["conclusion"] == "failure" and held["head_sha"] == PUSHED and held["details_url"] == "u"
+    assert held["output"]["title"] == "Waits for the owner's label" and OWNER_FILE in held["output"]["summary"]
+    assert carried(OWNER_FILE, reviews_text("maurolopes")) == passed, "the owner's approve is the label's own"
+    assert carried("app/x.py", reviews_text()) == passed, "a free file waits for nothing"
+    assert carried(START, reviews_text())["conclusion"] == "failure", "no guard check in the verdict: a guarded file waits"
+    failed = {**passed, "conclusion": "failure"}
+    assert carried(OWNER_FILE, reviews_text(), failed) == failed

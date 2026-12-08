@@ -8,7 +8,10 @@
     python3 .github/review_report.py check
         the check `verdict` from the verdict the review posted (main's verdict.py `check`), and the approve's check carried
         to a head pushed while the review ran. It writes the step's output `conclusion`. The check holds only the review:
-        the gates are required checks of their own, and gates_failed.py sends a failed head back (OWL-30)
+        the gates are required checks of their own, and gates_failed.py sends a failed head back (OWL-30). An approve of a
+        pull request that changes a code owner's file, or a guarded file whose guard check did not pass, gets a failed check
+        until the owner's label stands for the head: `verdict` is the guard of these files (OWL-168), and the same command
+        then turns auto-merge off, adds the label `escalated` and moves the issue to Escalated, as `merge` does for an approve
     python3 .github/review_report.py pushed
         a real commit pushed while the review ran: the reviewer app's comment, then a new review of main's workflow
     python3 .github/review_report.py escalated
@@ -17,10 +20,10 @@
         the owner's label `owner-approved` gave the check: the issue to Approved, and the follow-up lines of the last review
         that ended in a question for the owner into the Area's collecting issue (`linear.py follow-up`)
     python3 .github/review_report.py merge
-        an approve: GitHub's auto-merge with the implementer app's token (tried again on "Base branch was modified", on
-        "is in clean (unstable, has_hooks) status" and on a 5xx; any other refusal escalates), or, for a code owner's file
-        or a guarded file whose guard check did not pass (main's verdict.py `merges`), without the owner's label, no
-        auto-merge, the label `escalated` and the issue to Escalated
+        an approve whose check passed: GitHub's auto-merge with the implementer app's token (tried again on "Base branch was
+        modified", on "is in clean (unstable, has_hooks) status" and on a 5xx; any other refusal escalates). The check passes
+        for a code owner's file, or a guarded file whose guard check did not pass (main's verdict.py `merges`), only with
+        the owner's label, so the wait for the owner is in `check`; `merge` keeps the same rule as a second guard
 
 Each command reads the job's environment: PR, HEAD (the head the review read), SINCE (the verdicts from that time on),
 CHECK (the check run's id), REVIEWER (the reviewer app's login), GH_TOKEN, GITHUB_REPOSITORY, and its step's own variables
@@ -54,6 +57,7 @@ RETRY = re.compile(r"Base branch was modified|is in (clean|unstable|has_hooks) s
 FENCED = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 FROM_LINE = re.compile(r"^From:\s*PR #\d+, round \d+, \S+, depth (\d+)\s*$", re.MULTILINE)
 FOLLOW_UP_LABEL = "follow-up"
+HELD_TITLE = "Waits for the owner's label"  # the title of the failed check `verdict` of an approve that waits (branch_update.py and gates_failed.py read it)
 FOLLOW_UP_MAX = 5  # the schema's cap of `follow_up: true` findings in one verdict
 MERGES_AT_ONCE = ("CLEAN", "UNSTABLE", "HAS_HOOKS")  # the states in which gh merges at once
 
@@ -174,6 +178,21 @@ def early() -> int:
     return 0
 
 
+def held_files(data: dict[str, Any]) -> list[str]:
+    """The files of the approve that only the owner's label lets through: the owner's files, and each guarded file whose guard
+    check did not pass."""
+    return [*data["owned"], *(w["file"] for w in data["waits"])]
+
+
+def held_body(body: dict[str, Any], held: list[str], text: str) -> dict[str, Any]:
+    """The failed check of an approve that waits for the owner's label (OWL-168): the ruleset `main` has no code owner review,
+    so the check `verdict` is the guard. The label gives the check again (`owner_review`), with the approve it posts."""
+    guards = f" Its guard check did not pass for: {text}." if text else ""
+    summary = (f"The reviewer approved this head, but it changes files that only the owner merges ({', '.join(held)}).{guards} "
+               "The check passes when the owner adds the label owner-approved.")
+    return {**body, "conclusion": "failure", "output": {"title": HELD_TITLE, "summary": summary}}
+
+
 def check() -> int:
     """The check `verdict`, from the verdict the review posted and nothing else: the gates are required checks of their
     own, so the ruleset holds a red gate, and gates_failed.py sends an approved head with a red gate back to an
@@ -183,17 +202,29 @@ def check() -> int:
     Path("reviews.jsonl").write_text(reviews)
     body = json.loads(must(script("verdict.py", "check", "reviews.jsonl", "--reviewer", env("REVIEWER"), "--head", head,
                                   "--since", env("SINCE"), "--review", env("MODEL"))))
+    held, data = [], {}
+    if body["conclusion"] == "success":  # an approve: a file that only the owner merges needs the owner's label first
+        data = merge_waits("reviews.jsonl")
+        held = held_files(data)
+        if held and not lifted():
+            body = held_body(body, held, data["text"])
+        else:
+            held = []
     text = json.dumps(body)
     Path("check.json").write_text(text + "\n")
     say(text)
     output(conclusion=str(body["conclusion"]))
     update = {k: v for k, v in body.items() if k != "head_sha"}  # an update takes no head_sha: the run keeps its commit
     must(gh("api", "-X", "PATCH", f"repos/{repo}/check-runs/{env('CHECK')}", "--input", "-", stdin=json.dumps(update)))
+    if held:  # the failed check is written: now the pull request waits in Escalated, as an approve did before OWL-168
+        owners_merge(data["owned"], data["text"])
     # a push while the review ran: its carry run read the verdicts before this one, so the carry runs again here
     now = view("headRefOid")
     if now != head:
         must(subprocess.run(["git", "fetch", "-q", "origin", now], text=True, check=False))
         carry = must(script("verdict.py", "carry", "reviews.jsonl", "--reviewer", env("REVIEWER"), "--head", now))
+        if carry and held:  # the approve waits for the owner's label: so does the new head
+            carry = json.dumps(held_body(json.loads(carry), held, data["text"])) + "\n"
         Path("carry.json").write_text(carry)
         if carry:
             say(carry.rstrip("\n"))
@@ -440,15 +471,15 @@ def wait_text(pr: str, owned: list[str], waits: str) -> str:
     guard check did not pass with the reviewer's answer and reason (verdict.py `merges`' `text`)."""
     guards = f"Its guard check did not pass for these files: {waits}." if waits else ""
     if not owned:
-        return f"The reviewer approved PR #{pr}. {guards} The owner merges it, or adds the label owner-approved.\n"
+        return f"The reviewer approved PR #{pr}. {guards} The owner adds the label owner-approved, or merges it.\n"
     files = "".join(f"- {path}\n" for path in owned)
     limits = env("OWNER_LIMITS_FILE") or "limits.toml"  # as verdict.py reads it
     return (f"The reviewer approved PR #{pr}. It changes files that only the owner merges (.github/CODEOWNERS, an "
             f"owner's key of {limits}, or AGENTS.md's section Autonomous runs):\n\n"
             f"{files}\n" + (f"{guards}\n\n" if guards else "") +
-            "Read the change and merge the pull request on GitHub (no auto-merge for these files): the issue goes to "
-            "Done. Or move the issue to Todo with an answer, or to Canceled to drop it (and close the pull request on "
-            "GitHub).\n")
+            "Read the change and add the label owner-approved: the check verdict then passes and auto-merge goes on, and the "
+            "issue goes to Done at the merge. Or move the issue to Todo with an answer, or to Canceled to drop it (and close "
+            "the pull request on GitHub).\n")
 
 
 def owners_merge(owned: list[str], waits: str = "") -> int:

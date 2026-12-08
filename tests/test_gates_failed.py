@@ -86,6 +86,18 @@ def test_a_failed_gate_on_an_approved_head_gives_one_comment_and_the_issue_goes_
     assert f"::notice::PR #7: gates did not pass on the approved head {HEAD}: python" in capsys.readouterr().out
 
 
+def test_a_failed_gate_on_a_head_that_waits_for_the_owners_label_is_sent_back_too(monkeypatch):
+    """OWL-168: the reviewer approved the head, and `verdict` failed only to wait for the owner's label (a code owner's file): a red
+    gate on it goes back to an implementer as on any approved head. A failed `verdict` of another title is no approve."""
+    assert gates.HELD_TITLE == "Waits for the owner's label"
+    held = {**run("verdict", "FAILURE", 20), "title": gates.HELD_TITLE}
+    other = {**run("verdict", "FAILURE", 20), "title": "Request changes, round 1"}
+    Tools(monkeypatch, [])
+    assert [p["number"] for p, _ in gates.to_send(reply(pull(runs=[held, run("python", "FAILURE", 10)])), ["python"])] == [7]
+    assert gates.to_send(reply(pull(runs=[other, run("python", "FAILURE", 10)])), ["python"]) == []
+    assert gates.to_send(reply(pull(runs=[held, run("python", "SUCCESS", 10)])), ["python"]) == [], "no red gate, nothing to send"
+
+
 def test_a_passed_run_gives_nothing(monkeypatch, capsys):
     """A run that passed, one whose gate is neutral, a gate that is not on the head (a conflict gets no gates run), and a
     gate that still runs say nothing: its end starts the workflow again."""

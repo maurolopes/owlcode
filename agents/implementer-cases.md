@@ -340,7 +340,7 @@ a fix round ("When a review asks for changes").
 When the pull request was approved, the workflow's
 comment starts the count again: the review after your fix is round 1, and its approve turns auto-merge on again. When
 the pull request changes a code owner's file, or a guarded file whose guard check did not pass, that approve sends the
-issue back to Escalated with the label `escalated` and the owner merges it, as for the first approve (agents/README.md "The guards").
+issue back to Escalated with the label `escalated` and a failed check `verdict` until the owner's label, as for the first approve (agents/README.md "The guards").
 
 After an approve, push nothing more to the branch: a commit after it leaves the new head without the check `verdict` and
 starts the loop again. A pull request that is only behind main needs no update: nothing merges main into it, and GitHub
@@ -369,7 +369,7 @@ escalates nothing (the owner's call, 2026-11-18). A rerun that passes writes the
 rerun that fails sends a message again (step 7 of "When you are done"). This holds for an attempt 2 of either workflow: both
 rerun with GitHub Actions' own token, after which `verdict-rerun` may not start. When the attempt 2 passed and the check
 `verdict` still fails after 5 minutes, the owner reruns the gates once more (agents/README.md "Review rounds"). Then read the check `verdict` of the head (`gh pr checks N`): when it passes already, the owner's rerun came before your run, and
-the issue is in Approved, merged, or in Escalated for a code owner's file (or a guarded file whose guard check did not pass) without the owner's label (the owner merges it); do nothing more and
+the issue is in Approved, merged, or in Escalated for a code owner's file (or a guarded file whose guard check did not pass) without the owner's label (its check `verdict` fails until the label); do nothing more and
 stop. Else, when no rerun can come or runs, say in a
 comment on the issue that the gates failed for a cause outside the branch, move the issue to Escalated and add the label
 `escalated` to the pull request ("Asking the owner"), then stop: the owner's rerun is the answer. Without that

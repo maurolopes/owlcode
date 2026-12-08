@@ -140,6 +140,13 @@ say so and ask the owner first.
     merged on the reviewer app's approve alone, the owner their author, 2026-10-26). The owner's label
     `owner-approved` is also the owner's merge (2026-11-05, the owner's call): on its head, auto-merge goes on for a
     code owner's file too, since the owner saw the head (two pull requests waited for a third click after the label).
+    **The check `verdict` is the guard of a code owner's file** (2026-12-08, the owner's call, OWL-168): the code owner
+    review of the ruleset needed a second step after the label (the reviewer app's approve and the label are not the
+    owner's review: a pull request with all three required checks green stayed BLOCKED). So the reviewer's approve of a
+    pull request that changes a code owner's file, or a guarded file whose guard check did not pass, gets `verdict` not
+    passed until the owner's label stands for the head, and the label alone merges it. A branch update carries the
+    reviewer's own approve as the same failed check. The ruleset has no code owner review (`owlcode github-setup` without
+    `--code-owners`); CODEOWNERS stays, since the loop reads it to find a code owner's file.
     The merge is GitHub's, under the ruleset, or the owner's; no agent merges. The state was named Needs decision until
     the same day; "Blocked" was rejected, since it reads as blocked by another task.
 - **Two states wait on the owner: Decide holds an issue with an open choice, Merge holds a pull request that waits for

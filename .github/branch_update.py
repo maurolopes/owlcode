@@ -33,7 +33,7 @@ is CONFLICTING. GitHub computes `mergeable` lazily after main moves, so a read a
 with nothing to update, a queue pull request that reads UNKNOWN makes the choice `pending`, and the workflow reads the pull
 requests again after a wait, up to a fixed number of reads (a run 4 s after a merge once read UNKNOWN as no conflict,
 and the next run came only at the next merge, so a conflict waited with no sign). The oldest auto-merge goes first. After it, an approved pull request
-that waits for the owner's merge (the label `escalated`, no auto-merge, a successful `verdict`, since it changes a
+that waits for the owner's merge (the label `escalated`, no auto-merge, a `verdict` that passed or failed only to wait for the owner's label, since it changes a
 code owner's file) is checked the same way, the oldest first. Last comes a ready pull request whose head has no check
 `verdict` at all (OWL-160; its gates never ran, so failed checks do not matter): GitHub runs no `pull_request` workflow for a pull request that conflicts with its base, so a
 ready mark that came after a conflict gets no gates and no review, and nothing else sends it back. It is picked in
@@ -80,7 +80,7 @@ QUERY = """query($owner: String!, $name: String!) {
               statusCheckRollup {
                 contexts(first: 100) {
                   nodes {
-                    ... on CheckRun { databaseId name status conclusion checkSuite { app { slug } } }
+                    ... on CheckRun { databaseId name status conclusion title checkSuite { app { slug } } }
                     ... on StatusContext { context state }
                   }
                 }
@@ -142,7 +142,7 @@ def checks(pull: dict[str, Any]) -> str | None:
     for run in newest(pull).values():
         if run.get("status") != "COMPLETED":
             states.append("PENDING")
-        elif run.get("conclusion") in FAILED_RUN:
+        elif run.get("conclusion") in FAILED_RUN and not (run["name"] == "verdict" and held(run)):
             states.append("FAILURE")
         else:
             states.append("SUCCESS")
@@ -155,11 +155,21 @@ def checks(pull: dict[str, Any]) -> str | None:
     return "SUCCESS"
 
 
+# the title of the failed check `verdict` of an approve that waits for the owner's label (review_report.py `HELD_TITLE`, OWL-168)
+HELD_TITLE = "Waits for the owner's label"
+
+
+def held(run: dict[str, Any]) -> bool:
+    """Whether a check run is the failed `verdict` of an approve that waits for the owner's label: the review approved the head."""
+    return run.get("conclusion") == "FAILURE" and run.get("title") == HELD_TITLE
+
+
 def approved(pull: dict[str, Any]) -> bool:
-    """Whether the newest check `verdict` of the head passed. GraphQL hides a private app's name (the reviewer app's check
+    """Whether the newest check `verdict` of the head passed, or failed only to wait for the owner's label (the review approved
+    it: such a head waits in Escalated and a conflict on it goes back to its session). GraphQL hides a private app's name (the reviewer app's check
     reads `app: null`, measured 2026-10-28), so only GitHub Actions' checks are left out: a workflow job named `verdict`
     would write one, and the ruleset would not count it."""
-    return any(name == "verdict" and slug != "github-actions" and run.get("conclusion") == "SUCCESS"
+    return any(name == "verdict" and slug != "github-actions" and (run.get("conclusion") == "SUCCESS" or held(run))
                for (slug, name), run in newest(pull).items())
 
 
