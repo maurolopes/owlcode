@@ -4501,8 +4501,9 @@ class Runner:
                 lines.append(Wait(key, "no Area label, and its origin could not be read", f" ({unread[key]})") if why
                              else Wait(key, waits))
                 continue
-            # A key whose own start ended (a retry, `ended`, `unclaimed`) is no Todo-again case: no line for it.
-            woke = self.wake_todo(key, rest_of, dry, {} if key in ended or key in self.unclaimed or key in self.live else seen, lines)
+            # A key whose own start ended (a retry, `ended`, `unclaimed`) is no Todo-again case: the retry start comes, with no wake and no line.
+            own = key in ended or key in self.unclaimed or key in self.live
+            woke = self.wake_todo(key, set() if own else rest_of, dry, {} if own else seen, lines)
             if woke is not None:
                 lines += woke
                 continue

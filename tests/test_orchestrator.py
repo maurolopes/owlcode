@@ -1731,6 +1731,18 @@ def test_todo_again_logs_the_statuses_when_no_session_can_be_woken(tmp_path: Pat
     assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False)[0].startswith("started ABC-635")
 
 
+def test_a_paseo_start_that_ended_in_error_gets_its_retry_and_no_wake(tmp_path: Path) -> None:
+    """OWL-165 review: the wake never goes to the agent of a start that ended before its claim."""
+    fake = FakePaseo()
+    fake.replies["send"] = ""
+    fake.replies["ls"] = _paseo_agents(("a1b2c3d4-0001", "ABC-635 ·", "error"))
+    runner, _, _, _ = runner_of(tmp_path, session_host="paseo", run_command="paseo run --no-wait --quiet x")
+    runner.host = orch.PaseoHost(fake)
+    runner.unclaimed["ABC-635"] = orch.Started("a1b2c3d4-0001", 0.0, "ABC-635 ·")
+    lines = runner.start_round([issue("ABC-635", area="docs")], [], dry=False)
+    assert not any(c[1] == "send" for c in fake.calls) and not any("Todo again" in str(line) for line in lines)
+
+
 def test_a_wake_that_raises_gives_one_event_and_the_start_goes_on_in_the_next_round(tmp_path: Path) -> None:
     runner, host, _, _ = runner_of(tmp_path)
     host.spaces = [_space("ABC-635", "idle")]
