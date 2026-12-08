@@ -1,9 +1,10 @@
 # This repository's gates (AGENTS.md "Rules"): the job `changes` plans them (.github/gates-needed.sh: `none` for a
 # docs-only change), and the job `python` runs `mise run gates` (Ruff, mypy strict, pytest and gitleaks over the
 # history) on each pull request and on each push to main. `python` is a required check of the ruleset `main`. GitHub counts
-# a skipped required check as passed, so a gate job never skips as a whole (OWL-30): `python` always runs, and on a
+# a skipped required check as passed, so no run writes a skipped `python` (OWL-30): `python` always runs, and on a
 # docs-only change its steps are skipped and the job passes. A failed `changes` fails `python` in its first step, so a
-# gate that did not run never stands as a pass. The workflow gates-failed.yml sends an approved head with a red gate back to
+# gate that did not run never stands as a pass. The one skip is the run for a label other than `recheck` (OWL-164): its jobs
+# skip under an id and a name that are no required check. The workflow gates-failed.yml sends an approved head with a red gate back to
 # an implementer. This file is this repository's own: a product that uses the loop has its own gates workflow, and
 # .workflow/loop-files.txt leaves this file out.
 name: gates
@@ -18,15 +19,17 @@ on:
 permissions:
   contents: read
 
-# A run for another label (the Area label at the opening, `escalated`) has a group of its own: it cancels no run of the head. Its
-# jobs run in full, since a gate job never skips as a whole. The label `recheck` shares the head's group, so it replaces a run
-# that never left the queue.
+# A run for another label than `recheck` (the Area label at the opening, `escalated`) has a group of its own: it cancels no
+# run of the head. Its jobs skip, and the skipped gate job has an id and a name that are no required check, so that run writes
+# no `python` check that counts for the pull request (OWL-164: an agent's label never reruns a gate). The label `recheck`
+# shares the head's group, so it replaces a run that never left the queue.
 concurrency:
   group: gates-${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') && format('label-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   changes:
+    if: ${{ github.event.action != 'labeled' || github.event.label.name == 'recheck' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -46,10 +49,14 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: sh .github/gates-attribution.sh
 
-  python:
+  # The id is no required check's name, and the name of a run for another label is none either: whatever name GitHub gives a
+  # skipped job, it is never `python` (a skipped required check counts as passed)
+  python-gate:
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') && 'python (skipped for another label)' || 'python' }}
     needs: changes
-    # not cancelled: the job runs also when `changes` failed, and its first step then fails it
-    if: ${{ !cancelled() }}
+    # not cancelled: the job runs also when `changes` failed, and its first step then fails it; it skips only for a label
+    # other than `recheck`
+    if: ${{ !cancelled() && (github.event.action != 'labeled' || github.event.label.name == 'recheck') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
