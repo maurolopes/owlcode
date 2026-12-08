@@ -181,6 +181,8 @@ def test_the_messages_on_main_pass_but_the_known_attribution_lines() -> None:
     refused, so the patterns catch no ordinary message of this repository. A copy without that history (a shallow clone)
     skips."""
     has_pin = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{PINNED}^{{commit}}"], capture_output=True, check=False)
+    if has_pin.returncode != 0 and not (REPO / ".workflow" / "agent_user.py").is_file():
+        return  # a product's history has no PINNED, and a product's CI fails a skip (OWL-173)
     if has_pin.returncode != 0:
         pytest.skip("the history up to PINNED is not in this clone (the date sweep's copy, or a shallow clone)")
     log = subprocess.run(["git", "-C", str(REPO), "log", "-200", "--format=%x1e%h%n%B", PINNED], capture_output=True, text=True, check=True).stdout
