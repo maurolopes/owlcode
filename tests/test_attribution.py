@@ -178,8 +178,8 @@ def test_the_hook_passes_a_normal_message_and_reads_no_diff(repo: tuple[Path, di
 
 def test_the_messages_on_main_pass_but_the_known_attribution_lines() -> None:
     """The 200 commits up to PINNED (CI fetches the whole history for this test): only the commits that carry a real attribution line are
-    refused, so the patterns catch no ordinary message of this repository. A copy without that history (a shallow clone)
-    skips."""
+    refused, so the patterns catch no ordinary message of this repository. A product's copy, with no PINNED in its history,
+    returns (its CI fails a skip). A shallow clone of the loop's repository skips."""
     has_pin = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{PINNED}^{{commit}}"], capture_output=True, check=False)
     if has_pin.returncode != 0 and not (REPO / ".workflow" / "agent_user.py").is_file():
         return  # a product's history has no PINNED, and a product's CI fails a skip (OWL-173)
