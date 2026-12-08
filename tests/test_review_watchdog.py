@@ -1053,7 +1053,7 @@ def test_gates_and_leak_start_on_a_label_and_their_jobs_always_run():
     run of the head (a rerun that runs, a `recheck` run), and its jobs run in full under their own names: no run writes a skipped
     `python` or `leak` (OWL-30: a skipped required check counts as passed; OWL-164, the owner's call, 2026-12-08: a skip under
     another name hid the passed check, because GitHub reads a required check from the newest run of its workflow)."""
-    if not (REAL_REPO / "orchestrator").is_dir():
+    if not (REAL_REPO / ".workflow" / "agent_user.py").is_file():
         pytest.skip("gates.yml and leak.yml are a product's own: only the loop's repository checks them (OWL-171)")
     for name, base, gate in (("gates.yml", {"opened", "synchronize", "reopened"}, "python"),
                              ("leak.yml", {"opened", "synchronize", "reopened", "edited", "ready_for_review"}, "leak")):
