@@ -1687,7 +1687,7 @@ PLAN_VERSION = 9  # 2: the skipped issues are `session` and `hands_off`, no long
 AREA_WAIT = "area "  # the first word of `pick_starts`' reason for the Area rule: such an issue waits in its Area's queue
 NO_SLOT = "no free slot"  # an issue with an Area that waits for a slot waits in its Area's queue too: the round's line has the count
 STARTS = ("started", "would_start")
-QUIET = ("would_start", "would_start_fix", "would_escalate", "would_wake", "would_start_decider")  # a dry run's events that repeat each round: the loop prints them when they change
+QUIET = ("would_start", "would_start_fix", "would_escalate", "would_wake", "would_start_decider", "no_wake")  # a dry run's events that repeat each round: the loop prints them when they change
 HEARTBEAT_SECONDS = 900  # a quiet loop prints one `no change since` line after this long
 # The time limits of a stale pull request. Constants, not config keys: an installed config needs no new key.
 NO_REVIEW_SECONDS = 20 * 60  # ready, and no `verdict` run on its head this long after its last commit: no review started
@@ -2903,6 +2903,8 @@ class PaseoEndpoints:
     answer, so no round decides on half a list. The stops of every endpoint are read; for one profile, the first endpoint's
     stop counts (the products' order)."""
 
+    done_wakes_todo = True  # as `PaseoHost`: each endpoint is one (OWL-165)
+
     def __init__(self, by_team: Mapping[str, PaseoHost], default: PaseoHost) -> None:
         self.by_team = {team.upper(): host for team, host in by_team.items()}
         self.default = default  # the first product's endpoint: a key of no team
@@ -3863,6 +3865,7 @@ class Runner:
     confirmed_at: float = 0.0  # when `confirmed_slot` was confirmed: it holds the other teams' slot only while its session is listed, or within `claim_grace_seconds` (OWL-146)
     woke: dict[str, float] = field(default_factory=dict)  # key -> the wait's start (`waiting_since`) whose session was woken: one wake
     # for each event, in memory only (a restart may wake once more: the draft claim still guards the fix round)
+    todo_woken_at: dict[str, float] = field(default_factory=dict)  # key in Todo -> when its wake was sent: the woken wait ends after `claim_grace_seconds` for a key that shows no idle session
     todo_wake: dict[str, bool] = field(default_factory=dict)  # key in Todo -> True: its idle session was woken, False: the wake found none
     woke_at: dict[str, float] = field(default_factory=dict)  # key -> when its wake went out: no new session for `claim_grace_seconds` after it (memory only)
     fix_waits: dict[str, str] = field(default_factory=dict)  # key -> why this round's fix wait neither starts nor escalates (BUSY_WAIT, SLOT_WAIT): the plan's `other_waits`
@@ -4383,6 +4386,7 @@ class Runner:
         recent = {k for k, at in self.last_start.items() if now - at < self.cfg.claim_grace_seconds} | alive
         busy: set[str] = set()
         rest_of: set[str] = set()
+        idle_now: set[str] = set()
         seen: dict[str, list[str]] = {}
         no_list = False
         deciders: dict[str, bool] = {}
@@ -4397,6 +4401,7 @@ class Runner:
             busy = {k for k, status in spaces if status in BUSY}
             # On Paseo a first session that a daemon restart closed shows `done`, not `idle`: the Todo wake reaches it too (OWL-165).
             # On herdr `done` is a finished run, so only `idle` counts there, as before.
+            idle_now = {k for k, status in spaces if status == "idle"} - busy
             wakes_from = ("idle", "done") if getattr(self.host, "done_wakes_todo", False) else ("idle",)
             rest_of = {k for k, status in spaces if status in wakes_from} - busy
             seen = {k: sorted({status for key, status in spaces if key == k}) for k, _ in spaces}
@@ -4449,6 +4454,7 @@ class Runner:
         candidates = [i for i in candidates if i not in undecided]
         for key in [k for k in self.todo_wake if k not in in_todo]:
             del self.todo_wake[key]
+            self.todo_woken_at.pop(key, None)
         # A follow-up waits for the merge of its pull request: main does not hold the change before it.
         unmerged = {str(i["identifier"]): n for i in candidates if (n := unmerged_origin(i, prs)) is not None}
         lines += [Wait(key, merge_wait(n)) for key, n in unmerged.items()]
@@ -4503,7 +4509,7 @@ class Runner:
                 continue
             # A key whose own start ended (a retry, `ended`, `unclaimed`) is no Todo-again case: the retry start comes, with no wake and no line.
             own = key in ended or key in self.unclaimed or key in self.live
-            woke = self.wake_todo(key, set() if own else rest_of, dry, {} if own else seen, lines)
+            woke = self.wake_todo(key, set() if own else rest_of, dry, {} if own else seen, lines, idle_now)
             if woke is not None:
                 lines += woke
                 continue
@@ -4627,7 +4633,7 @@ class Runner:
                 | {k for k, started in self.deciders.items() if k not in shown and self.host.alive(started.session)}) & keys
 
     def wake_todo(self, key: str, idle: set[str], dry: bool, seen: Mapping[str, Sequence[str]] | None = None,
-                  lines: list[Event | Wait] | None = None) -> list[Event | Wait] | None:
+                  lines: list[Event | Wait] | None = None, at_idle: set[str] | None = None) -> list[Event | Wait] | None:
         """The pick `key` is an issue in Todo that a start would take (every wait and limit of `start_decide` held first).
         When its key has an idle session of the orchestrator's label (it asked the owner and waits), the pick gets one wake
         in place of a second session: the open session keeps its context and its worktree. One wake for each move to Todo
@@ -4643,7 +4649,11 @@ class Runner:
         if self.todo_wake.get(key) is False:
             return None
         if key in self.todo_wake:
-            return [Wait(key, TODO_WOKEN_WAIT)]  # woken already: the session is on it
+            # Woken already: the session is on it while it shows `idle`, or while `claim_grace_seconds` since the wake pass (a
+            # `closed` agent may still show `closed` for a round). A woken turn that then ends in `error` or `closed` gets its start.
+            if (at_idle is None or key in at_idle) or self.clock() - self.todo_woken_at.get(key, 0.0) < self.cfg.claim_grace_seconds:
+                return [Wait(key, TODO_WOKEN_WAIT)]
+            return None
         if dry:
             return [Event("would_wake", key, f"{key}: Todo again, would wake its idle session", "todo")]
         try:
@@ -4652,6 +4662,7 @@ class Runner:
             self.todo_wake[key] = False
             return [Event("wake_failed", key, f"wake of the session of {key} failed: {type(e).__name__}: {e}", type(e).__name__)]
         self.todo_wake[key] = sent
+        self.todo_woken_at[key] = self.clock()
         return [Event("woke", key, f"{key}: Todo again, woke its idle session", "todo")] if sent else []
 
     def waits_of(self, held: Sequence[Mapping[str, Any]]) -> list[Wait]:

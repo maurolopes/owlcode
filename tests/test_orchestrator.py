@@ -1743,6 +1743,49 @@ def test_a_paseo_start_that_ended_in_error_gets_its_retry_and_no_wake(tmp_path: 
     assert not any(c[1] == "send" for c in fake.calls) and not any("Todo again" in str(line) for line in lines)
 
 
+def test_todo_again_wakes_a_closed_first_session_through_hosts_over_paseo_endpoints(tmp_path: Path) -> None:
+    """R1-1: the host that the service builds for two Paseo endpoints takes the same statuses as one `PaseoHost`."""
+    fakes = []
+    for _ in range(2):
+        fake = FakePaseo()
+        fake.replies["send"] = ""
+        fake.replies["ls"] = _paseo_agents(("a1b2c3d4-0001", "ABC-635 ·", "closed"))
+        fakes.append(fake)
+    endpoints = orch.PaseoEndpoints({"ABC": orch.PaseoHost(fakes[0])}, orch.PaseoHost(fakes[1]))
+    runner, _, _, _ = runner_of(tmp_path, session_host="paseo", run_command="paseo run --no-wait --quiet x")
+    runner.host = orch.Hosts("paseo", endpoints, lambda name: pytest.fail(f"made {name}"))
+    lines = runner.start_round([issue("ABC-635", area="docs")], [], dry=False)
+    assert lines == ["ABC-635: Todo again, woke its idle session"]
+    assert any(c[1] == "send" for f in fakes for c in f.calls) and not any(c[1] == "run" for f in fakes for c in f.calls)
+
+
+def test_a_woken_session_that_ends_in_error_gets_a_start_after_the_grace(tmp_path: Path) -> None:
+    """R1-2: the woken wait holds while the wake is young or the session shows idle, not for ever."""
+    fake = FakePaseo()
+    fake.replies["send"] = ""
+    fake.replies["ls"] = _paseo_agents(("a1b2c3d4-0001", "ABC-635 ·", "closed"))
+    runner, _, _, clock = runner_of(tmp_path, session_host="paseo", run_command="paseo run --no-wait --quiet x")
+    runner.host = orch.PaseoHost(fake)
+    todo = [issue("ABC-635", area="docs")]
+    assert runner.start_round(todo, [], dry=False) == ["ABC-635: Todo again, woke its idle session"]
+    fake.replies["ls"] = _paseo_agents(("a1b2c3d4-0001", "ABC-635 ·", "error"))
+    clock.now += runner.cfg.claim_grace_seconds - 1
+    assert runner.start_round(todo, [], dry=False) == [f"ABC-635 waits: {orch.TODO_WOKEN_WAIT}"]
+    assert not any(c[1] == "run" for c in fake.calls)
+    clock.now += 2
+    lines = runner.start_round(todo, [], dry=False)
+    assert any(str(line).startswith("started ABC-635") for line in lines)
+
+
+def test_two_dry_rounds_with_a_session_that_cannot_be_woken_print_the_plan_once(tmp_path: Path) -> None:
+    """R1-3: `no_wake` is a quiet event."""
+    runner, host, _, _ = runner_of(tmp_path)
+    host.spaces = [_space("ABC-635", "unknown")]
+    plan, events = runner.plan([issue("ABC-635", area="docs")], [], dry=True)
+    assert [e.kind for e in events] == ["no_wake", "would_start"]
+    assert {e["event"] for e in orch.shown_state(plan)["quiet"]} == {"no_wake", "would_start"}
+
+
 def test_a_wake_that_raises_gives_one_event_and_the_start_goes_on_in_the_next_round(tmp_path: Path) -> None:
     runner, host, _, _ = runner_of(tmp_path)
     host.spaces = [_space("ABC-635", "idle")]
