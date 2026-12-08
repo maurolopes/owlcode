@@ -13,17 +13,13 @@ on:
 permissions:
   contents: read
 
-# A run for another label than `recheck` has a group of its own and skips its job under a name that is no required check, as in
-# gates.yml (OWL-164).
+# A run for another label has a group of its own and runs in full, as in gates.yml (OWL-164).
 concurrency:
   group: leak-${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') && format('label-{0}', github.run_id) || github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  # The id is no required check's name, and the name of a run for another label is none either (see gates.yml)
-  leak-check:
-    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') && 'leak (skipped for another label)' || 'leak' }}
-    if: ${{ github.event.action != 'labeled' || github.event.label.name == 'recheck' }}
+  leak:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
