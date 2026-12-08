@@ -42,13 +42,13 @@ watchdog = load()
 
 def pull(number: int, *, draft: bool = False, verdict: bool | str = False, pushed: str = OLD, ready: tuple[str, ...] = (),
          labels: tuple[str, ...] = (), reviews: tuple[dict, ...] = (), comments: tuple[dict, ...] = (),
-         opened: str = "2026-11-05T09:00:00Z", conclusion: str | None = None) -> dict:
+         opened: str = "2026-11-05T09:00:00Z", conclusion: str | None = None, mergeable: str = "MERGEABLE") -> dict:
     """One pull request as the query reads it; its head is `{number:040d}`, pushed when its first check suite began.
     `verdict`: True for a check `verdict`, or its status (IN_PROGRESS, COMPLETED)."""
     check = {"name": "verdict"} | ({"status": verdict} if isinstance(verdict, str) else {}) \
         | ({"conclusion": conclusion.upper()} if conclusion else {})
     suites = [{"createdAt": pushed, "checkRuns": {"nodes": [check] if verdict else []}}]
-    return {"number": number, "isDraft": draft, "createdAt": opened, "headRefOid": f"{number:040d}",
+    return {"number": number, "isDraft": draft, "createdAt": opened, "headRefOid": f"{number:040d}", "mergeable": mergeable,
             "labels": {"nodes": [{"name": n} for n in labels]}, "reviews": {"nodes": list(reviews)},
             "comments": {"nodes": list(comments)},
             "timelineItems": {"nodes": [{"createdAt": t} for t in ready]},
@@ -744,3 +744,31 @@ def test_a_failed_second_read_leaves_no_old_pulls_for_the_gates_step(monkeypatch
     env = {"GITHUB_REPOSITORY": "owner/repo", "OWNER": OWNER, "REVIEWER": BOT, "MAIN": "main", "GITHUB_EVENT_NAME": "workflow_run"}
     assert watchdog.watch(env, NOW, tmp_path, sleep=lambda _: None, clock=lambda: NOW) == 6
     assert not (tmp_path / "pulls.json").exists()
+
+
+def test_a_ready_pull_request_with_a_conflict_and_no_verdict_is_sent_back_once_per_head_and_gets_no_approve_note():
+    """OWL-160: GitHub runs no workflow for it, so no review can start. The watchdog starts the branch update."""
+    conflict = {"mergeable": "CONFLICTING"}
+    assert choose(pull(7, **conflict)) == [(7, "conflict")], "no `dispatch`: a review cannot run"
+    assert choose(pull(7, reviews=(approve(7),), **conflict)) == [(7, "conflict")], "no `approve-note` on a head with a conflict"
+    assert choose(pull(7, labels=("escalated",), **conflict)) == [(7, "conflict")], "the branch update takes the label off"
+    assert choose(pull(7, comments=(said(7, "conflict"),), **conflict)) == [], "once per head"
+    assert choose(pull(7, comments=(said(7, "conflict", head="f" * 40),), **conflict)) == [(7, "conflict")], "a new head again"
+    assert choose(pull(7, comments=(said(7, "conflict", login=OWNER),), **conflict)) == [(7, "conflict")], "only the bot's comment counts"
+    assert choose(pull(7, labels=("decide",), **conflict)) == [], "it waits on the owner"
+    assert choose(pull(7, draft=True, **conflict)) == []
+    assert choose(pull(7, verdict=True, **conflict)) == [], "a head with a verdict is the branch update's, as an approved one"
+    assert choose(pull(7, pushed=FRESH, **conflict)) == [], "the head is young: wait as for a review"
+    assert choose(pull(7, mergeable="UNKNOWN")) == [(7, "dispatch")], "GitHub has not computed it: the old rule"
+
+
+def test_the_step_comments_and_starts_the_branch_update_for_a_conflict(tmp_path: Path):
+    past = {"pushed": "2026-01-01T00:00:00Z", "opened": "2026-01-01T00:00:00Z"}
+    done, calls = run_step(tmp_path / "one", [pull(7, mergeable="CONFLICTING", **past)])
+    assert done.returncode == 0, done.stderr
+    comments = [c for c in calls if c.startswith("pr comment")]
+    assert len(comments) == 1 and f"<!-- review-watchdog:conflict:{7:040d} -->" in comments[0] and "conflicts with main" in comments[0]
+    starts = [c for c in calls if c.startswith("workflow run")]
+    assert starts == ["workflow run branch-update.yml -R owner/repo --ref main"], "the branch update, not a review"
+    tokens = (tmp_path / "one" / "fake" / "tokens").read_text().splitlines()
+    assert all(t.startswith("dispatch-token ") for t in tokens if " workflow run " in f" {t} ")

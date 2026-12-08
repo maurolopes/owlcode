@@ -363,8 +363,9 @@ def last(run: subprocess.CompletedProcess[str]) -> str:
 
 
 def tail(run: subprocess.CompletedProcess[str], lines: int = 8) -> str:
-    """The last lines of a command's output: a push hook's error is there, not in git's last line."""
-    text = (run.stderr.strip() or run.stdout.strip()).splitlines()[-lines:] or ["no message"]
+    """The last lines of a command's output: a push hook's error is there, not in git's last line. A tool may print its error
+    to stdout and mise its own lines to stderr, so the lines of both streams count (stdout first)."""
+    text = "\n".join(part for part in (run.stdout.strip(), run.stderr.strip()) if part).splitlines()[-lines:] or ["no message"]
     return " | ".join(line.strip() for line in text)
 
 

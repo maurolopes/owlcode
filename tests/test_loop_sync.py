@@ -552,3 +552,13 @@ def test_only_a_listed_test_that_reads_the_list_gives_the_line(world, tmp_path: 
     run = sync(product, environ, "bump", new)
     assert run.returncode == 0, run.stderr
     assert (".github/guarded is missing" in run.stdout) is line
+
+def test_tail_holds_the_last_lines_of_stdout_and_stderr() -> None:
+    """OWL-99: a tool that prints its error to stdout keeps it behind mise's own stderr lines."""
+    module = load_script()
+    run = subprocess.CompletedProcess(["x"], 1, "step\nerror: the lock does not match\n", "mise: task failed\n")
+    assert module.tail(run) == "step | error: the lock does not match | mise: task failed"
+    assert module.tail(subprocess.CompletedProcess(["x"], 1, "", "only stderr\n")) == "only stderr"
+    assert module.tail(subprocess.CompletedProcess(["x"], 1, "", "")) == "no message"
+    many = subprocess.CompletedProcess(["x"], 1, "\n".join(f"o{i}" for i in range(9)), "e")
+    assert module.tail(many, 2) == "o8 | e"

@@ -207,7 +207,10 @@ cfg = json.load(open(os.environ["GH_CFG"]))
 open(os.environ["GH_LOG"], "a").write(" ".join(args) + "\\n")
 log = open(os.environ["GH_LOG"]).read().splitlines()
 marks = [l for l in log if l.startswith("pr ready") and "--undo" not in l]
-if args[:2] == ["pr", "view"]:
+if args[:2] == ["pr", "view"] and "mergeable" in args:
+    reads = [l for l in log if l.startswith("pr view") and "mergeable" in l]
+    print(cfg.get("mergeable_first", "UNKNOWN") if len(reads) == 1 and "mergeable_first" in cfg else cfg.get("mergeable", "MERGEABLE"))
+elif args[:2] == ["pr", "view"]:
     print(cfg["draft"])
 elif args[:2] == ["pr", "ready"] and cfg.get("ready_fails"):
     print("denied", file=sys.stderr); sys.exit(1)
@@ -233,7 +236,7 @@ def fake_gh(tmp_path: Path, draft: str = "true", **cfg: Any) -> dict[str, str]:
     (tmp_path / "cfg.json").write_text(json.dumps({"draft": draft} | cfg))
     return {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GH_LOG": str(tmp_path / "gh.log"), "GH_CFG": str(tmp_path / "cfg.json"),
             "PR": "7", "GITHUB_REPOSITORY": "o/r", "BRANCH": "feat", "READY_POLL_SECONDS": "0.01",
-            "READY_PUSH_WAIT_SECONDS": "0.05", "READY_CHECK_SECONDS": "0.05"}
+            "READY_PUSH_WAIT_SECONDS": "0.05", "READY_CHECK_SECONDS": "0.05", "READY_MERGEABLE_SECONDS": "5"}
 
 
 def ready_run(tmp_path: Path, env: dict[str, str], applied: bool = True) -> tuple[str, str]:
@@ -338,3 +341,27 @@ def test_the_ready_step_holds_the_implementer_app_s_token_not_github_s():
     assert job["timeout-minutes"] >= 8, "60 s for the push's runs, 100 s for each of two marks, and the other steps"
     assert "result.md.applied" in token["if"] and "result.md.applied" in ready["if"]
     assert job["steps"].index(ready) < len(job["steps"]) - 1, "the comment step comes after the ready step"
+
+
+def test_a_conflict_with_main_is_named_and_asks_the_owner_to_start_no_review(tmp_path: Path):
+    """OWL-160: no run starts on a conflict, so the text names the way back (the branch update) and starts no review."""
+    text, log = ready_run(tmp_path, fake_gh(tmp_path, mergeable="CONFLICTING"))
+    assert "conflicts with main" in text and "branch-update" in text and "marked the pull request ready" in text
+    assert "gh workflow run" not in text and "no review started" not in text
+    assert log.count("pr ready 7 -R o/r\n") == 1 and "--undo" not in log and "claude-code-review" not in log, "marked once, no wait for a review"
+
+
+def test_a_conflict_that_github_computes_late_is_read_again(tmp_path: Path):
+    text, _ = ready_run(tmp_path, fake_gh(tmp_path, mergeable="CONFLICTING", mergeable_first="UNKNOWN"))
+    assert "conflicts with main" in text
+
+
+def test_a_conflict_on_a_pull_request_that_is_ready_already_is_named_too(tmp_path: Path):
+    text, log = ready_run(tmp_path, fake_gh(tmp_path, "false", mergeable="CONFLICTING"))
+    assert "conflicts with main" in text and "not a draft" in text and "pr ready" not in log
+    assert "--undo" not in text, "marking it ready again cannot start a review on a conflict"
+
+
+def test_a_failed_ready_mark_on_a_conflict_asks_the_owner_to_mark_it_ready(tmp_path: Path):
+    text, _ = ready_run(tmp_path, fake_gh(tmp_path, mergeable="CONFLICTING", ready_fails=True))
+    assert "the ready mark failed: denied" in text and "conflicts with main" in text
