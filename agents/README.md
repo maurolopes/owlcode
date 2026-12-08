@@ -998,6 +998,15 @@ A product that splits its browser suite into shards uploads one trace artifact f
 artifact's name in the field `artifact` of each flake record (OWL-157): `.github/flakes.py` names that artifact in the
 flake issue, and names `screenshots` for a record with no such field.
 
+The watchdog's step `recheck` (OWL-164) puts the label `recheck` on a pull request so that `gates` and `leak` start again.
+A product's own `gates.yml` (and its `leak.yml`, when it has one) needs three things for it, or the step does nothing
+(OWL-171; the loop's own two files are the example, and `tests/test_review_watchdog.py` checks them in the loop's
+repository only, since the two files are a product's own and the product's copy of that test skips):
+the type `labeled` in its `pull_request` types; a concurrency group that gives a run for a label other than `recheck`
+a group of its own (`github.event.action == 'labeled' && github.event.label.name != 'recheck'` with `github.run_id`), so
+such a run cancels no run of the head; and jobs that always run (no `if` on the label, no skipped job), so no run writes a
+skipped required check.
+
 1. **Two GitHub Apps** under the owner's account, implementer and reviewer, with the permissions in "The guards",
    installed on the repository. An app's private key can mint a token for each repository that the app is installed on.
    So **a public repository gets its own app pair**, installed on that repository only: its keys then reach nothing
