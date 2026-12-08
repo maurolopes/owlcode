@@ -1041,7 +1041,9 @@ flake issue, and names `screenshots` for a record with no such field.
    OWNER-NAME-implementer --app OWNER-NAME-reviewer --variable REVIEWER_APP_CLIENT_ID=ID --variable
    IMPLEMENTER_APP_CLIENT_ID=ID` (and `--variable IMPLEMENTER_APP_SLUG=SLUG` for a repository with its own pair), from
    the loop's checkout, `--dry-run` first (README.md, the row "Set up a product's GitHub repository"). It opens each
-   app's installation page, where the owner ticks the repository. Then, by hand in the ruleset, the required check
+   app's installation page, where the owner ticks the repository. The command has no `--code-owners`: `verdict` is the
+   guard of a code owner's file, and the owner's label alone merges it (the owner's call, 2026-12-08); on a ruleset that has
+   the code owner review, the step prints that it removes it. Then, by hand in the ruleset, the required check
    `verdict` from the reviewer app only (its source, not "any source").
    **The two blocks of AGENTS.md:** the product's AGENTS.md holds the line `<!-- workflow:begin -->` and the line
    `<!-- workflow:end -->` in its section "Rules", and the line `<!-- autonomous:begin -->` and the line
