@@ -1001,7 +1001,7 @@ flake issue, and names `screenshots` for a record with no such field.
 The watchdog's step `recheck` (OWL-164) puts the label `recheck` on a pull request so that `gates` and `leak` start again.
 A product's own `gates.yml` (and its `leak.yml`, when it has one) needs three things for it, or the step does nothing
 (OWL-171; the loop's own two files are the example, and `tests/test_review_watchdog.py` checks them in the loop's
-repository only, since the two files are a product's own and the product's copy of that test skips):
+repository only, since the two files are a product's own and the product's copy of that test returns at once (a product's CI fails a skip)):
 the type `labeled` in its `pull_request` types; a concurrency group that gives a run for a label other than `recheck`
 a group of its own (`github.event.action == 'labeled' && github.event.label.name != 'recheck'` with `github.run_id`), so
 such a run cancels no run of the head; and jobs that always run (no `if` on the label, no skipped job), so no run writes a
