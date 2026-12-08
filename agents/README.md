@@ -681,7 +681,17 @@ What keeps an agent from merging its own work, or from changing the rules that w
   failure), gets its review started again by `workflow_dispatch`: at most once in 30 minutes
   and at most 10 times per head (5 hours: one usage-limit window). The round count does not change. The tries have one
   comment that the watchdog edits, so its marker is the count. After the 10th failed try it writes one comment for the
-  owner, once per head, and starts no more.
+  owner, once per head, and starts no more. A GitHub Actions outage (2026-12-07) left an approved pull request with
+  auto-merge on blocked for about 5 hours: its check `python` came from a `workflow_dispatch` run, which a pull request does
+  not count, a `leak` run stayed queued, and a failed run could not be rerun (OWL-164). So each pass also reads the pull
+  requests that have a passed check `verdict` and auto-merge on, no `escalated` or `decide`, and that GitHub holds BLOCKED for 30 minutes or more.
+  For each required check of the ruleset (`python`, `leak`) that the pull request's own check rollup lacks or has not
+  done, it reruns the latest `pull_request` run of that check's workflow for the head when it failed in attempt 1, with
+  GitHub Actions' token. When none can be rerun, or GitHub refuses, it puts the label `recheck` on the pull request with
+  the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled` for that label (an app's label
+  starts workflows, GitHub Actions' token does not), and the review starts nothing for it. At most two tries per head, 30
+  minutes apart, with one comment that the watchdog edits; the third miss gives one comment for the owner and no more
+  tries. It merges no main into the pull request and adds no commit (the rules of an approve).
 - **No agent attribution line** (AGENTS.md "Rules"). A commit with one is refused: by the commit-msg hook
   before the push, and by the gates' job `changes`, which fails `python` and `web`, since a pushed commit cannot change. In the loop's own repository (owlcode) that job's step runs `.github/gates-attribution.sh`, which a product does not copy: there the job turns red and fails `python` in its first step (a gate job never skips as a whole), and the ruleset holds the red gate.
   A pull request's text with one is cleaned: the workflow `attribution` runs at the opening and at each edit (a push keeps the text), reads the text again

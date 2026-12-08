@@ -18,7 +18,7 @@ def guard_steps() -> list[dict]:
 
 def test_it_runs_on_the_events_that_hold_the_title_and_the_body():
     on = yaml.safe_load(TEXT)[True]  # YAML reads the key `on` as True
-    assert set(on["pull_request"]["types"]) == {"opened", "synchronize", "reopened", "edited", "ready_for_review"}
+    assert set(on["pull_request"]["types"]) == {"opened", "synchronize", "reopened", "edited", "ready_for_review", "labeled"}
 
 
 def test_the_guard_is_main_s_copy_and_the_head_is_data_only():
