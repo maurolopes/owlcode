@@ -1027,22 +1027,18 @@ def test_the_review_workflow_starts_nothing_for_the_label_recheck():
     assert "github.event.label.name != 'owner-approved'" in review["concurrency"]["group"], "a label has a group of its own"
 
 
-def test_gates_and_leak_start_on_the_label_recheck_and_skip_for_no_other_name_than_their_own():
-    """`gates` and `leak` also start on `labeled`. A run for another label (the Area label at the opening, `escalated`) has a group
-    of its own, so it cancels no run of the head, and its jobs skip under an id and a name that are no required check, so that
-    run writes no `python` or `leak` that counts (OWL-164, the owner's call, 2026-12-08; OWL-30: a skipped required check counts
-    as passed, so no run may write a skipped `python` or `leak`)."""
-    for name, base, gate, required in (("gates.yml", {"opened", "synchronize", "reopened"}, "python-gate", "python"),
-                                       ("leak.yml", {"opened", "synchronize", "reopened", "edited", "ready_for_review"}, "leak-check", "leak")):
+def test_gates_and_leak_start_on_a_label_and_their_jobs_always_run():
+    """`gates` and `leak` also start on `labeled`. A run for a label other than `recheck` has a group of its own, so it cancels no
+    run of the head (a rerun that runs, a `recheck` run), and its jobs run in full under their own names: no run writes a skipped
+    `python` or `leak` (OWL-30: a skipped required check counts as passed; OWL-164, the owner's call, 2026-12-08: a skip under
+    another name hid the passed check, because GitHub reads a required check from the newest run of its workflow)."""
+    for name, base, gate in (("gates.yml", {"opened", "synchronize", "reopened"}, "python"),
+                             ("leak.yml", {"opened", "synchronize", "reopened", "edited", "ready_for_review"}, "leak")):
         flow = yaml.safe_load((REAL_REPO / ".github" / "workflows" / name).read_text())
         assert set(flow[True]["pull_request"]["types"]) == base | {"labeled"}, name
         group = flow["concurrency"]["group"]
         assert "github.event.action == 'labeled' && github.event.label.name != 'recheck'" in group and "github.run_id" in group, name
         assert flow["concurrency"]["cancel-in-progress"] is True
-        # every job skips for a label other than `recheck`, and none has the name or the id of a required check
+        assert gate in flow["jobs"], name
         for job_id, job in flow["jobs"].items():
-            assert "github.event.label.name == 'recheck'" in job["if"] and "github.event.action != 'labeled'" in job["if"], (name, job_id)
-        assert required not in flow["jobs"] and gate in flow["jobs"], name
-        title = flow["jobs"][gate]["name"]
-        assert "github.event.label.name != 'recheck'" in title and title.endswith(f"|| '{required}' }}}}"), name
-        assert f"'{required} (skipped for another label)'" in title, name
+            assert "labeled" not in str(job.get("if", "")) and "label" not in str(job.get("name", "")), (name, job_id)

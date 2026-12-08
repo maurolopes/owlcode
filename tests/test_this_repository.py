@@ -82,25 +82,18 @@ def test_codeowners_holds_only_the_owners_files_and_the_list_the_rest() -> None:
 
 def test_the_gates_run_every_gate_on_githubs_runner_with_the_whole_history() -> None:
     """The job `python` is the required check (AGENTS.md "Rules"): it runs `mise run gates` (gitleaks reads every commit,
-    so the checkout has the whole history) on a pull request and on main. No run writes a skipped `python` (OWL-30: GitHub counts
+    so the checkout has the whole history) on a pull request and on main. The job never skips as a whole (OWL-30: GitHub counts
     a skipped required check as passed, so a skipped job would stand for a gate that did not run): on a docs-only change the job
-    `changes` finds, its steps are skipped and the job passes, and a failed `changes` fails the job in its first step. The one
-    skip is the run for a label other than `recheck` (OWL-164, the owner's call, 2026-12-08), under an id and a name that are no
-    required check."""
+    `changes` finds, its steps are skipped and the job passes, and a failed `changes` fails the job in its first step."""
     flow = yaml.safe_load((REPO / ".github" / "workflows" / "gates.yml").read_text())
     on = flow[True]  # YAML 1.1 reads the key `on` as true
     assert set(on) == {"pull_request", "push", "workflow_dispatch"} and on["push"] == {"branches": ["main"]}
-    assert flow["permissions"] == {"contents": "read"} and set(flow["jobs"]) == {"changes", "python-gate"}
+    assert set(on["pull_request"]["types"]) == {"opened", "synchronize", "reopened", "labeled"}, "`labeled`: the watchdog's `recheck` (OWL-164)"
+    assert flow["permissions"] == {"contents": "read"} and set(flow["jobs"]) == {"changes", "python"}
     plan = flow["jobs"]["changes"]
     assert [s["run"] for s in plan["steps"] if "run" in s] == ["sh .github/gates-plan.sh", "sh .github/gates-attribution.sh"]
-    job = flow["jobs"]["python-gate"]
-    other_label = "github.event.action == 'labeled' && github.event.label.name != 'recheck'"
-    assert job["needs"] == "changes" and "!cancelled()" in job["if"], "it runs also when `changes` failed"
-    assert job["if"] == "${{ !cancelled() && (github.event.action != 'labeled' || github.event.label.name == 'recheck') }}"
-    assert plan["if"] == "${{ github.event.action != 'labeled' || github.event.label.name == 'recheck' }}", "`changes` skips with it"
-    assert job["name"] == "${{ (" + other_label + ") && 'python (skipped for another label)' || 'python' }}"
-    assert "python" not in flow["jobs"] and not any(j.get("name") == "python" for j in flow["jobs"].values()), \
-        "no job is named `python` or has the id: a skipped job is never the required check"
+    job = flow["jobs"]["python"]
+    assert job["needs"] == "changes" and job["if"] == "${{ !cancelled() }}", "it runs also when `changes` failed, never skips"
     assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] <= 20
     refuse, *work = job["steps"]
     assert refuse["if"] == "needs.changes.result != 'success'" and refuse["run"].endswith("exit 1"), "a failed `changes` fails the gate"

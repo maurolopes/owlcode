@@ -4,8 +4,9 @@
     python3 .github/gates_failed.py check
         the job `failed`: each open pull request that is ready for review, whose head has the check `verdict` passed (the
         review approved it) and a required gate that ended with no pass (failed, cancelled, timed out, or skipped), gets
-        one comment and its issue goes to In Progress, since nobody watches a pull request after its approve. It reads
-        GITHUB_REPOSITORY, GH_TOKEN (the implementer app's: it comments on pull requests and reads their checks),
+        one comment, its auto-merge goes off (when it is on: OWL-164) and its issue goes to In Progress, since nobody watches
+        a pull request after its approve. It reads GITHUB_REPOSITORY, GH_TOKEN (the implementer app's: it comments on and
+        turns off the auto-merge of pull requests, and reads their checks),
         LINEAR_API_KEY and GATES_CHECKS (the gates' checks, separated by spaces, default `python web`), and calls `gh` and
         linear.py. Exit 0; gh's code when the read of the pull requests fails
 
@@ -53,6 +54,7 @@ QUERY = """query($owner: String!, $name: String!) {
         isCrossRepository
         headRefOid
         headRef { name }
+        autoMergeRequest { enabledAt }
         labels(first: 20) { nodes { name } }
         commits(last: 1) {
           nodes {
@@ -168,6 +170,10 @@ def send_back(repo: str, pull: Mapping[str, Any], bad: list[Mapping[str, Any]], 
         say(f"::warning::PR #{number}: the comment on the gates failed")
         return
     say(f"::notice::PR #{number}: gates did not pass on the approved head {head}: {', '.join(str(r['name']) for r in bad)}")
+    if pull.get("autoMergeRequest") and gh("pr", "merge", number, "-R", repo, "--disable-auto").code:
+        # a label of an app starts a new run of the gates (the review watchdog's `recheck`, and any other label), and a pass of it
+        # must not merge a head whose gate failed: only the owner's rerun does (verdict-rerun.yml turns auto-merge on again)
+        say(f"::warning::PR #{number}: auto-merge could not be turned off: turn it off by hand")
     if "escalated" in [str(n.get("name")) for n in (pull.get("labels") or {}).get("nodes") or []]:
         # the pull request waited for the owner's merge, and now it waits on its session
         if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/escalated").code:

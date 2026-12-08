@@ -129,12 +129,13 @@ say so and ask the owner first.
     (only automatic merges of main, whatever main changed) gets the approve's check with no review (the owner's call
     the same day: three re-reviews in one afternoon).
     The check holds only the review (the owner's call, 2026-11-25, OWL-30: the review job waited for the gates after the
-    model, to fail the check on a red or skipped gate). Each gate is a required check of its own, and no run writes a skipped
-    `python` or `leak` (GitHub counts a skipped required check as passed). A gate job never skips as a whole, except in the
-    run of a label other than `recheck` (the owner's call, 2026-12-08, OWL-164): that run skips its jobs under an id and a
-    name that are no required check, so no label of an agent reruns a gate and writes a `python` that counts. The workflow
-    `gates-failed` sends an approved head with a
-    gate that did not pass back to an implementer. The review job ends when the model ends.
+    model, to fail the check on a red or skipped gate). Each gate is a required check of its own, a gate job never skips as
+    a whole (GitHub counts a skipped required check as passed), and the workflow `gates-failed` sends an approved head with a
+    gate that did not pass back to an implementer. It also turns off the auto-merge of that head, because `gates` and `leak`
+    start on any label (the review watchdog's `recheck`), and the run of an agent's label must not merge a head whose gate
+    failed: only the owner's rerun does (the owner's call, 2026-12-08, OWL-164; a skip under another name failed on the
+    measurement: GitHub reads a required check from the newest run of its workflow, so the skipped run hid the passed one).
+    The review job ends when the model ends.
   - **GitHub merges on the verdict** (2026-10-25, the owner's call: an approved pull request waited for the owner's
     click, and Linear is where the owner sees what waits). An approve turns on GitHub's auto-merge, and GitHub merges
     when the ruleset lets the pull request through. A pull request that changes a code owner's file gets no auto-merge

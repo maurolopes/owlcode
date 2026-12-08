@@ -7,7 +7,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 TEXT = (REPO / ".github" / "workflows" / "leak.yml").read_text()
-JOB = yaml.safe_load(TEXT)["jobs"]["leak-check"]
+JOB = yaml.safe_load(TEXT)["jobs"]["leak"]
 STEPS = JOB["steps"]
 FAIL_CLOSED = "the secret LEAK_PATTERNS is not set: the leak check cannot run"
 
@@ -50,8 +50,7 @@ def test_with_no_secret_the_job_fails_with_one_line_before_any_check():
     first = STEPS[0]
     assert first["env"]["LEAK_PATTERNS"] == "${{ secrets.LEAK_PATTERNS }}"
     assert f'[ -z "$LEAK_PATTERNS" ] && {{ echo "{FAIL_CLOSED}"; exit 1; }}' in first["run"]
-    # the one `if` is the label rule of OWL-164 (test below): the job never skips for an event that counts
-    assert JOB["if"] == "${{ github.event.action != 'labeled' || github.event.label.name == 'recheck' }}" and "continue-on-error" not in JOB
+    assert "if" not in JOB and "continue-on-error" not in JOB
     assert not any("if" in s or "continue-on-error" in s for s in STEPS)
     assert first["run"].index("exit 1") < first["run"].index("printf")
 
@@ -106,13 +105,3 @@ def test_the_paths_and_the_branch_s_name_go_through_the_guard_as_text():
     assert "github.event" not in step["run"]
     assert "git -c core.quotePath=false ls-files" in step["run"] and 'printf \'%s\\n\' "$BRANCH"' in step["run"]
     assert "leak_guard.py stdin" in step["run"]
-
-
-def test_a_label_other_than_recheck_skips_the_job_under_a_name_that_is_no_required_check():
-    """OWL-164 (the owner's call, 2026-12-08): a skipped required check counts as passed, so the skipped job has neither the id
-    nor the name `leak`: no run writes a skipped `leak`."""
-    jobs = yaml.safe_load(TEXT)["jobs"]
-    assert set(jobs) == {"leak-check"}
-    assert JOB["if"] == "${{ github.event.action != 'labeled' || github.event.label.name == 'recheck' }}"
-    assert JOB["name"] == ("${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') "
-                           "&& 'leak (skipped for another label)' || 'leak' }}")

@@ -118,9 +118,10 @@ edits, as `redispatch` does, with the count and the time in its marker):
 1. When the newest `pull_request` run of each missing check's workflow for the head failed in attempt 1 (`failure` or
    `startup_failure`), GitHub Actions' token reruns those runs.
 2. Else, or when GitHub refused a rerun, the reviewer app's token puts the label `recheck` on the pull request and takes it
-   off at once: `gates.yml` and `leak.yml` start on `pull_request` type `labeled`, and their jobs run for that label only: for
-   any other label they skip under an id and a name that are no required check, so no other label reruns a gate (the owner's
-   call, 2026-12-08). An app's label starts workflows where GitHub Actions' own token does not. The label is the one that the watchdog adds (it never adds
+   off at once: `gates.yml` and `leak.yml` start on `pull_request` type `labeled`. Their jobs run in full for any label (a
+   gate job never skips as a whole), so a label of an agent can rerun a gate: `gates_failed.py` turns off the auto-merge of an
+   approved head whose gate failed, and only the owner's rerun merges it (the owner's call, 2026-12-08). An app's label
+   starts workflows where GitHub Actions' own token does not. The watchdog adds this label only (it never adds
    `owner-approved`). The review workflow starts nothing for it (`start` runs for the label `owner-approved` only).
 3. RECHECK_WAIT later, a head that still misses a check gets the second try, and RECHECK_WAIT after that, one comment for the
    owner (`recheck-miss`), once per head, and no more tries.
