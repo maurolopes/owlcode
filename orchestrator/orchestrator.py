@@ -106,14 +106,14 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 # The states of a pull request (`pr_state`).
 DRAFT = "draft"
 WAITING = "waiting"  # ready for review, no verdict on its head yet
 APPROVED = "approved"
 CHANGES_REQUESTED = "changes requested"
-FAILED = "failed"  # a required check failed, or the verdict check failed with no request for changes
+FAILED = "failed"  # a required check failed, or the verdict check failed with no request for changes (unless it is the held approve, HELD_TITLE)
 
 HELD_TITLE = "Waits for the owner's label"  # the title of the failed check `verdict` of an approve that waits (review_report.py `HELD_TITLE`)
 BAD_CONCLUSIONS = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
@@ -3345,7 +3345,7 @@ def name_title(cfg: Config, pr: dict[str, Any]) -> None:
     newest verdict check failed (OWL-170)."""
     review = latest_review(pr)
     sha = str(pr.get("headRefOid") or "")
-    failed = [c for c in pr.get("statusCheckRollup") or [] if _check_name(c) == cfg.verdict_check and _check_bad(c)]
+    failed = [c for c in newest_checks(pr.get("statusCheckRollup") or []) if _check_name(c) == cfg.verdict_check and _check_bad(c)]
     if not (failed and sha and review is not None and str(review.get("state", "")).upper() == "APPROVED"):
         return
     done = subprocess.run(["gh", "api", f"repos/{cfg.repo}/commits/{sha}/check-runs?check_name={cfg.verdict_check}&per_page=100", "--jq",
@@ -3354,7 +3354,7 @@ def name_title(cfg: Config, pr: dict[str, Any]) -> None:
     if done.returncode != 0:
         raise RuntimeError(f"gh api check-runs failed: {done.stderr.strip()[:300]}")
     for check in failed:
-        check["title"] = done.stdout.strip()
+        cast(dict[str, Any], check)["title"] = done.stdout.strip()
 
 
 READY_MARK_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) "

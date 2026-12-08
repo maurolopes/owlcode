@@ -278,6 +278,22 @@ def test_name_title_reads_the_title_only_for_an_approved_head_with_a_failed_verd
     assert len(calls) == 1
 
 
+def test_name_title_a_failed_read_raises_and_read_github_names_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    approved = pr(reviews=(("APPROVED", "2026-11-02T10:00:00Z"),), checks=(("verdict", "FAILURE"),))
+    approved["headRefOid"] = "abc"
+    results = [subprocess.CompletedProcess([], 1, stdout="", stderr="HTTP 403")]
+    monkeypatch.setattr(orch.subprocess, "run", lambda command, **_: results[0])
+    with pytest.raises(RuntimeError, match="HTTP 403"):
+        orch.name_title(CFG, approved)
+
+    def fake(command: list[str], **_: Any) -> Any:
+        listing = command[:3] == ["gh", "pr", "list"]
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps([approved]) if listing else orch.HELD_TITLE, stderr="")
+
+    monkeypatch.setattr(orch.subprocess, "run", fake)
+    assert orch.read_github(CFG)[0]["statusCheckRollup"][0]["title"] == orch.HELD_TITLE
+
+
 def test_pr_state_a_running_or_skipped_check_is_not_a_failure() -> None:
     running = {"name": "python", "status": "IN_PROGRESS", "conclusion": ""}
     assert orch.pr_state(dict(pr(), statusCheckRollup=[running]), CFG) == "waiting"
