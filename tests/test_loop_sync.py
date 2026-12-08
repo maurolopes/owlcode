@@ -501,3 +501,64 @@ def test_bump_on_main_stops_before_the_worktree_when_the_blocks_change(on_main, 
     assert "the bump is not pure" in run.stderr and f"mise run loop:bump {four[:12]}" in run.stderr
     assert "AGENTS.md: the block of agents/AGENTS-block.md differs" in run.stderr
     assert not (product / ".claude").exists() and "gh" not in log.read_text()
+
+
+def guarded_commit(origin: Path, environ: dict[str, str]) -> str:
+    """A commit of the loop's main with a listed test that reads the list .github/guarded."""
+    put(origin, {LIST: ".workflow/loop-files.txt\nagents/\ntests/\n", "tests/test_x.py": 'LIST = ".github/guarded"\n'})
+    return commit(origin, environ, "a test that reads the list")
+
+
+def test_a_bump_to_tests_that_read_the_guarded_list_names_the_list_in_a_product_with_none(on_main, tmp_path: Path) -> None:
+    product, environ, _, log = on_main
+    guarded_commit(tmp_path / "origin", environ)
+    run = sync(product, environ, "bump")
+    assert run.returncode == 1
+    assert ".github/guarded is missing, and the loop's tests read it (tests/test_x.py)" in run.stderr
+    assert 'agents/README.md "Setting up a product"' in run.stderr and "the bump is not pure" in run.stderr
+    assert not (product / ".claude").exists() and "gh" not in log.read_text()
+
+
+def test_a_bump_in_a_worktree_prints_the_same_line_as_a_note(world, tmp_path: Path) -> None:
+    product, environ, _ = world
+    new = guarded_commit(tmp_path / "origin", environ)
+    run = sync(product, environ, "bump", new)
+    assert run.returncode == 0, run.stderr
+    assert "note: .github/guarded is missing, and the loop's tests read it (tests/test_x.py)" in run.stdout
+
+
+def test_a_product_with_the_guarded_list_gets_no_such_line(on_main, tmp_path: Path) -> None:
+    product, environ, _, log = on_main
+    guarded_commit(tmp_path / "origin", environ)
+    put(product, {".github/guarded": "/.workflow/ guarded\n"})
+    commit(product, environ, "the list")
+    git(product, environ, "push", "-q")
+    run = sync(product, environ, "bump")
+    assert run.returncode == 0, run.stderr
+    assert ".github/guarded is missing" not in run.stderr + run.stdout
+    assert "gh pr create" in log.read_text(), "the bump went through to its pull request"
+
+
+@pytest.mark.parametrize(("path", "text", "line"), [
+    ("tests/test_y.py", 'for x in ("guarded",): pass\n', True),
+    ("agents/note.md", "see .github/guarded\n", False),
+    ("tests/test_z.py", "nothing here\n", False),
+])
+def test_only_a_listed_test_that_reads_the_list_gives_the_line(world, tmp_path: Path, path: str, text: str, line: bool) -> None:
+    product, environ, _ = world
+    origin = tmp_path / "origin"
+    put(origin, {LIST: ".workflow/loop-files.txt\nagents/\ntests/\n", path: text})
+    new = commit(origin, environ, "a listed file")
+    run = sync(product, environ, "bump", new)
+    assert run.returncode == 0, run.stderr
+    assert (".github/guarded is missing" in run.stdout) is line
+
+def test_tail_holds_the_last_lines_of_stdout_and_stderr() -> None:
+    """OWL-99: a tool that prints its error to stdout keeps it behind mise's own stderr lines."""
+    module = load_script()
+    run = subprocess.CompletedProcess(["x"], 1, "step\nerror: the lock does not match\n", "mise: task failed\n")
+    assert module.tail(run) == "step | error: the lock does not match | mise: task failed"
+    assert module.tail(subprocess.CompletedProcess(["x"], 1, "", "only stderr\n")) == "only stderr"
+    assert module.tail(subprocess.CompletedProcess(["x"], 1, "", "")) == "no message"
+    many = subprocess.CompletedProcess(["x"], 1, "\n".join(f"o{i}" for i in range(9)), "e")
+    assert module.tail(many, 2) == "o8 | e"

@@ -211,6 +211,30 @@ def review_started(repo: str, branch: str, since: str) -> bool:
     return False
 
 
+def conflicts(pr: str, repo: str) -> bool:
+    """Whether GitHub says that the pull request conflicts with main. GitHub computes `mergeable` lazily after a push
+    (UNKNOWN until then), so UNKNOWN is read again until READY_MERGEABLE_SECONDS pass. A read that fails says no."""
+    found: list[str] = []
+
+    def known() -> bool:
+        done = gh("pr", "view", pr, "-R", repo, "--json", "mergeable", "--jq", ".mergeable")
+        found[:] = [done.stdout.strip()] if not done.returncode else []
+        return bool(found) and found[0] != "UNKNOWN"
+
+    until(known, seconds("READY_MERGEABLE_SECONDS", 20))
+    return found == ["CONFLICTING"]
+
+
+def conflict_text(applied: str, marked: bool, pr: str) -> str:
+    """OWL-160: GitHub runs no workflow for a pull request that conflicts with main, so no review can start and the owner
+    cannot start one by hand either. The way back is the branch update, which the review watchdog starts."""
+    done = "marked the pull request ready" if marked else "left the pull request as it is (it is not a draft)"
+    return (f"The label applied the patch to {applied}, and {done}. The pull request conflicts with main, so GitHub starts no "
+            "gates and no review for its head. The review watchdog starts the workflow branch-update within about 15 minutes: "
+            "it sends the pull request back to its session, which merges main, resolves the conflict and marks the pull "
+            "request ready again. Start no review by hand: it cannot run on a conflict.\n")
+
+
 def mark_ready(applied: str, env: Mapping[str, str]) -> str:
     """The text for the pull request after the push. A draft is marked ready, and the text says that the review starts only
     after a run of it exists (agents/implementer.md step 6): a mark a few seconds after a push can start no workflow, and
@@ -221,10 +245,17 @@ def mark_ready(applied: str, env: Mapping[str, str]) -> str:
     if view.returncode or view.stdout.strip() not in ("true", "false"):
         return f"{ask} (it could not be read: {view.stderr.strip()[:200]}): mark it ready to start the review.\n"
     if view.stdout.strip() == "false":
+        if conflicts(pr, repo):
+            return conflict_text(applied, False, pr)
         return f"{ask}, because it is not a draft: mark it ready again (`gh pr ready {pr} --undo`, then `gh pr ready {pr}`) to start the review.\n"
     sha = applied.rsplit(" at ", 1)[-1]
     until(lambda: any(str(r.get("headSha", "")).startswith(sha) for r in runs(repo, "--branch", branch, "--json", "headSha")),
           seconds("READY_PUSH_WAIT_SECONDS", 60))
+    if conflicts(pr, repo):  # a ready mark starts no review on a conflict, but the branch update takes a ready pull request only
+        done = gh("pr", "ready", pr, "-R", repo)
+        if done.returncode:
+            return f"{ask} (the ready mark failed: {done.stderr.strip()[:200]}): mark it ready: the pull request conflicts with main.\n"
+        return conflict_text(applied, True, pr)
     for mark in (1, 2):
         if mark == 2:
             undo = gh("pr", "ready", pr, "-R", repo, "--undo")

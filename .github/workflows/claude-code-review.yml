@@ -415,7 +415,7 @@ jobs:
         run: python3 -I .github/review_report.py early
 
       # OWL-35: a second review of the head posted since this run started (review_jobs.py `posted`): this run then ends its own
-      # check as neutral and writes no verdict
+      # check as failure (GitHub counts a neutral one as passed) and writes no verdict
       - name: A second review of this head
         id: posted
         continue-on-error: true  # a failure leaves no `second`: the check step then writes the verdict

@@ -42,7 +42,9 @@ list at the pin names a block's file, `check` also compares the text from its be
 file (the begin line too, which `MARKER` writes) and counts a block that differs, or that has no markers, as one file.
 `bump COMMIT` writes each block between its markers, and refuses before it copies a file when AGENTS.md has no markers for
 a block (the product puts the two lines where the block goes). `bump [REF]` on main stops before the worktree when the
-blocks change: AGENTS.md is a product file, so such a bump is not pure and runs in a keyed worktree.
+blocks change: AGENTS.md is a product file, so such a bump is not pure and runs in a keyed worktree. It stops the same way
+when the product has no `.github/guarded` and a listed test of the new copy reads that list (`guarded_fault`): the product
+makes the list and trims its CODEOWNERS in the bump's own pull request. In a worktree the bump prints that line as a note.
 
 The loop's repository is read through a cache outside the checkout (`LOOP_CACHE`, default `~/.cache/loop-repo.git`). The
 token for a private repository comes from `LOOP_READ_TOKEN` (Contents: Read on that repository only), else from `gh auth
@@ -239,6 +241,21 @@ def block_faults(root: Path, blocks: list[tuple[str, str, str]], commit: str) ->
     return faults
 
 
+GUARDED = Path(".github/guarded")
+READS_GUARDED = re.compile(r'\.github/guarded|"guarded"')
+
+
+def guarded_fault(root: Path, tree: Path, names: list[str]) -> str:
+    """One line when the product has no `.github/guarded` and a listed test of the new copy reads the list; else an empty string."""
+    if (root / GUARDED).is_file():
+        return ""
+    for name in names:
+        if name.startswith("tests/") and name.endswith(".py") and READS_GUARDED.search((tree / name).read_text(errors="replace")):
+            return (f"{GUARDED} is missing, and the loop's tests read it ({name}): make the list and trim CODEOWNERS in the same pull "
+                    f"request as this bump (agents/README.md \"Setting up a product\")")
+    return ""
+
+
 def check(root: Path) -> int:
     repository, commit = read_pin(root)
     loop = Loop(repository)
@@ -283,6 +300,9 @@ def apply(root: Path, loop: Loop, old: str, new: str) -> Result:
         if blocks and not (root / AGENTS).is_file():
             raise SyncError(f"{AGENTS} is missing: it holds the blocks of {', '.join(b[0] for b in blocks)}")
         agents_new = write_blocks(agents_old, blocks) if blocks else ""  # a block with no markers stops here, before any copy
+        fault = guarded_fault(root, tmp_new / "tree", new_names)
+        if fault:
+            print(f"note: {fault}")
         if new != old:
             if loop.git("merge-base", "--is-ancestor", old, new, check=False).returncode != 0:
                 print(f"note: {new[:12]} does not follow the old pin {old[:12]} on main: the pin moves back or sideways")
@@ -343,8 +363,9 @@ def last(run: subprocess.CompletedProcess[str]) -> str:
 
 
 def tail(run: subprocess.CompletedProcess[str], lines: int = 8) -> str:
-    """The last lines of a command's output: a push hook's error is there, not in git's last line."""
-    text = (run.stderr.strip() or run.stdout.strip()).splitlines()[-lines:] or ["no message"]
+    """The last lines of a command's output: a push hook's error is there, not in git's last line. A tool may print its error
+    to stdout and mise its own lines to stderr, so the lines of both streams count (stdout first)."""
+    text = "\n".join(part for part in (run.stdout.strip(), run.stderr.strip()) if part).splitlines()[-lines:] or ["no message"]
     return " | ".join(line.strip() for line in text)
 
 
@@ -377,8 +398,9 @@ def bump_pr(root: Path, ref: str) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         names = loop.extract(new, Path(tmp))
         faults = block_faults(root, blocks_at(Path(tmp) / "tree", names), new)
+        faults += [f for f in [guarded_fault(root, Path(tmp) / "tree", names)] if f]
     if faults:
-        raise SyncError(f"this bump changes {AGENTS} ({'; '.join(faults)}): {AGENTS} is a product file, so the bump is not pure. File "
+        raise SyncError(f"this bump changes the product's files ({'; '.join(faults)}): a product file changes, so the bump is not pure. File "
                         f"its issue, then `mise run start abc-123-bump-the-loop` and, in that worktree, `mise run loop:bump {new[:12]}`")
     name = f"loop-bump-{new[:12]}"
     tree = root.resolve() / ".claude" / "worktrees" / name

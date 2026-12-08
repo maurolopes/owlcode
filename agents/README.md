@@ -93,7 +93,9 @@ loop's numbers ("What to measure"). A product can add its own skills.
    `branch-update` checks such a pull request for a conflict too (the label `escalated`, no auto-merge, a successful
    `verdict`), after the auto-merge ones, so the owner finds it ready to merge. A conflict on it goes back to its
    session as on any other approved pull request (the owner's call, 2026-11-23): one comment per head, the label
-   `escalated` off and the issue to In Progress, so the orchestrator wakes the session that opened the pull request. The
+   `escalated` off and the issue to In Progress, so the orchestrator wakes the session that opened the pull request. A ready
+   pull request with no check `verdict` at all whose head conflicts with main (GitHub starts no gates and no review for it)
+   is picked last, and takes the same path (OWL-160). The
    owner's merge is no new round. A merge of
    main into it is carried like any other; a real commit after its approve gets a new review as round 1, and
    that review's verdict moves the issue out of Escalated, as from In Review: an approve back
@@ -305,7 +307,7 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 | Decide | Todo | The decider | The choice passes the three tests of `decider.md` and is on no item of its list: one comment `Decider's answer, DATE: ...`, the label `decided`, then the move. A choice that fails a test stays in Decide with the decider's `For the owner, DATE: ...` comment, for the owner's row below |
 | Decide or Escalated | Todo, Backlog or Canceled | The owner | The owner answered on the issue: Todo to have the answer implemented, Backlog to park it (with its trigger line), Canceled to drop it (the orchestrator closes the open pull request 10 minutes later, `cancel_grace_minutes`, unless the issue is `hands-off`; with no orchestrator running, the owner closes it on GitHub; Done means merged) |
 | Decide or Escalated | Approved | The review workflow, on the owner's label | The owner accepts the pull request as it is: the owner adds the label `owner-approved` to the pull request on GitHub ("The guards"). The workflow posts an approve for the owner on the labeled head, writes the check `verdict` from it, moves the issue to Approved and turns on auto-merge, also for a code owner's file or a guarded file (the label is the owner's merge too). A move to Approved in Linear alone gives the pull request no check `verdict` (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
-| Approved or Escalated | In Progress | The workflow `branch-update` | GitHub refused the branch update of a pull request that conflicts with main: the workflow comments on the pull request and turns its auto-merge off, and takes the label `escalated` off a pull request that waits for the owner's merge |
+| Approved, Escalated or In Review | In Progress | The workflow `branch-update` | GitHub refused the branch update of a pull request that conflicts with main: the workflow comments on the pull request and turns its auto-merge off, and takes the label `escalated` off a pull request that waits for the owner's merge. From In Review: a ready pull request whose head has no check `verdict` (GitHub started no review for the conflict; OWL-160), once per head |
 | Approved or Escalated | In Progress, Approved, Escalated or Decide | The reviewer | A real commit came after the approve, so `carry` (or `report`, for a push while the review ran) started a new review as round 1: the issue stays in Approved, or in Escalated for a pull request that waits for the owner's merge, while it runs, and the verdict moves it as from In Review |
 | In Progress | Decide | The review workflow | A fourth ready mark without the owner's answer (three rounds at most): no review, the label `decide`, and a comment on the pull request and the issue with the owner's four actions and what to type for each: move the issue to Todo and, until an orchestrator exists, start the run with `/implement KEY`; run the review by hand with round 1 after a fix of the owner's own; add the label `owner-approved`; or move the issue to Canceled and close the pull request |
 | Approved or Escalated | Done | Linear, on the merge | GitHub's auto-merge merged the pull request (one that waits for the owner's merge only after the owner's label), or the owner merged it |
@@ -620,7 +622,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   approve a pull request (the repository setting is off). It does rerun failed jobs: the workflow `gates-retry` (the owner's call,
   2026-11-08) reruns the failed jobs of a `gates` run with that token (`actions: write`, no app key), only from main's copy and its
   rule `.github/gates_retry.py`, only in attempt 1, and only when every failed job failed in a setup step (a download: the mise binary,
-  an action, apt, a cache) or is `web` (or a shard of it) failed in the browser suite with no test failed after its retry (a flaky test,
+  an action, apt, a cache; a gate job that failed in the step "The job changes did not pass" counts by the job `changes`: its failed setup step reruns, any other keeps, OWL-99) or is `web` (or a shard of it) failed in the browser suite with no test failed after its retry (a flaky test,
   a test that did not run, an error outside any test; the flake's issue is the record), or the whole run when GitHub failed it
   at startup with no job. Any other failed gate is never rerun, and a second failure is the owner's. Neither app can read Bitwarden or reach the server.
 - **The git hooks** stay the guard on every clone (no commit on main, no push to it, the fast checks before a push).
@@ -652,7 +654,10 @@ What keeps an agent from merging its own work, or from changing the rules that w
   `rerun-gates` waits once the same way for a `gates` run that failed with no job less than 5 minutes ago. It acts on a pull request that is not a draft, whose head has no check `verdict` and no queued or running
   review, 15 minutes or more after its last ready mark or push. When the owner approved that head on GitHub and the label
   `owner-approved` is not there, it comments once that the label is the owner's Approved here; it never adds the label.
-  A pull request with `escalated` and no such approve waits on the owner: nothing. Else it starts the review again by
+  A head that conflicts with main (`mergeable` is CONFLICTING) comes first: GitHub runs no workflow for it, so no review
+  can start. The watchdog comments once per head and starts the workflow `branch-update` by `workflow_dispatch`, which
+  sends the pull request back to its session (OWL-160); it writes no `approve-note` on such a head. A pull request with
+  `escalated` and no such approve waits on the owner: nothing. Else it starts the review again by
   `workflow_dispatch`, once per head, and says so in a comment; when that review leaves no check either, one comment for
   the owner, and no more starts. Each comment holds a marker for the head, which is the watchdog's only state. It runs
   main's code only, on the runner of `LOOP_WATCH_RUNNER` (bullet "The runners"), writes no check, and comments with the reviewer app's token (pull requests write,
@@ -958,6 +963,11 @@ another file gets the failed check `verdict` titled "A bump that changes a produ
 no issue for a pure bump (the report's Linear steps print a notice and skip), and the pin is a code owner's file (or a
 guarded file whose guard check did not pass, after the product split its list), so the owner merges the pull request. A bump that also needs a product change (a test, a workflow of the product) has its issue and a keyed
 branch, as before.
+A product makes `.github/guarded` and trims its CODEOWNERS in the same pull request as the bump that brings the guard check
+(OWL-124, OWL-130): the loop's tests read the list, so a bump without it fails the gates in seven tests, and the product's older
+`verdict.py` does not read the list, so the list cannot come first. `loop:bump` stops a pure bump when the product has no
+`.github/guarded` and a listed test of the new copy reads it (`loop_sync.py` `guarded_fault`), and prints the line that names the
+list; in a keyed worktree it prints the line as a note (OWL-161).
 The Mac's tools (`orchestrator/`, `.workflow/agent_user.py`, `.workflow/approved_run.py`, `.workflow/model-catalog.json`
 and their tests) are not in the copy: the machine's commands run from the loop's checkout only, and a product's
 `mise.toml` needs no task for the `owlcode` commands (OWL-46, OWL-54: `bin/owlcode` is this repository's own).

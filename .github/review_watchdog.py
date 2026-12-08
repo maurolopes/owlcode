@@ -13,7 +13,7 @@ says what it waits for.
     python3 .github/review_watchdog.py choose PULLS RUNS --now TIME --owner LOGIN --bot LOGIN [--jobs JOBS]
         what to do, one JSON object a line, from the query's reply in the file PULLS and the review workflow's latest runs
         in RUNS (the runs API's reply): {"pr": N, "head": SHA, "action": ACTION, "marker": TEXT, "run": ID}, ACTION one of
-        `approve-note`, `dispatch`, `second-miss`, `rerun-report`, `report-miss`, `redispatch`, `review-miss` (`run`: the
+        `approve-note`, `conflict`, `dispatch`, `second-miss`, `rerun-report`, `report-miss`, `redispatch`, `review-miss` (`run`: the
         review run, for `rerun-report` only; `try` and `comment`: the count of this try and the id of the comment to edit, 0
         for none, for `redispatch` only). JOBS maps the id of each run that `failed-reviews` printed to the jobs API's reply for it.
         MARKER goes into the comment, so the next run repeats nothing
@@ -38,6 +38,11 @@ A pull request is a candidate when its head is in this repository (a fork's pull
 "Under review", as soon as it runs), no run of "Claude Code Review" for it is queued or running, and its last ready mark,
 or the push of its head, is 15 minutes old or more (WAIT). Then, in this order:
 
+0. The pull request conflicts with main (`mergeable` is CONFLICTING): GitHub runs no workflow for it, so no review can
+   start. One comment, once per head (`conflict`), and the workflow `branch-update` starts by `workflow_dispatch`: its
+   `choose` picks a ready pull request with a conflict and no check `verdict` and sends it back to its session
+   (OWL-160). A ready mark that comes after main's last merge starts no `branch-update` run, so only this pass sees the
+   pull request. No `approve-note`, no `dispatch`, and nothing for the label `decide` (it waits on the owner).
 1. The repository owner approved the head on GitHub, and the label `owner-approved` is not there: GitHub's Approve is not
    the owner's Approved here (the owner's answer, 2026-11-04: the label stays the one signal). One
    comment, once per head (`approve-note`). The watchdog never adds the label.
@@ -119,6 +124,7 @@ QUERY = """query($owner: String!, $name: String!) {
         isCrossRepository
         createdAt
         headRefOid
+        mergeable
         labels(first: 20) { nodes { name } }
         reviews(last: 50) { nodes { author { login } state submittedAt commit { oid } } }
         comments(last: 100) { nodes { databaseId author { login } body createdAt } }
@@ -337,6 +343,10 @@ def action_for(pull: Mapping[str, Any], busy: set[int], unknown: bool, now: date
             or now - begun < WAIT):
         return None
     labels = {str(n.get("name")) for n in nodes(pull.get("labels"))}
+    if pull.get("mergeable") == "CONFLICTING":
+        # GitHub runs no workflow for a pull request that conflicts with main: no review can start, and an Approve
+        # on it is no news. The branch update sends it back to its session (OWL-160); `decide` waits on the owner
+        return None if "decide" in labels or marked(pull, bot, "conflict", head) is not None else "conflict"
     approved = any(bare((r.get("author") or {}).get("login")) == bare(owner) and r.get("state") == "APPROVED"
                    and (r.get("commit") or {}).get("oid") == head for r in nodes(pull.get("reviews")))
     if approved and OWNER_LABEL not in labels:
@@ -479,6 +489,9 @@ def say(text: str) -> None:
 TEXTS = {
     "approve-note": "GitHub's Approve does not count here: add the label owner-approved to merge (the owner's Approved, "
                     'agents/README.md "The guards"). This head ({short}) has no check verdict.',
+    "conflict": "This head ({short}) conflicts with main, so GitHub started no gates and no review for it. The review watchdog "
+                "started the workflow branch-update, which sends the pull request back to its session: merge main, resolve the "
+                "conflict, and mark the pull request ready again.",
     "dispatch": "No review ran for this head ({short}) within 15 minutes of its ready mark or push, so the review watchdog "
                 "started one.",
     "second-miss": "The review that the watchdog started for this head ({short}) left no check verdict either, and the "
@@ -528,6 +541,8 @@ def act(env: Mapping[str, str], action: Mapping[str, Any]) -> None:
         say(f"::warning::PR #{pr}: the watchdog's comment failed, so it does nothing more this run")
         return
     dispatch = env.get("DISPATCH", "")
+    if name == "conflict" and gh("workflow", "run", "branch-update.yml", "-R", repo, "--ref", env["MAIN"], token=dispatch).returncode:
+        say(f"::warning::PR #{pr}: the branch update did not start: start it by hand (`gh workflow run branch-update.yml`)")
     if name in ("dispatch", "redispatch") and gh("workflow", "run", "claude-code-review.yml", "-R", repo, "--ref", env["MAIN"], "-f", f"pr={pr}",
                                  token=dispatch).returncode:
         say(f"::warning::PR #{pr}: the review did not start: start it by hand")
