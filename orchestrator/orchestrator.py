@@ -1718,7 +1718,7 @@ OWNER_REASONS = (
 
 @dataclass(frozen=True)
 class Event:
-    """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
+    """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, no_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
     escalation_failed, no_claim, no_claim_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
     would_start_decider, decider_line_failed, decider_read_failed, draft_read_failed, undecided, would_decide or undecided_failed. A start carries the run's model and effort level.
     `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text."""
@@ -2622,6 +2622,8 @@ class PaseoHost:
     orchestrator does not end it. Read from the source of the CLI 0.15.4, run as the agents' user in the live try of 2026-11-11,
     and measured again on CLI 0.16.1 on 2026-11-17."""
 
+    done_wakes_todo = True  # `done` is a closed or errored agent, which `wake` accepts: an issue back in Todo wakes it (OWL-165)
+
     def __init__(self, run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo, stops: Sequence[tuple[str, str, bool]] = (),
                  by_provider: Mapping[str, Sequence[tuple[str, str, bool]]] | None = None, endpoint: Endpoint = LOCAL,
                  password: Callable[[str], str] = keychain_password) -> None:
@@ -3150,6 +3152,7 @@ class Hosts:
                  endpoints: Collection[str] | None = None, make_endpoint: Callable[[Endpoint], Host] | None = None) -> None:
         self.name, self.primary, self.make, self.clock, self.drop_after = name, primary, make, clock, drop_after
         self.done_is_idle = getattr(primary, "done_is_idle", False)
+        self.done_wakes_todo = getattr(primary, "done_wakes_todo", False)
         self.reports_status = getattr(primary, "reports_status", True)  # the host in force starts the sessions: its list tells the slots
         self.seen: dict[str, list[tuple[str, str, float]]] = {name: []}  # host -> (key, id, first seen) of its sessions
         self.unreached: dict[str, float] = {}  # old host -> when its list first failed
@@ -4379,7 +4382,8 @@ class Runner:
         alive = {k for k, started in self.live.items() if self.host.alive(started.session)}
         recent = {k for k, at in self.last_start.items() if now - at < self.cfg.claim_grace_seconds} | alive
         busy: set[str] = set()
-        idle: set[str] = set()
+        rest_of: set[str] = set()
+        seen: dict[str, list[str]] = {}
         no_list = False
         deciders: dict[str, bool] = {}
         ended: set[str] = set()
@@ -4391,7 +4395,11 @@ class Runner:
                     deciders[decided] = deciders.get(decided, False) or str(s.get("agent_status") or "") in BUSY
             self.rest.read(spaces, now, getattr(self.host, "done_is_idle", False))
             busy = {k for k, status in spaces if status in BUSY}
-            idle = {k for k, status in spaces if status == "idle"} - busy
+            # On Paseo a first session that a daemon restart closed shows `done`, not `idle`: the Todo wake reaches it too (OWL-165).
+            # On herdr `done` is a finished run, so only `idle` counts there, as before.
+            wakes_from = ("idle", "done") if getattr(self.host, "done_wakes_todo", False) else ("idle",)
+            rest_of = {k for k, status in spaces if status in wakes_from} - busy
+            seen = {k: sorted({status for key, status in spaces if key == k}) for k, _ in spaces}
             recent |= busy
             todo_now = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
             # The start's own workspace, found by its id, else by a label that only it has (a restart numbers the labels again): an
@@ -4493,7 +4501,8 @@ class Runner:
                 lines.append(Wait(key, "no Area label, and its origin could not be read", f" ({unread[key]})") if why
                              else Wait(key, waits))
                 continue
-            woke = self.wake_todo(key, idle, dry)
+            # A key whose own start ended (a retry, `ended`, `unclaimed`) is no Todo-again case: no line for it.
+            woke = self.wake_todo(key, rest_of, dry, {} if key in ended or key in self.unclaimed or key in self.live else seen, lines)
             if woke is not None:
                 lines += woke
                 continue
@@ -4616,14 +4625,21 @@ class Runner:
         return ({k for k, busy in shown.items() if busy}
                 | {k for k, started in self.deciders.items() if k not in shown and self.host.alive(started.session)}) & keys
 
-    def wake_todo(self, key: str, idle: set[str], dry: bool) -> list[Event | Wait] | None:
+    def wake_todo(self, key: str, idle: set[str], dry: bool, seen: Mapping[str, Sequence[str]] | None = None,
+                  lines: list[Event | Wait] | None = None) -> list[Event | Wait] | None:
         """The pick `key` is an issue in Todo that a start would take (every wait and limit of `start_decide` held first).
         When its key has an idle session of the orchestrator's label (it asked the owner and waits), the pick gets one wake
         in place of a second session: the open session keeps its context and its worktree. One wake for each move to Todo
         (`todo_wake`, cleared when the issue leaves Todo); the pick still counts against `max_runs` and holds its Area.
         Returns the events (a woken pick gets the line `TODO_WOKEN_WAIT` in each later round, so the plan says why it holds a slot), or None when the pick starts a session: no idle session, or a wake that
-        found none or failed (the start goes on in the next round, as before). A dry run sends nothing."""
-        if key not in idle or self.todo_wake.get(key) is False:
+        found none or failed (the start goes on in the next round, as before). A dry run sends nothing. `idle` holds the keys
+        with a session at rest (`idle`, or `done`: a closed or errored Paseo agent, which the host's wake accepts). When a key has
+        sessions of the orchestrator's label but none to wake, `lines` gets one line with their statuses (OWL-165)."""
+        if key not in idle:
+            if seen and lines is not None and seen.get(key) and "working" not in seen[key] and key not in self.todo_wake:
+                lines.append(Event("no_wake", key, f"{key}: Todo again, no idle session to wake ({', '.join(seen[key])})", "todo"))
+            return None
+        if self.todo_wake.get(key) is False:
             return None
         if key in self.todo_wake:
             return [Wait(key, TODO_WOKEN_WAIT)]  # woken already: the session is on it
