@@ -106,18 +106,19 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 # The states of a pull request (`pr_state`).
 DRAFT = "draft"
 WAITING = "waiting"  # ready for review, no verdict on its head yet
 APPROVED = "approved"
 CHANGES_REQUESTED = "changes requested"
-FAILED = "failed"  # a required check failed, or the verdict check failed with no request for changes
+FAILED = "failed"  # a required check failed, or the verdict check failed with no request for changes (unless it is the held approve, HELD_TITLE)
 
+HELD_TITLE = "Waits for the owner's label"  # the title of the failed check `verdict` of an approve that waits (review_report.py `HELD_TITLE`)
 BAD_CONCLUSIONS = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 PRIORITY_ORDER = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
-GH_FIELDS = "number,state,headRefName,isDraft,labels,reviews,statusCheckRollup,comments,commits"
+GH_FIELDS = "number,state,headRefName,headRefOid,isDraft,labels,reviews,statusCheckRollup,comments,commits"
 KEY_SHAPE = re.compile(r"[A-Z][A-Z0-9]{0,9}-[0-9]{1,7}")  # a key goes into a shell command: nothing else may
 MODES = ("start",)  # no "fix": the session that opened the pull request runs its fix round
 HOSTS = ("herdr", "paseo", "process")
@@ -881,6 +882,9 @@ def pr_state(pr: Mapping[str, Any], cfg: Config) -> str:
         if name in cfg.required_checks and _check_bad(check):
             return FAILED
     verdict = [c for c in checks if _check_name(c) == cfg.verdict_check]
+    held = review is not None and not asked and any(_check_bad(c) and c.get("title") == HELD_TITLE for c in verdict)
+    if held:
+        return APPROVED  # the approve waits for the owner's label: a conflict on it goes back as for any approved head (OWL-170)
     if any(_check_bad(c) for c in verdict):
         return CHANGES_REQUESTED if asked else FAILED
     if asked:
@@ -1687,7 +1691,7 @@ PLAN_VERSION = 9  # 2: the skipped issues are `session` and `hands_off`, no long
 AREA_WAIT = "area "  # the first word of `pick_starts`' reason for the Area rule: such an issue waits in its Area's queue
 NO_SLOT = "no free slot"  # an issue with an Area that waits for a slot waits in its Area's queue too: the round's line has the count
 STARTS = ("started", "would_start")
-QUIET = ("would_start", "would_start_fix", "would_escalate", "would_wake", "would_start_decider")  # a dry run's events that repeat each round: the loop prints them when they change
+QUIET = ("would_start", "would_start_fix", "would_escalate", "would_wake", "would_start_decider", "no_wake")  # a dry run's events that repeat each round: the loop prints them when they change
 HEARTBEAT_SECONDS = 900  # a quiet loop prints one `no change since` line after this long
 # The time limits of a stale pull request. Constants, not config keys: an installed config needs no new key.
 NO_REVIEW_SECONDS = 20 * 60  # ready, and no `verdict` run on its head this long after its last commit: no review started
@@ -1718,7 +1722,7 @@ OWNER_REASONS = (
 
 @dataclass(frozen=True)
 class Event:
-    """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
+    """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, no_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
     escalation_failed, no_claim, no_claim_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
     would_start_decider, decider_line_failed, decider_read_failed, draft_read_failed, undecided, would_decide or undecided_failed. A start carries the run's model and effort level.
     `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text."""
@@ -2622,6 +2626,8 @@ class PaseoHost:
     orchestrator does not end it. Read from the source of the CLI 0.15.4, run as the agents' user in the live try of 2026-11-11,
     and measured again on CLI 0.16.1 on 2026-11-17."""
 
+    done_wakes_todo = True  # `done` is a closed or errored agent, which `wake` accepts: an issue back in Todo wakes it (OWL-165)
+
     def __init__(self, run: Callable[..., subprocess.CompletedProcess[str]] = run_paseo, stops: Sequence[tuple[str, str, bool]] = (),
                  by_provider: Mapping[str, Sequence[tuple[str, str, bool]]] | None = None, endpoint: Endpoint = LOCAL,
                  password: Callable[[str], str] = keychain_password) -> None:
@@ -2901,6 +2907,8 @@ class PaseoEndpoints:
     answer, so no round decides on half a list. The stops of every endpoint are read; for one profile, the first endpoint's
     stop counts (the products' order)."""
 
+    done_wakes_todo = True  # as `PaseoHost`: each endpoint is one (OWL-165)
+
     def __init__(self, by_team: Mapping[str, PaseoHost], default: PaseoHost) -> None:
         self.by_team = {team.upper(): host for team, host in by_team.items()}
         self.default = default  # the first product's endpoint: a key of no team
@@ -3150,6 +3158,7 @@ class Hosts:
                  endpoints: Collection[str] | None = None, make_endpoint: Callable[[Endpoint], Host] | None = None) -> None:
         self.name, self.primary, self.make, self.clock, self.drop_after = name, primary, make, clock, drop_after
         self.done_is_idle = getattr(primary, "done_is_idle", False)
+        self.done_wakes_todo = getattr(primary, "done_wakes_todo", False)
         self.reports_status = getattr(primary, "reports_status", True)  # the host in force starts the sessions: its list tells the slots
         self.seen: dict[str, list[tuple[str, str, float]]] = {name: []}  # host -> (key, id, first seen) of its sessions
         self.unreached: dict[str, float] = {}  # old host -> when its list first failed
@@ -3330,7 +3339,27 @@ def read_github(cfg: Config) -> list[dict[str, Any]]:
     found = json.loads(done.stdout)
     if not isinstance(found, list):
         raise RuntimeError("gh pr list did not return a list")
+    for pr in found:
+        name_title(cfg, pr)
     return found
+
+
+def name_title(cfg: Config, pr: dict[str, Any]) -> None:
+    """Give a failed check `verdict` of the rollup its title: `gh pr list` has no title, and only the title tells the failed
+    check of an approve that waits for the owner's label from a real failure. One read, only for an approved head whose
+    newest verdict check failed (OWL-170)."""
+    review = latest_review(pr)
+    sha = str(pr.get("headRefOid") or "")
+    failed = [c for c in newest_checks(pr.get("statusCheckRollup") or []) if _check_name(c) == cfg.verdict_check and _check_bad(c)]
+    if not (failed and sha and review is not None and str(review.get("state", "")).upper() == "APPROVED"):
+        return
+    done = subprocess.run(["gh", "api", f"repos/{cfg.repo}/commits/{sha}/check-runs?check_name={cfg.verdict_check}&per_page=100", "--jq",
+                           '[.check_runs[] | select(.conclusion == "failure")] | sort_by(.started_at) | last | .output.title // empty'],
+                          capture_output=True, text=True, timeout=GH_TIMEOUT, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(f"gh api check-runs failed: {done.stderr.strip()[:300]}")
+    for check in failed:
+        cast(dict[str, Any], check)["title"] = done.stdout.strip()
 
 
 READY_MARK_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) "
@@ -3860,6 +3889,7 @@ class Runner:
     confirmed_at: float = 0.0  # when `confirmed_slot` was confirmed: it holds the other teams' slot only while its session is listed, or within `claim_grace_seconds` (OWL-146)
     woke: dict[str, float] = field(default_factory=dict)  # key -> the wait's start (`waiting_since`) whose session was woken: one wake
     # for each event, in memory only (a restart may wake once more: the draft claim still guards the fix round)
+    todo_woken_at: dict[str, float] = field(default_factory=dict)  # key in Todo -> when its wake was sent: the woken wait ends after `claim_grace_seconds` for a key that shows no idle session
     todo_wake: dict[str, bool] = field(default_factory=dict)  # key in Todo -> True: its idle session was woken, False: the wake found none
     woke_at: dict[str, float] = field(default_factory=dict)  # key -> when its wake went out: no new session for `claim_grace_seconds` after it (memory only)
     fix_waits: dict[str, str] = field(default_factory=dict)  # key -> why this round's fix wait neither starts nor escalates (BUSY_WAIT, SLOT_WAIT): the plan's `other_waits`
@@ -4379,7 +4409,9 @@ class Runner:
         alive = {k for k, started in self.live.items() if self.host.alive(started.session)}
         recent = {k for k, at in self.last_start.items() if now - at < self.cfg.claim_grace_seconds} | alive
         busy: set[str] = set()
-        idle: set[str] = set()
+        rest_of: set[str] = set()
+        idle_now: set[str] = set()
+        seen: dict[str, list[str]] = {}
         no_list = False
         deciders: dict[str, bool] = {}
         ended: set[str] = set()
@@ -4391,7 +4423,12 @@ class Runner:
                     deciders[decided] = deciders.get(decided, False) or str(s.get("agent_status") or "") in BUSY
             self.rest.read(spaces, now, getattr(self.host, "done_is_idle", False))
             busy = {k for k, status in spaces if status in BUSY}
-            idle = {k for k, status in spaces if status == "idle"} - busy
+            # On Paseo a first session that a daemon restart closed shows `done`, not `idle`: the Todo wake reaches it too (OWL-165).
+            # On herdr `done` is a finished run, so only `idle` counts there, as before.
+            idle_now = {k for k, status in spaces if status == "idle"} - busy
+            wakes_from = ("idle", "done") if getattr(self.host, "done_wakes_todo", False) else ("idle",)
+            rest_of = {k for k, status in spaces if status in wakes_from} - busy
+            seen = {k: sorted({status for key, status in spaces if key == k}) for k, _ in spaces}
             recent |= busy
             todo_now = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
             # The start's own workspace, found by its id, else by a label that only it has (a restart numbers the labels again): an
@@ -4441,6 +4478,7 @@ class Runner:
         candidates = [i for i in candidates if i not in undecided]
         for key in [k for k in self.todo_wake if k not in in_todo]:
             del self.todo_wake[key]
+            self.todo_woken_at.pop(key, None)
         # A follow-up waits for the merge of its pull request: main does not hold the change before it.
         unmerged = {str(i["identifier"]): n for i in candidates if (n := unmerged_origin(i, prs)) is not None}
         lines += [Wait(key, merge_wait(n)) for key, n in unmerged.items()]
@@ -4493,7 +4531,9 @@ class Runner:
                 lines.append(Wait(key, "no Area label, and its origin could not be read", f" ({unread[key]})") if why
                              else Wait(key, waits))
                 continue
-            woke = self.wake_todo(key, idle, dry)
+            # A key whose own start ended (a retry, `ended`, `unclaimed`) is no Todo-again case: the retry start comes, with no wake and no line.
+            own = key in ended or key in self.unclaimed or key in self.live
+            woke = self.wake_todo(key, set() if own else rest_of, dry, {} if own else seen, lines, idle_now)
             if woke is not None:
                 lines += woke
                 continue
@@ -4616,17 +4656,28 @@ class Runner:
         return ({k for k, busy in shown.items() if busy}
                 | {k for k, started in self.deciders.items() if k not in shown and self.host.alive(started.session)}) & keys
 
-    def wake_todo(self, key: str, idle: set[str], dry: bool) -> list[Event | Wait] | None:
+    def wake_todo(self, key: str, idle: set[str], dry: bool, seen: Mapping[str, Sequence[str]] | None = None,
+                  lines: list[Event | Wait] | None = None, at_idle: set[str] | None = None) -> list[Event | Wait] | None:
         """The pick `key` is an issue in Todo that a start would take (every wait and limit of `start_decide` held first).
         When its key has an idle session of the orchestrator's label (it asked the owner and waits), the pick gets one wake
         in place of a second session: the open session keeps its context and its worktree. One wake for each move to Todo
         (`todo_wake`, cleared when the issue leaves Todo); the pick still counts against `max_runs` and holds its Area.
         Returns the events (a woken pick gets the line `TODO_WOKEN_WAIT` in each later round, so the plan says why it holds a slot), or None when the pick starts a session: no idle session, or a wake that
-        found none or failed (the start goes on in the next round, as before). A dry run sends nothing."""
-        if key not in idle or self.todo_wake.get(key) is False:
+        found none or failed (the start goes on in the next round, as before). A dry run sends nothing. `idle` holds the keys
+        with a session at rest (`idle`, or `done`: a closed or errored Paseo agent, which the host's wake accepts). When a key has
+        sessions of the orchestrator's label but none to wake, `lines` gets one line with their statuses (OWL-165)."""
+        if key not in idle:
+            if seen and lines is not None and seen.get(key) and "working" not in seen[key] and key not in self.todo_wake:
+                lines.append(Event("no_wake", key, f"{key}: Todo again, no idle session to wake ({', '.join(seen[key])})", "todo"))
+            return None
+        if self.todo_wake.get(key) is False:
             return None
         if key in self.todo_wake:
-            return [Wait(key, TODO_WOKEN_WAIT)]  # woken already: the session is on it
+            # Woken already: the session is on it while it shows `idle`, or while `claim_grace_seconds` since the wake pass (a
+            # `closed` agent may still show `closed` for a round). A woken turn that then ends in `error` or `closed` gets its start.
+            if (at_idle is None or key in at_idle) or self.clock() - self.todo_woken_at.get(key, 0.0) < self.cfg.claim_grace_seconds:
+                return [Wait(key, TODO_WOKEN_WAIT)]
+            return None
         if dry:
             return [Event("would_wake", key, f"{key}: Todo again, would wake its idle session", "todo")]
         try:
@@ -4635,6 +4686,7 @@ class Runner:
             self.todo_wake[key] = False
             return [Event("wake_failed", key, f"wake of the session of {key} failed: {type(e).__name__}: {e}", type(e).__name__)]
         self.todo_wake[key] = sent
+        self.todo_woken_at[key] = self.clock()
         return [Event("woke", key, f"{key}: Todo again, woke its idle session", "todo")] if sent else []
 
     def waits_of(self, held: Sequence[Mapping[str, Any]]) -> list[Wait]:

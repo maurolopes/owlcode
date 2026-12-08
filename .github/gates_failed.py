@@ -2,11 +2,11 @@
 """Gates that did not pass on an approved head, for the workflow gates-failed.yml (agents/README.md "The guards").
 
     python3 .github/gates_failed.py check
-        the job `failed`: each open pull request that is ready for review, whose head has the check `verdict` passed (the
-        review approved it) and a required gate that ended with no pass (failed, cancelled, timed out, or skipped), gets
-        one comment, its auto-merge goes off (when it is on: OWL-164) and its issue goes to In Progress, since nobody watches
-        a pull request after its approve. It reads GITHUB_REPOSITORY, GH_TOKEN (the implementer app's: it comments on and
-        turns off the auto-merge of pull requests, and reads their checks),
+        the job `failed`: each open pull request that is ready for review, whose head has the check `verdict` passed, or failed to
+        wait for the owner's label (the review approved it) and a required gate that ended with no pass (failed, cancelled, timed
+        out, or skipped), gets one comment, its auto-merge goes off (when it is on: OWL-164) and its issue goes to In Progress,
+        since nobody watches a pull request after its approve. It reads GITHUB_REPOSITORY, GH_TOKEN (the implementer app's: it
+        comments on and turns off the auto-merge of pull requests, and reads their checks),
         LINEAR_API_KEY and GATES_CHECKS (the gates' checks, separated by spaces, default `python web`), and calls `gh` and
         linear.py. Exit 0; gh's code when the read of the pull requests fails
 
@@ -62,7 +62,7 @@ QUERY = """query($owner: String!, $name: String!) {
               statusCheckRollup {
                 contexts(first: 100) {
                   nodes {
-                    ... on CheckRun { databaseId name status conclusion detailsUrl }
+                    ... on CheckRun { databaseId name status conclusion title detailsUrl }
                   }
                 }
               }
@@ -106,10 +106,15 @@ def newest(pull: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     return {run_["name"]: run_ for run_ in sorted(runs, key=lambda c: int(c.get("databaseId") or 0))}
 
 
+HELD_TITLE = "Waits for the owner's label"  # review_report.py's HELD_TITLE: the failed `verdict` of an approve that waits (OWL-168)
+
+
 def approved(runs: Mapping[str, Mapping[str, Any]]) -> bool:
-    """Whether the review approved the head: the newest check `verdict` ended with success."""
+    """Whether the review approved the head: the newest check `verdict` ended with success, or failed only to wait for the owner's
+    label (a code owner's file: the approve is the reviewer's, the label is the owner's)."""
     verdict = runs.get(VERDICT) or {}
-    return verdict.get("status") == "COMPLETED" and verdict.get("conclusion") == "SUCCESS"
+    return verdict.get("status") == "COMPLETED" and (verdict.get("conclusion") == "SUCCESS" or (
+        verdict.get("conclusion") == "FAILURE" and verdict.get("title") == HELD_TITLE))
 
 
 def not_passed(runs: Mapping[str, Mapping[str, Any]], gates: list[str]) -> list[Mapping[str, Any]]:

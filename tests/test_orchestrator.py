@@ -249,6 +249,51 @@ def test_pr_state_failed_verdict_check_is_failed_unless_changes_were_requested()
     assert orch.pr_state(pr(reviews=(("CHANGES_REQUESTED", "2026-11-02T10:00:00Z"),), checks=(("verdict", "FAILURE"),)), CFG) == "changes requested"
 
 
+def test_pr_state_a_held_verdict_is_an_approve_not_a_failure() -> None:
+    held = pr(reviews=(("APPROVED", "2026-11-02T10:00:00Z"),), checks=(("python", "SUCCESS"), ("verdict", "FAILURE")))
+    held["statusCheckRollup"][1]["title"] = orch.HELD_TITLE
+    assert orch.pr_state(held, CFG) == "approved"
+    held["statusCheckRollup"][1]["title"] = "The review ended with no verdict"
+    assert orch.pr_state(held, CFG) == "failed"
+
+
+def test_name_title_reads_the_title_only_for_an_approved_head_with_a_failed_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake(command: list[str], **_: Any) -> Any:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=orch.HELD_TITLE + "\n", stderr="")
+
+    monkeypatch.setattr(orch.subprocess, "run", fake)
+    approved = pr(reviews=(("APPROVED", "2026-11-02T10:00:00Z"),), checks=(("verdict", "FAILURE"),))
+    approved["headRefOid"] = "abc"
+    orch.name_title(CFG, approved)
+    assert approved["statusCheckRollup"][0]["title"] == orch.HELD_TITLE and len(calls) == 1
+    green = pr(reviews=(("APPROVED", "2026-11-02T10:00:00Z"),), checks=GREEN)
+    green["headRefOid"] = "abc"
+    orch.name_title(CFG, green)
+    waiting = pr(checks=(("verdict", "FAILURE"),))
+    waiting["headRefOid"] = "abc"
+    orch.name_title(CFG, waiting)
+    assert len(calls) == 1
+
+
+def test_name_title_a_failed_read_raises_and_read_github_names_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    approved = pr(reviews=(("APPROVED", "2026-11-02T10:00:00Z"),), checks=(("verdict", "FAILURE"),))
+    approved["headRefOid"] = "abc"
+    results = [subprocess.CompletedProcess([], 1, stdout="", stderr="HTTP 403")]
+    monkeypatch.setattr(orch.subprocess, "run", lambda command, **_: results[0])
+    with pytest.raises(RuntimeError, match="HTTP 403"):
+        orch.name_title(CFG, approved)
+
+    def fake(command: list[str], **_: Any) -> Any:
+        listing = command[:3] == ["gh", "pr", "list"]
+        return subprocess.CompletedProcess(command, 0, stdout=json.dumps([approved]) if listing else orch.HELD_TITLE, stderr="")
+
+    monkeypatch.setattr(orch.subprocess, "run", fake)
+    assert orch.read_github(CFG)[0]["statusCheckRollup"][0]["title"] == orch.HELD_TITLE
+
+
 def test_pr_state_a_running_or_skipped_check_is_not_a_failure() -> None:
     running = {"name": "python", "status": "IN_PROGRESS", "conclusion": ""}
     assert orch.pr_state(dict(pr(), statusCheckRollup=[running]), CFG) == "waiting"
@@ -1689,7 +1734,7 @@ def test_todo_with_a_done_session_or_none_starts_once(tmp_path: Path) -> None:
     for spaces in ([_space("ABC-635", "done")], []):
         runner, host, _, _ = runner_of(tmp_path)
         host.spaces = spaces
-        assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False)[0].startswith("started ABC-635")
+        assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False)[-1].startswith("started ABC-635")
         assert host.wakes == [] and len(host.starts) == 1
 
 
@@ -1699,6 +1744,91 @@ def test_a_wake_that_finds_no_session_lets_the_start_go_on_in_the_next_round(tmp
     todo = [issue("ABC-635", area="docs")]
     assert runner.start_round(todo, [], dry=False) == [] and host.starts == []  # host.wake answered False
     assert runner.start_round(todo, [], dry=False)[0].startswith("started ABC-635") and len(host.wakes) == 1
+
+
+def _paseo_agents(*agents: tuple[str, str, str]) -> str:
+    """Paseo's list: (id, name, status) of each agent."""
+    return json.dumps([{"id": i, "shortId": i[-6:], "name": n, "provider": "claude", "thinking": "high", "status": st, "cwd": "/clone",
+                        "created": "2026-12-08T01:09:14Z", "labels": {"orchestrator": "ABC-635"}} for i, n, st in agents])
+
+
+@pytest.mark.parametrize("first", ["idle", "closed", "error"])
+def test_todo_again_wakes_the_first_paseo_session_beside_a_decider_and_starts_none(tmp_path: Path, first: str) -> None:
+    """OWL-165: the first session at rest (a daemon restart shows `closed`) gets the wake, the decider of the key is no session to wake."""
+    fake = FakePaseo()
+    fake.replies["send"] = ""
+    fake.replies["ls"] = _paseo_agents(("a1b2c3d4-0001", "ABC-635 ·", first), ("a1b2c3d4-0002", "ABC-635 · decide", "idle"))
+    runner, _, _, _ = runner_of(tmp_path, session_host="paseo", run_command="paseo run --no-wait --quiet x")
+    runner.host = orch.PaseoHost(fake)
+    lines = runner.start_round([issue("ABC-635", area="docs")], [], dry=False)
+    assert lines == ["ABC-635: Todo again, woke its idle session"]
+    assert [c[:3] for c in fake.calls if c[1] == "send"] == [["paseo", "send", "a1b2c3d4-0001"]]
+    assert not any(c[1] == "run" for c in fake.calls)
+
+
+def test_todo_again_logs_the_statuses_when_no_session_can_be_woken(tmp_path: Path) -> None:
+    """OWL-165: a key with sessions but none at rest gets the line that shows why, and the start goes on."""
+    runner, host, _, _ = runner_of(tmp_path)
+    host.spaces = [_space("ABC-635", "unknown")]
+    lines = runner.start_round([issue("ABC-635", area="docs")], [], dry=False)
+    assert lines[0] == "ABC-635: Todo again, no idle session to wake (unknown)" and lines[1].startswith("started ABC-635")
+    runner, host, _, _ = runner_of(tmp_path)  # no session at all: no line
+    assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False)[0].startswith("started ABC-635")
+
+
+def test_a_paseo_start_that_ended_in_error_gets_its_retry_and_no_wake(tmp_path: Path) -> None:
+    """OWL-165 review: the wake never goes to the agent of a start that ended before its claim."""
+    fake = FakePaseo()
+    fake.replies["send"] = ""
+    fake.replies["ls"] = _paseo_agents(("a1b2c3d4-0001", "ABC-635 ·", "error"))
+    runner, _, _, _ = runner_of(tmp_path, session_host="paseo", run_command="paseo run --no-wait --quiet x")
+    runner.host = orch.PaseoHost(fake)
+    runner.unclaimed["ABC-635"] = orch.Started("a1b2c3d4-0001", 0.0, "ABC-635 ·")
+    lines = runner.start_round([issue("ABC-635", area="docs")], [], dry=False)
+    assert not any(c[1] == "send" for c in fake.calls) and not any("Todo again" in str(line) for line in lines)
+
+
+def test_todo_again_wakes_a_closed_first_session_through_hosts_over_paseo_endpoints(tmp_path: Path) -> None:
+    """R1-1: the host that the service builds for two Paseo endpoints takes the same statuses as one `PaseoHost`."""
+    fakes = []
+    for _ in range(2):
+        fake = FakePaseo()
+        fake.replies["send"] = ""
+        fake.replies["ls"] = _paseo_agents(("a1b2c3d4-0001", "ABC-635 ·", "closed"))
+        fakes.append(fake)
+    endpoints = orch.PaseoEndpoints({"ABC": orch.PaseoHost(fakes[0])}, orch.PaseoHost(fakes[1]))
+    runner, _, _, _ = runner_of(tmp_path, session_host="paseo", run_command="paseo run --no-wait --quiet x")
+    runner.host = orch.Hosts("paseo", endpoints, lambda name: pytest.fail(f"made {name}"))
+    lines = runner.start_round([issue("ABC-635", area="docs")], [], dry=False)
+    assert lines == ["ABC-635: Todo again, woke its idle session"]
+    assert any(c[1] == "send" for f in fakes for c in f.calls) and not any(c[1] == "run" for f in fakes for c in f.calls)
+
+
+def test_a_woken_session_that_ends_in_error_gets_a_start_after_the_grace(tmp_path: Path) -> None:
+    """R1-2: the woken wait holds while the wake is young or the session shows idle, not for ever."""
+    fake = FakePaseo()
+    fake.replies["send"] = ""
+    fake.replies["ls"] = _paseo_agents(("a1b2c3d4-0001", "ABC-635 ·", "closed"))
+    runner, _, _, clock = runner_of(tmp_path, session_host="paseo", run_command="paseo run --no-wait --quiet x")
+    runner.host = orch.PaseoHost(fake)
+    todo = [issue("ABC-635", area="docs")]
+    assert runner.start_round(todo, [], dry=False) == ["ABC-635: Todo again, woke its idle session"]
+    fake.replies["ls"] = _paseo_agents(("a1b2c3d4-0001", "ABC-635 ·", "error"))
+    clock.now += runner.cfg.claim_grace_seconds - 1
+    assert runner.start_round(todo, [], dry=False) == [f"ABC-635 waits: {orch.TODO_WOKEN_WAIT}"]
+    assert not any(c[1] == "run" for c in fake.calls)
+    clock.now += 2
+    lines = runner.start_round(todo, [], dry=False)
+    assert any(str(line).startswith("started ABC-635") for line in lines)
+
+
+def test_two_dry_rounds_with_a_session_that_cannot_be_woken_print_the_plan_once(tmp_path: Path) -> None:
+    """R1-3: `no_wake` is a quiet event."""
+    runner, host, _, _ = runner_of(tmp_path)
+    host.spaces = [_space("ABC-635", "unknown")]
+    plan, events = runner.plan([issue("ABC-635", area="docs")], [], dry=True)
+    assert [e.kind for e in events] == ["no_wake", "would_start"]
+    assert {e["event"] for e in orch.shown_state(plan)["quiet"]} == {"no_wake", "would_start"}
 
 
 def test_a_wake_that_raises_gives_one_event_and_the_start_goes_on_in_the_next_round(tmp_path: Path) -> None:
@@ -2263,7 +2393,7 @@ def test_a_session_that_is_not_busy_does_not_hold_its_issue(tmp_path: Path) -> N
                        {"workspace_id": "w2", "label": "ABC-8 ·", "agent_status": "working"},
                        {"workspace_id": "w3", "label": "abc-7-by-hand", "agent_status": "working"}]  # not the orchestrator's label
         restarted = orch.Runner(fix_cfg(tmp_path), host, None, Clock())
-        assert restarted.start_round([issue("ABC-7", area="backend")], [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium)"]
+        assert restarted.start_round([issue("ABC-7", area="backend")], [], dry=False)[-1] == "started ABC-7 (claude-sonnet-5-5, medium)"
 
 
 def test_a_failed_session_list_starts_nothing_and_gives_one_event(tmp_path: Path) -> None:
@@ -3786,6 +3916,7 @@ def test_paseo_retries_an_empty_workspace_by_exact_id_while_halted(tmp_path: Pat
     fake.replies["ls"] = json.dumps([{"id": "agent", "name": "ABC-7 ·", "status": "closed", "workspaceId": session_workspace}])
     host = orch.PaseoHost(fake)
     runner = orch.Runner(fix_cfg(tmp_path, run_command="paseo run --no-wait --quiet x"), host, None, Clock())
+    runner.todo_wake["ABC-7"] = False  # the Todo wake was tried: this test is about the start's workspace (OWL-165)
     data = orch.Reads(lambda: [issue("ABC-7", area="docs")], list)
     assert orch.round_once(runner.cfg, data, lambda _: None, runner, dry=False)
     if session_workspace == "new":

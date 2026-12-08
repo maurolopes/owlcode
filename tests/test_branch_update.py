@@ -116,6 +116,22 @@ def test_a_needs_decision_and_an_unfinished_escalated_pull_request_are_left_out(
         assert update.choose(reply(left)) == ""
 
 
+def test_a_pull_request_whose_approve_waits_for_the_owners_label_is_checked_like_an_escalated_one():
+    """OWL-168: the reviewer's approve of a code owner's file gives `verdict` failed with the title "Waits for the owner's label",
+    and the pull request waits in Escalated. A conflict on it still goes back to its session; a failed `verdict` of another title
+    (a needs-decision, a request for changes) and a failed gate leave it out as before."""
+    from .test_review_report import SCRIPT  # review_report.py: the one place of the title
+    assert f'HELD_TITLE = "{update.HELD_TITLE}"' in SCRIPT.read_text() and update.HELD_TITLE == "Waits for the owner's label"
+
+    def waits(title_: str, gate: str = "SUCCESS", number: int = 3) -> dict:
+        runs = [check_run("python", gate, 10), {**check_run("verdict", "FAILURE", 20, app=None), "title": title_}]
+        return pull(number, auto=None, labels=("workflow", "escalated"), runs=runs)
+    assert update.choose(reply(waits(update.HELD_TITLE))) == f"update 3 {3:040d} escalated"
+    assert update.choose(reply(waits("Request changes, round 1"))) == ""
+    assert update.choose(reply(waits(update.HELD_TITLE, gate="FAILURE"))) == "", "a failed gate is the implementer's round first"
+    assert update.choose(reply(waits(update.HELD_TITLE), pull(9))) == f"update 9 {9:040d}", "an auto-merge still goes first"
+
+
 def test_a_draft_no_auto_merge_and_failed_checks_are_left_out():
     """A draft is in its fix round; no auto-merge is no approve yet, or a code owner's file the owner merges; a failed check
     is the implementer's fix round first."""
