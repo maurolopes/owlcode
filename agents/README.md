@@ -85,7 +85,7 @@ loop's numbers ("What to measure"). A product can add its own skills.
    guarded file (`.github/guarded`, "The guards") gets the check and auto-merge only when the verdict's guard check says `weakens: no`
    for each such file (agents/reviewer.md "A guarded file"); else it waits in Escalated as for a code owner's file, and
    the comment names each file with the reviewer's reason. The owner's label
-   `owner-approved` alone is that merge: on the labeled head the check passes and auto-merge goes on, also for a code owner's file or a guarded file. The same holds for the rerun of `verdict-rerun`, and a branch update carries the reviewer's own approve of such a pull request as a failed check.
+   `owner-approved` alone is that merge: on the labeled head the check passes and auto-merge goes on, also for a code owner's file or a guarded file. The same holds for the rerun of `verdict-rerun`, and a branch update carries any approve of such a pull request as a failed check, since a label stands for one head: the owner removes the label and adds it again.
   When the pull request changes a file under `.github/workflows/` and GitHub can merge at once (`mergeStateStatus` CLEAN, UNSTABLE or HAS_HOOKS), neither
    job calls `gh pr merge`: GitHub would merge it at once as the app, which has no permission `workflows`, and refuse. The job posts one
    comment ("Ready to merge...") and goes on as after an auto-merge, and the owner merges on GitHub. With a required check still pending,

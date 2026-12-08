@@ -203,9 +203,10 @@ def check() -> int:
     body = json.loads(must(script("verdict.py", "check", "reviews.jsonl", "--reviewer", env("REVIEWER"), "--head", head,
                                   "--since", env("SINCE"), "--review", env("MODEL"))))
     held, data = [], {}
+    files = []
     if body["conclusion"] == "success":  # an approve: a file that only the owner merges needs the owner's label first
         data = merge_waits("reviews.jsonl")
-        held = held_files(data)
+        held = files = held_files(data)
         if held and not lifted():
             body = held_body(body, held, data["text"])
         else:
@@ -223,8 +224,8 @@ def check() -> int:
     if now != head:
         must(subprocess.run(["git", "fetch", "-q", "origin", now], text=True, check=False))
         carry = must(script("verdict.py", "carry", "reviews.jsonl", "--reviewer", env("REVIEWER"), "--head", now))
-        if carry and held:  # the approve waits for the owner's label: so does the new head
-            carry = json.dumps(held_body(json.loads(carry), held, data["text"])) + "\n"
+        if carry and files:  # the label stood for the head the review read, never for a later one: the new head waits for it
+            carry = json.dumps(held_body(json.loads(carry), files, data["text"])) + "\n"
         Path("carry.json").write_text(carry)
         if carry:
             say(carry.rstrip("\n"))
@@ -394,10 +395,33 @@ def owner_follow_ups(key: str) -> None:
         say("::warning::the comment with the follow-up lines failed too")
 
 
+def owner_label() -> bool:
+    """Whether the owner's label started this run, from the facts that `start` uses (OWL-168): main's verdict.py `owner` on the
+    event's payload and the runner's own variables, so only the repository owner's own label counts (the account that added it
+    and the account that started the run). The step `check` has no `OWNER_APPROVED` (the workflow gives it to `early` and `merge`
+    only), so it reads the label here. Never a review's text. Any other event, or a payload that cannot be read, is no label."""
+    path = env("GITHUB_EVENT_PATH")
+    if env("GITHUB_EVENT_NAME") != "pull_request" or not path or not Path(path).is_file():
+        return False
+    try:
+        event = json.loads(Path(path).read_text())
+        pull = event["pull_request"]
+        pairs = (("--label", str((event.get("label") or {}).get("name") or "")), ("--sender", str((event.get("sender") or {}).get("login") or "")),
+                 ("--actor", env("GITHUB_TRIGGERING_ACTOR") or env("GITHUB_ACTOR")), ("--owner", env("GITHUB_REPOSITORY_OWNER")),
+                 ("--draft", "true" if pull.get("draft") else "false"), ("--head", str((pull.get("head") or {}).get("sha") or "")))
+    except (ValueError, KeyError, AttributeError):
+        return False
+    if event.get("action") != "labeled":
+        return False
+    done = script("verdict.py", "owner", *(part for pair in pairs for part in pair), "--pr", env("PR"))
+    return done.returncode == 0 and bool((done.stdout or "").strip())
+
+
 def lifted() -> bool:
-    """Whether the owner's label lifts the guard: it stands for the head the review read. A failed read stops the command
-    before any merge."""
-    if env("OWNER_APPROVED") != "true":
+    """Whether the owner's label lifts the guard: it stands for the head the review read. `OWNER_APPROVED` (the steps `early`
+    and `merge`) or the label of the run's own event (`owner_label`, the step `check`). A failed read stops the command before
+    any merge."""
+    if env("OWNER_APPROVED") != "true" and not owner_label():
         return False
     now, head = view("headRefOid"), env("HEAD")
     if now == head:

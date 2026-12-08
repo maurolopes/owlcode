@@ -491,8 +491,8 @@ def reviews_text(owner: str = "") -> str:
 
 def test_a_branch_update_carries_an_approve_of_an_owners_file_as_a_failed_check(tmp_path, monkeypatch):
     """The job `carry` writes the approve's check to the head of a branch update. The reviewer's own approve of a code owner's file
-    (or a guarded one whose guard check did not pass) waits for the label on the new head too; the owner's approve, a free file and
-    a failed check carry as they are."""
+    (or a guarded one whose guard check did not pass) waits for the label on the new head too, and so does a review that says `approved_by`
+    (the review's text proves nothing); a free file and a failed check carry as they are."""
     spec = importlib.util.spec_from_file_location("review_jobs_hold", REPO / ".github" / "review_jobs.py")
     assert spec is not None and spec.loader is not None
     jobs = importlib.util.module_from_spec(spec)
@@ -513,8 +513,57 @@ def test_a_branch_update_carries_an_approve_of_an_owners_file_as_a_failed_check(
     held = carried(OWNER_FILE, reviews_text())
     assert held["conclusion"] == "failure" and held["head_sha"] == PUSHED and held["details_url"] == "u"
     assert held["output"]["title"] == "Waits for the owner's label" and OWNER_FILE in held["output"]["summary"]
-    assert carried(OWNER_FILE, reviews_text("maurolopes")) == passed, "the owner's approve is the label's own"
+    owners = carried(OWNER_FILE, reviews_text("maurolopes"))
+    assert owners["conclusion"] == "failure", "approved_by is text of the review: a label stands for one head, so the new head waits"
     assert carried("app/x.py", reviews_text()) == passed, "a free file waits for nothing"
     assert carried(START, reviews_text())["conclusion"] == "failure", "no guard check in the verdict: a guarded file waits"
     failed = {**passed, "conclusion": "failure"}
     assert carried(OWNER_FILE, reviews_text(), failed) == failed
+
+
+def labeled_event(tmp_path: Path, sender: str = "maurolopes", label: str = "owner-approved", action: str = "labeled", draft: bool = False) -> dict[str, str]:
+    """The environment of the step `check` in a run that the label started: the event's payload and the runner's variables. The step
+    has no OWNER_APPROVED: the workflow gives it to `early` and `merge` only."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"action": action, "label": {"name": label}, "sender": {"login": sender},
+                                 "pull_request": {"draft": draft, "head": {"sha": HEAD}}}))
+    return {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event), "GITHUB_TRIGGERING_ACTOR": sender,
+            "GITHUB_REPOSITORY_OWNER": "maurolopes"}
+
+
+def test_the_step_check_reads_the_owners_label_from_the_event_because_the_workflow_gives_it_no_variable(tmp_path):
+    """R1-1: the step `check` has no OWNER_APPROVED in the workflow, so the label must lift the hold from the run's own event, by
+    main's verdict.py `owner` (only the repository owner's own label, on a ready pull request). Any other label, sender, actor, event or a
+    draft lifts nothing."""
+    step_env = the_step("report", "check")["env"]
+    assert "OWNER_APPROVED" not in step_env, "if the workflow gives the step the variable, this test and `owner_label` can go"
+    for case, more, want in (("owner", labeled_event(tmp_path / "owner"), "success"),
+                             ("sender", labeled_event(tmp_path / "sender", sender="someone"), "failure"),
+                             ("label", labeled_event(tmp_path / "label", label="decide"), "failure"),
+                             ("action", labeled_event(tmp_path / "action", action="synchronize"), "failure"),
+                             ("draft", labeled_event(tmp_path / "draft", draft=True), "failure"),
+                             ("actor", {**labeled_event(tmp_path / "actor"), "GITHUB_TRIGGERING_ACTOR": "someone"}, "failure"),
+                             ("event", {**labeled_event(tmp_path / "event"), "GITHUB_EVENT_NAME": "workflow_dispatch"}, "failure"),
+                             ("none", {}, "failure")):
+        run, calls, body, out = held_check(tmp_path / f"run-{case}", OWNER_FILE, more=more)
+        assert run.returncode == 0, (case, run.stdout + run.stderr)
+        assert body["conclusion"] == want and out == f"conclusion={want}\n", case
+        assert (ADD_LABEL in calls) == (want == "failure"), case
+    unread = {**labeled_event(tmp_path / "unread"), "GITHUB_EVENT_PATH": str(tmp_path / "missing.json")}
+    assert held_check(tmp_path / "run-unread", OWNER_FILE, more=unread)[2]["conclusion"] == "failure"
+
+
+def test_a_head_pushed_while_the_review_ran_waits_even_when_the_label_stood_for_the_older_head(tmp_path):
+    """The label stood for the head the review read, never for a later one: the carried check of the new head fails."""
+    carry = json.dumps({"name": "verdict", "head_sha": PUSHED, "status": "completed", "conclusion": "success",
+                        "output": {"title": "Approved, carried", "summary": "s"}})
+    files = {".github/verdict.py": VERDICT_FAKE.format(carry=carry, owned=[OWNER_FILE])}
+    rules = [("pulls/7/reviews", reviews_line("APPROVED", "approve", "2026-10-28T11:00:00Z"), 0), merge_files(OWNER_FILE),
+             ("--json state", "OPEN\n", 0), ("--json headRefName", "abc-168-x\n", 0), ("--json title", "A title\n", 0),
+             ("headRefOid", HEAD + "\n", 0, 1), ("headRefOid", PUSHED + "\n", 0)]
+    run, _ = run_step(tmp_path, "report", "check", rules, {**files, ".github/linear.py": FAKE_LINEAR},
+                      {**check_env(tmp_path), "LINEAR_API_KEY": "key", "OWNER_APPROVED": "true"})
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert json.loads((tmp_path / "work" / "check.json").read_text())["conclusion"] == "success", "the labeled head passes"
+    assert json.loads((tmp_path / "work" / "carry.json").read_text())["conclusion"] == "failure", "the new head waits"

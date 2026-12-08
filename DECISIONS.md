@@ -144,8 +144,8 @@ say so and ask the owner first.
     review of the ruleset needed a second step after the label (the reviewer app's approve and the label are not the
     owner's review: a pull request with all three required checks green stayed BLOCKED). So the reviewer's approve of a
     pull request that changes a code owner's file, or a guarded file whose guard check did not pass, gets `verdict` not
-    passed until the owner's label stands for the head, and the label alone merges it. A branch update carries the
-    reviewer's own approve as the same failed check. The ruleset has no code owner review (`owlcode github-setup` without
+    passed until the owner's label stands for the head, and the label alone merges it. A branch update carries any
+    approve as the same failed check: a label stands for the head that the owner saw. The ruleset has no code owner review (`owlcode github-setup` without
     `--code-owners`); CODEOWNERS stays, since the loop reads it to find a code owner's file.
     The merge is GitHub's, under the ruleset, or the owner's; no agent merges. The state was named Needs decision until
     the same day; "Blocked" was rejected, since it reads as blocked by another task.
