@@ -562,6 +562,47 @@ def test_the_check_step_writes_the_check_only_for_an_approve_that_covers_the_hea
         assert "pr=7" not in out, part
 
 
+def test_a_rerun_check_for_an_owners_file_fails_until_the_owners_label_stands(tmp_path: Path):
+    """OWL-168: `verdict` is the guard of a code owner's file, so the rerun that passed gives the check back only for a pull
+    request that changes no such file, or one that has the owner's label on GitHub's facts. Else it writes a failed check that says
+    the head waits for the label, and still names the pull request, so the step `merge` escalates it."""
+    head = "a" * 40
+    comments = json.dumps({"user": {"login": "maurolopes-implementer[bot]"}, "created_at": "2026-11-23T10:00:00Z",
+                           "body": "The gates failed on this approved head (https://example.test/run)."}) + "\n"
+    reads = [("--json number,headRefOid", "7\n", 0), ("pulls/7/reviews", review_of(head, "2026-11-23T09:00:00Z"), 0),
+             ("issues/7/comments", comments, 0), ("check-runs", "{}", 0)]
+
+    def files(name: str) -> tuple:
+        return ("pulls/7/files", json.dumps({"filename": name, "status": "modified", "patch": "+a"}) + "\n", 0)
+
+    def label(actor: str) -> tuple:
+        row = {"event": "labeled", "actor": {"login": actor}, "created_at": "2026-11-23T01:00:00Z", "label": {"name": "owner-approved"}}
+        return ("issues/7/events", json.dumps(row) + "\n", 0)
+    stands = {"OWNER": "maurolopes", "RUN_CREATED": "2026-11-23T00:00:00Z"}
+    (tmp_path / "event.json").write_text(json.dumps({"workflow_run": {"created_at": "2026-11-23T00:00:00Z"}}))  # the `check` step has no RUN_CREATED
+    for case, name, events, more, want in (("owned", ".github/verdict.py", ("issues/7/events", "", 0), stands, "failure"),
+                                           ("guarded", "mise.toml", label("someone"), stands, "failure"),
+                                           ("labeled", ".github/verdict.py", label("maurolopes"), stands, "success"),
+                                           ("runner", "mise.toml", label("maurolopes"),
+                                            {"GITHUB_REPOSITORY_OWNER": "maurolopes", "RUN_CREATED": "2026-11-23T00:00:00Z"}, "success"),
+                                           ("event", "mise.toml", label("maurolopes"),
+                                            {"OWNER": "maurolopes", "GITHUB_EVENT_PATH": str(tmp_path / "event.json")}, "success"),
+                                           ("free", "app/x.py", ("issues/7/events", "", 0), stands, "success")):
+        run, calls, out = rerun_check(tmp_path / case, [files(name), events, *reads], more)
+        assert run.returncode == 0, (case, run.stdout + run.stderr)
+        assert out == "pr=\npr=7\n", f"{case}: the step merge reads the output, whatever the check says"
+        body = json.loads(run.stdout.splitlines()[-1])
+        assert body["conclusion"] == want, (case, body)
+        if want == "failure":
+            assert body["output"]["title"] == "Waits for the owner's label" and name in body["output"]["summary"], case
+            assert body["head_sha"] == head
+    # a failed read of the files or of the events writes no check: the guard is never lifted on a read that failed
+    for part in ("pulls/7/files", "issues/7/events"):
+        run, calls, out = rerun_check(tmp_path / f"fail-{part[-5:]}", [(part, "", 1), files(".github/verdict.py"), label("maurolopes"), *reads], stands)
+        assert run.returncode == 1 and not any(c.startswith("api repos/owner/repo/check-runs") for c in calls), part
+        assert "pr=7" not in out, part
+
+
 def issue_calls(calls: list[str]) -> list[str]:
     """The moves and comments of the issue in the order they happened: the fake linear.py logs into gh's log."""
     return [c for c in calls if c.startswith("linear ") and not c.startswith("linear key-from")]

@@ -5,10 +5,13 @@ the reviewer approved gives the check `verdict` back, with no new review and no 
 
     python3 .github/verdict_rerun.py check
         the step "The check verdict from the approve, after a rerun that passed". It finds the open pull request of this repository
-        (never a fork's: agents/README.md "Fork pull requests") whose head is HEAD, asks main's verdict.py `rerun` whether the approve covers the head, and writes the check it prints. It reads
-        GITHUB_REPOSITORY, GH_TOKEN (the reviewer app's: it writes the check), HEAD, BRANCH, REVIEWER, UPDATER and
-        GITHUB_OUTPUT, and appends `pr=N` there when it wrote the check (`pr=` when it did not). Exit 0; gh's code when a
-        read or the write of the check fails
+        (never a fork's: agents/README.md "Fork pull requests") whose head is HEAD, asks main's verdict.py `rerun` whether the approve covers the head, and writes the check it prints. When the pull request
+        changes a code owner's file, or a guarded file whose guard check did not pass, and the owner's label does not stand
+        (as `merge` reads it), the check it writes fails and says that the head waits for the label (OWL-168: `verdict` is
+        the guard of these files). It reads GITHUB_REPOSITORY, GH_TOKEN (the reviewer app's: it writes the check), HEAD, BRANCH,
+        REVIEWER, UPDATER and GITHUB_OUTPUT, and OWNER and RUN_CREATED for the label (the runner's GITHUB_REPOSITORY_OWNER and
+        the event's `workflow_run.created_at` when the step has none), and appends `pr=N` there when it wrote the check (`pr=`
+        when it did not). Exit 0; gh's code when a read or the write of the check fails
     python3 .github/verdict_rerun.py merge
         the step "Auto-merge, or Escalated for a code owner's file; the issue back to Approved": auto-merge on (or the owner's
         files, and the guarded files whose guard check did not pass, wait in Escalated), and the issue to Approved. It
@@ -44,6 +47,7 @@ import tempfile
 import time
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 # gh answers these with a failure that a new try can fix: GitHub's "Base branch was modified" and a 5xx
@@ -94,6 +98,40 @@ def changes_a_workflow(files: list[dict[str, object]]) -> bool:
     return any(str(file.get(key) or "").startswith(WORKFLOWS) for file in files for key in ("filename", "previous_filename"))
 
 
+def held_by(repo: str, pr: str, reviews: str, env: Mapping[str, str]) -> tuple[dict[str, Any], str]:
+    """What the approve waits for (main's verdict.py `merges`, the decision of `report` too) and the pull request's files, as
+    the files API gave them. A failed read stops with gh's code."""
+    listed = gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100", "--paginate", "--jq", ".[]")
+    if listed.returncode:
+        raise SystemExit(fail(listed))
+    with tempfile.TemporaryDirectory() as folder:
+        reviews_file = Path(folder, "reviews.jsonl")
+        reviews_file.write_text(reviews)
+        decided = script("verdict.py", "merges", str(HERE / "CODEOWNERS"), str(reviews_file), "--reviewer", env.get("REVIEWER", ""),
+                         stdin=listed.stdout)
+    if decided.returncode:
+        raise SystemExit(fail(decided))
+    return json.loads(decided.stdout), listed.stdout
+
+
+def label_stands(env: Mapping[str, str], repo: str, pr: str) -> bool:
+    """The owner's label lifts the guard on GitHub's facts only: see the docstring. OWNER and RUN_CREATED come from the
+    `merge` step's environment; the `check` step has none, so it reads the runner's owner and the event's creation time."""
+    since = env.get("RUN_CREATED", "")
+    if not since and env.get("GITHUB_EVENT_PATH") and Path(env["GITHUB_EVENT_PATH"]).is_file():
+        since = str(((json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text()).get("workflow_run")) or {}).get("created_at") or "")
+    events = gh("api", f"repos/{repo}/issues/{pr}/events?per_page=100", "--paginate", "--jq", ".[]")
+    if events.returncode:
+        raise SystemExit(fail(events))
+    with tempfile.TemporaryDirectory() as folder:
+        events_file = Path(folder, "events.jsonl")
+        events_file.write_text(events.stdout)
+        labeled = script("verdict.py", "labeled", str(events_file), "--owner", env.get("OWNER") or env.get("GITHUB_REPOSITORY_OWNER", ""),
+                         "--since", since)
+    print(labeled.stderr, file=sys.stderr, end="")
+    return not labeled.returncode and labeled.stdout.strip() == "true"
+
+
 def check(env: Mapping[str, str]) -> int:
     """The check `verdict` from the approve, when the rerun passed on the head that the approve covers."""
     repo, head, branch = env["GITHUB_REPOSITORY"], env["HEAD"], env["BRANCH"]
@@ -126,8 +164,17 @@ def check(env: Mapping[str, str]) -> int:
     if not rerun.stdout.strip():
         say("no passing check from this rerun")
         return 0
-    print(rerun.stdout, end="")
-    written = run(["gh", "api", f"repos/{repo}/check-runs", "--input", "-"], stdin=rerun.stdout)
+    body = json.loads(rerun.stdout)
+    decided, _ = held_by(repo, pr, reviews.stdout, env)
+    held = [*decided["owned"], *(wait["file"] for wait in decided["waits"])]
+    if held and not label_stands(env, repo, pr):  # the approve waits for the owner's label (OWL-168)
+        guards = f" Its guard check did not pass for: {decided['text']}." if decided["text"] else ""
+        body["conclusion"] = "failure"
+        body["output"] = {"title": "Waits for the owner's label",
+                          "summary": f"The gates passed on a rerun, but this head changes files that only the owner merges "
+                                     f"({', '.join(held)}).{guards} The check passes when the owner adds the label owner-approved."}
+    print(json.dumps(body))
+    written = run(["gh", "api", f"repos/{repo}/check-runs", "--input", "-"], stdin=json.dumps(body))
     if written.returncode:
         return fail(written)
     with output.open("a") as out:
@@ -184,13 +231,13 @@ def owners_wait(env: Mapping[str, str], issue: Issue, owned: list[str], waits: s
             return fail(off)
     label_escalated(repo, pr)
     files = "\n".join(f"- {name}" for name in owned)
-    start = f"The gates passed on a rerun at {head[:7]}, so the check verdict passes again with the same approve."
+    start = f"The gates passed on a rerun at {head[:7]}, but the check verdict waits for the owner's label owner-approved."
     guards = f"Its guard check did not pass for these files: {waits}." if waits else ""
     if owned:
-        text = (f"{start} PR #{pr} changes a file of CODEOWNERS, so it gets no auto-merge: the owner merges it on GitHub. "
-                f"Files:\n{files}" + (f"\n\n{guards}" if guards else ""))
+        text = (f"{start} PR #{pr} changes a file of CODEOWNERS, so it gets no auto-merge before the label: the owner adds the "
+                f"label, or merges it on GitHub. Files:\n{files}" + (f"\n\n{guards}" if guards else ""))
     else:
-        text = f"{start} {guards} The owner merges it, or adds the label owner-approved."
+        text = f"{start} {guards} The owner adds the label owner-approved, or merges it."
     issue.say(text, "Escalated")
     return 0
 
@@ -262,34 +309,13 @@ def merge(env: Mapping[str, str]) -> int:
     tries, wait = int(env.get("TRIES") or 5), float(env.get("WAIT") or 10)
     title = gh("pr", "view", pr, "-R", repo, "--json", "title", "--jq", ".title")
     issue = Issue(env, title.stdout.strip() if not title.returncode else "")
-    listed = gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100", "--paginate", "--jq", ".[]")
-    if listed.returncode:
-        return fail(listed)
-    files = files_of(listed.stdout)
     reviews = gh("api", f"repos/{repo}/pulls/{pr}/reviews?per_page=100", "--paginate", "--jq", ".[]")
     if reviews.returncode:
         return fail(reviews)
-    with tempfile.TemporaryDirectory() as folder:
-        reviews_file = Path(folder, "reviews.jsonl")
-        reviews_file.write_text(reviews.stdout)
-        decided = script("verdict.py", "merges", str(HERE / "CODEOWNERS"), str(reviews_file), "--reviewer",
-                         env.get("REVIEWER", ""), stdin=listed.stdout)
-    if decided.returncode:
-        return fail(decided)
-    data = json.loads(decided.stdout)
+    data, listed = held_by(repo, pr, reviews.stdout, env)  # a failed read stops with gh's code
+    files = files_of(listed)
     held = [*data["owned"], *(wait["file"] for wait in data["waits"])]  # the owner's files, and the guard check's waits
-    # The owner's label lifts the guard on GitHub's facts only: see the docstring
-    lift = False
-    if held:
-        events = gh("api", f"repos/{repo}/issues/{pr}/events?per_page=100", "--paginate", "--jq", ".[]")
-        if events.returncode:
-            return fail(events)
-        with tempfile.TemporaryDirectory() as folder:
-            events_file = Path(folder, "events.jsonl")
-            events_file.write_text(events.stdout)
-            labeled = script("verdict.py", "labeled", str(events_file), "--owner", env["OWNER"], "--since", env["RUN_CREATED"])
-        print(labeled.stderr, file=sys.stderr, end="")
-        lift = not labeled.returncode and labeled.stdout.strip() == "true"
+    lift = bool(held) and label_stands(env, repo, pr)  # on GitHub's facts only: see the docstring
     if held and lift:
         say(f"::notice::the owner's label owner-approved: auto-merge also for these files ({','.join(held)})")
     if held and not lift:

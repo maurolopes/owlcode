@@ -71,12 +71,14 @@ model and the effort are the orchestrator's settings, never part of a rule.
   workflow's job `report` (main's code only) turns on GitHub's auto-merge with the implementer app's token, so the merge
   starts the workflows: GitHub merges when the ruleset lets the pull
   request through, and the issue goes to Done (the owner's call, 2026-10-25; DECISIONS.md "Delivery"). A pull request that
-  changes a file of `.github/CODEOWNERS` gets no auto-merge on the reviewer's approve: the job moves its issue to Escalated
-  with the files, and the owner merges it on GitHub, or adds the label `owner-approved`, which is the owner's
-  merge too: auto-merge then goes on for that head. A pull request that changes a guarded file (`.github/guarded`, this
-  section of this file, an owner's limit) gets auto-merge on the approve only when the reviewer's guard check says that
-  the change weakens no guard; else it waits in Escalated in the same way, with each file and the reviewer's reason (the
-  owner's call, 2026-12-06). Escalated and Decide are the two states that wait on the owner
+  changes a file of `.github/CODEOWNERS` gets the check `verdict` not passed on the reviewer's approve, and no
+  auto-merge: the job moves its issue to Escalated with the files. The check `verdict` is the guard of these files, not a
+  code owner review of the ruleset, and the owner's label `owner-approved` alone merges the pull request: the check then
+  passes for that head and auto-merge goes on, with no second step on GitHub (the owner's call, 2026-12-08). The owner can
+  also merge it by hand. A pull request that changes a guarded file (`.github/guarded`, this
+  section of this file, an owner's limit) gets the check and auto-merge on the approve only when the reviewer's guard check
+  says that the change weakens no guard; else it waits in Escalated in the same way, with each file and the reviewer's
+  reason (the owner's call, 2026-12-06). Escalated and Decide are the two states that wait on the owner
   (DECISIONS.md "Two states wait on the owner"): Decide for a choice, Escalated for an action on a pull request. While a pull
   request has no required checks (only when the `gates` workflow is disabled), the reviewer runs the gates on the
   branch merged with main, and "green" means that its verdict lists each required gate and each one passed (`agents/README.md`). No agent merges by hand, turns on auto-merge another way, or changes the repository's rules.

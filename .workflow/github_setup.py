@@ -20,7 +20,10 @@ What it does, each step safe to run again:
    review workflow reports (green on approve). A GitHub App's approve never counts toward --approvals, since GitHub
    counts approvals from accounts with push access only (measured 2026-10-25). With --approvals N the pull request
    needs N approving reviews from people with push access; --dismiss-stale dismisses them on a push; --code-owners
-   requires the owners that CODEOWNERS names for the files that shape the gates and the rules. Nobody is on the bypass
+   requires the owners that CODEOWNERS names for the files that shape the gates and the rules. The loop does not
+   recommend it (the owner's call, 2026-12-08): the check `verdict` is the guard of those files, and the owner's label
+   `owner-approved` alone merges them, which the code owner review would hold for a second step. Without the flag the
+   step turns an existing code owner review off, and prints that it does. Nobody is on the bypass
    list (so no agent's GitHub App can push to main) unless --bypass-admin puts the repository admin role there: the
    owner can then always merge by hand, recorded as a bypass. Rulesets on a private repository need a paid plan
    (GitHub Pro for a personal account). When the ruleset exists, the script reads it in full and changes only its own
@@ -165,6 +168,12 @@ def _checks(rules: list[dict[str, Any]]) -> list[str]:
     return [str(c.get("context")) for c in rule.get("parameters", {}).get("required_status_checks", [])]
 
 
+def _code_owner_review(rules: list[dict[str, Any]]) -> bool:
+    """Whether the pull request rule of `rules` requires the review of the code owners."""
+    rule = _rule(rules, "pull_request")
+    return bool(rule and rule.get("parameters", {}).get("require_code_owner_review"))
+
+
 def merge_ruleset(current: dict[str, Any] | None, checks: list[str], no_checks: bool, approvals: int = 0,
                   dismiss_stale: bool = False, code_owners: bool = False, bypass_admin: bool = False) -> dict[str, Any]:
     """The ruleset to send: a new one from `ruleset`, or `current` with only this script's rules set.
@@ -236,6 +245,8 @@ def ruleset_changes(current: dict[str, Any] | None, wanted: dict[str, Any]) -> l
             lines.append(f"removes rule {kind}")
         elif kind != CHECKS:
             lines.append(f"changes rule {kind}")
+    if _code_owner_review(old_rules) != _code_owner_review(new_rules):
+        lines.append(f"{'adds' if _code_owner_review(new_rules) else 'removes'} the code owner review (the check verdict is the guard of a code owner's file)")
     old_checks, new_checks = _checks(old_rules), _checks(new_rules)
     lines += [f"adds check {c}" for c in new_checks if c not in old_checks]
     lines += [f"removes check {c}" for c in old_checks if c not in new_checks]
