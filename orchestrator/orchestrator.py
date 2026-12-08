@@ -115,9 +115,10 @@ APPROVED = "approved"
 CHANGES_REQUESTED = "changes requested"
 FAILED = "failed"  # a required check failed, or the verdict check failed with no request for changes
 
+HELD_TITLE = "Waits for the owner's label"  # the title of the failed check `verdict` of an approve that waits (review_report.py `HELD_TITLE`)
 BAD_CONCLUSIONS = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 PRIORITY_ORDER = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
-GH_FIELDS = "number,state,headRefName,isDraft,labels,reviews,statusCheckRollup,comments,commits"
+GH_FIELDS = "number,state,headRefName,headRefOid,isDraft,labels,reviews,statusCheckRollup,comments,commits"
 KEY_SHAPE = re.compile(r"[A-Z][A-Z0-9]{0,9}-[0-9]{1,7}")  # a key goes into a shell command: nothing else may
 MODES = ("start",)  # no "fix": the session that opened the pull request runs its fix round
 HOSTS = ("herdr", "paseo", "process")
@@ -881,6 +882,9 @@ def pr_state(pr: Mapping[str, Any], cfg: Config) -> str:
         if name in cfg.required_checks and _check_bad(check):
             return FAILED
     verdict = [c for c in checks if _check_name(c) == cfg.verdict_check]
+    held = review is not None and not asked and any(_check_bad(c) and c.get("title") == HELD_TITLE for c in verdict)
+    if held:
+        return APPROVED  # the approve waits for the owner's label: a conflict on it goes back as for any approved head (OWL-170)
     if any(_check_bad(c) for c in verdict):
         return CHANGES_REQUESTED if asked else FAILED
     if asked:
@@ -3330,7 +3334,27 @@ def read_github(cfg: Config) -> list[dict[str, Any]]:
     found = json.loads(done.stdout)
     if not isinstance(found, list):
         raise RuntimeError("gh pr list did not return a list")
+    for pr in found:
+        name_title(cfg, pr)
     return found
+
+
+def name_title(cfg: Config, pr: dict[str, Any]) -> None:
+    """Give a failed check `verdict` of the rollup its title: `gh pr list` has no title, and only the title tells the failed
+    check of an approve that waits for the owner's label from a real failure. One read, only for an approved head whose
+    newest verdict check failed (OWL-170)."""
+    review = latest_review(pr)
+    sha = str(pr.get("headRefOid") or "")
+    failed = [c for c in pr.get("statusCheckRollup") or [] if _check_name(c) == cfg.verdict_check and _check_bad(c)]
+    if not (failed and sha and review is not None and str(review.get("state", "")).upper() == "APPROVED"):
+        return
+    done = subprocess.run(["gh", "api", f"repos/{cfg.repo}/commits/{sha}/check-runs?check_name={cfg.verdict_check}&per_page=100", "--jq",
+                           '[.check_runs[] | select(.conclusion == "failure")] | sort_by(.started_at) | last | .output.title // empty'],
+                          capture_output=True, text=True, timeout=GH_TIMEOUT, check=False)
+    if done.returncode != 0:
+        raise RuntimeError(f"gh api check-runs failed: {done.stderr.strip()[:300]}")
+    for check in failed:
+        check["title"] = done.stdout.strip()
 
 
 READY_MARK_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) "

@@ -249,6 +249,35 @@ def test_pr_state_failed_verdict_check_is_failed_unless_changes_were_requested()
     assert orch.pr_state(pr(reviews=(("CHANGES_REQUESTED", "2026-11-02T10:00:00Z"),), checks=(("verdict", "FAILURE"),)), CFG) == "changes requested"
 
 
+def test_pr_state_a_held_verdict_is_an_approve_not_a_failure() -> None:
+    held = pr(reviews=(("APPROVED", "2026-11-02T10:00:00Z"),), checks=(("python", "SUCCESS"), ("verdict", "FAILURE")))
+    held["statusCheckRollup"][1]["title"] = orch.HELD_TITLE
+    assert orch.pr_state(held, CFG) == "approved"
+    held["statusCheckRollup"][1]["title"] = "The review ended with no verdict"
+    assert orch.pr_state(held, CFG) == "failed"
+
+
+def test_name_title_reads_the_title_only_for_an_approved_head_with_a_failed_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake(command: list[str], **_: Any) -> Any:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=orch.HELD_TITLE + "\n", stderr="")
+
+    monkeypatch.setattr(orch.subprocess, "run", fake)
+    approved = pr(reviews=(("APPROVED", "2026-11-02T10:00:00Z"),), checks=(("verdict", "FAILURE"),))
+    approved["headRefOid"] = "abc"
+    orch.name_title(CFG, approved)
+    assert approved["statusCheckRollup"][0]["title"] == orch.HELD_TITLE and len(calls) == 1
+    green = pr(reviews=(("APPROVED", "2026-11-02T10:00:00Z"),), checks=GREEN)
+    green["headRefOid"] = "abc"
+    orch.name_title(CFG, green)
+    waiting = pr(checks=(("verdict", "FAILURE"),))
+    waiting["headRefOid"] = "abc"
+    orch.name_title(CFG, waiting)
+    assert len(calls) == 1
+
+
 def test_pr_state_a_running_or_skipped_check_is_not_a_failure() -> None:
     running = {"name": "python", "status": "IN_PROGRESS", "conclusion": ""}
     assert orch.pr_state(dict(pr(), statusCheckRollup=[running]), CFG) == "waiting"
