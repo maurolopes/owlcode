@@ -849,6 +849,25 @@ def test_a_run_in_progress_that_began_lately_is_not_cancelled_by_the_label():
     assert [a["action"] for a in recheck(gated(7), runs={GATES: [dispatch]})] == ["recheck"], "its group is another one"
 
 
+def test_a_red_gate_beside_a_missing_one_gets_no_label_that_would_run_it_again():
+    """R1-3 of PR #90: the label `recheck` starts every job of `gates` and `leak`, so a red `python` would run again and could
+    merge with no owner's rerun. The newest check run of a name decides: a newer pass hides an older red run."""
+    def run_of(name: str, conclusion: str, number: int) -> dict:
+        return {"databaseId": number, "name": name, "status": "COMPLETED", "conclusion": conclusion}
+
+    runs = {GATES: [], LEAK: []}
+    assert recheck(gated(7, rollup=[run_of("python", "FAILURE", 10)]), runs=runs) == [], "`python` red, `leak` missing"
+    assert recheck(gated(7, rollup=[run_of("leak", "TIMED_OUT", 10)]), runs=runs) == [], "`leak` red, `python` missing"
+    assert recheck(gated(7, rollup=[{"context": "python", "state": "FAILURE"}]), runs=runs) == [], "a commit status in failure"
+    assert recheck(gated(7, rollup=[run_of("python", "STARTUP_FAILURE", 10), run_of("python", "SUCCESS", 11)]), runs=runs)[0]["checks"] == ["leak"], \
+        "an older red run beside a newer pass: the pass counts"
+    assert recheck(gated(7, rollup=[run_of("python", "SUCCESS", 10), run_of("python", "FAILURE", 11)]), runs=runs) == [], "the newer run is red"
+    cancelled = [run_of("python", "FAILURE", 10), run_of("python", "CANCELLED", 11)]
+    assert [a["action"] for a in recheck(gated(7, rollup=cancelled), runs=runs)] == ["recheck"], "a newer cancelled run is no red run"
+    assert recheck(gated(7, rollup=[run_of("web", "FAILURE", 10)]), runs=runs, required=REQUIRED)[0]["checks"] == ["leak", "python"], \
+        "a red check that no workflow here writes is no reason to stop"
+
+
 def test_a_head_with_every_required_check_done_gets_nothing_from_this_pass():
     assert recheck(gated(7, has=("python", "leak", "verdict")), runs={}) == []
     assert recheck(gated(7, has=("python", "leak")), runs={}) == [], "`verdict` is the reviewer's: it passed"

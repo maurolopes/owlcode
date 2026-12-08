@@ -110,7 +110,8 @@ request that is not a draft, whose head has a passed check `verdict` and auto-me
 of auto-merge. It reads the required checks of the default branch (the rules API) and takes those that the pull request's
 own check rollup lacks, or has not done (not completed, cancelled or stale), and that a workflow of RECHECK_WORKFLOWS
 writes (`python`: `gates.yml`, `leak`: `leak.yml`; a red check is no miss: `gates-failed` has it). A pull request that no
-check misses gets nothing, and so does one whose missing check has a run in progress that began less than RECHECK_WAIT ago (a
+check misses gets nothing, and so does one whose `python` or `leak` ended red (the newest check run of that name: the
+label would run the red gate again, and a rerun is the owner's: agents/README.md "Review rounds"), and so does one whose missing check has a run in progress that began less than RECHECK_WAIT ago (a
 rerun by the owner or by `gates-retry`: the label's run would cancel it). Else, in the order of the tries (at most RECHECK_TRIES per head, one comment that the watchdog
 edits, as `redispatch` does, with the count and the time in its marker):
 
@@ -174,7 +175,7 @@ QUERY = """query($owner: String!, $name: String!) {
             commit {
               oid
               statusCheckRollup {
-                contexts(first: 100) { nodes { ... on CheckRun { name status conclusion } ... on StatusContext { context state } } }
+                contexts(first: 100) { nodes { ... on CheckRun { databaseId name status conclusion } ... on StatusContext { context state } } }
               }
             }
           }
@@ -207,6 +208,7 @@ RECHECK = "recheck"
 RECHECK_WORKFLOWS = {"python": "gates.yml", "leak": "leak.yml"}
 RECHECK_WAIT = timedelta(minutes=30)  # a blocked head waits this long before a try, and between two tries
 RECHECK_TRIES = 2
+RECHECK_PASSED = {"success", "neutral", "skipped"}  # the conclusions of a check that passed
 UNCOUNTED = {"cancelled", "stale"}  # conclusions of a check that is neither a pass nor a failure: GitHub waits for another run
 STATUS_DONE = {"SUCCESS", "FAILURE", "ERROR"}  # a commit status that is no longer pending
 # one comment per head, edited at each try: its marker holds the count and the time of the last try, as REDISPATCH does
@@ -494,6 +496,29 @@ def counted_checks(pull: Mapping[str, Any]) -> set[str] | None:
     return None
 
 
+def red_checks(pull: Mapping[str, Any]) -> set[str]:
+    """The names of the head's checks whose newest check run (the highest `databaseId`, as `gates_failed.py` reads it) ended
+    red: a completed run whose conclusion is no pass (success, neutral, skipped) and not cancelled or stale. A commit status in
+    failure or error counts too. A newer pass hides an older red run."""
+    newest: dict[str, tuple[int, bool]] = {}
+    for item in nodes(pull.get("commits")):
+        commit = item.get("commit")
+        if not isinstance(commit, Mapping) or commit.get("oid") != pull.get("headRefOid"):
+            continue
+        rollup = commit.get("statusCheckRollup")
+        for context in nodes(rollup.get("contexts")) if isinstance(rollup, Mapping) else []:
+            if "name" in context:
+                conclusion = str(context.get("conclusion")).lower()
+                red = (str(context.get("status")).upper() == "COMPLETED" and conclusion not in UNCOUNTED
+                       and conclusion not in RECHECK_PASSED)
+                order = int(context.get("databaseId") or 0)
+                if str(context["name"]) not in newest or order >= newest[str(context["name"])][0]:
+                    newest[str(context["name"])] = (order, red)
+            elif str(context.get("state")).upper() in {"FAILURE", "ERROR"}:
+                newest[str(context.get("context"))] = (1 << 62, True)
+    return {name for name, (_, red) in newest.items() if red}
+
+
 def blocked_since(pull: Mapping[str, Any]) -> datetime | None:
     """When the head could have merged but for a missing check: the later of its passed check `verdict` and the turn on of
     auto-merge. None when either time is not known."""
@@ -546,6 +571,8 @@ def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str],
         missing = recheck_missing(pull, required, workflows, now)
         if not missing or head not in runs:
             continue
+        if red_checks(pull) & set(workflows) & set(required):
+            continue  # a red gate is the owner's to rerun: the label would run it again (`gates-failed` has the pull request)
         latest = [newest_run(runs[head].get(workflows[check], ()), head) for check in missing]
         if any(r is not None and young_run(r, now) for r in latest):
             continue  # a run in progress that began lately (a rerun, gates-retry): the label's run would cancel it
