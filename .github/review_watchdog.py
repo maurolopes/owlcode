@@ -478,22 +478,26 @@ def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str
 
 
 def counted_checks(pull: Mapping[str, Any]) -> set[str] | None:
-    """The names of the checks of the head's check rollup (the pull request's own) that are done and count: a completed
-    check run that is not cancelled or stale, or a commit status that is not pending. None when the rollup is not the
-    head's (the head moved since the read: the next pass decides)."""
+    """The names of the checks of the head's check rollup (the pull request's own) that are done and count: a check run whose
+    newest run (the highest `databaseId`, as `red_checks` and `gates_failed.py` read it: GitHub reads a required check from the
+    newest run) is completed and not cancelled or stale, or a commit status that is not pending. A newer run that waits hides an
+    older pass. None when the rollup is not the head's (the head moved since the read: the next pass decides)."""
     for item in nodes(pull.get("commits")):
         commit = item.get("commit")
         if not isinstance(commit, Mapping) or commit.get("oid") != pull.get("headRefOid"):
             continue
         rollup = commit.get("statusCheckRollup")
+        newest: dict[str, tuple[int, bool]] = {}
         found: set[str] = set()
         for context in nodes(rollup.get("contexts")) if isinstance(rollup, Mapping) else []:
             if "name" in context:
-                if str(context.get("status")).upper() == "COMPLETED" and str(context.get("conclusion")).lower() not in UNCOUNTED:
-                    found.add(str(context["name"]))
+                counts = str(context.get("status")).upper() == "COMPLETED" and str(context.get("conclusion")).lower() not in UNCOUNTED
+                order = int(context.get("databaseId") or 0)
+                if str(context["name"]) not in newest or order >= newest[str(context["name"])][0]:
+                    newest[str(context["name"])] = (order, counts)
             elif str(context.get("state")).upper() in STATUS_DONE:
                 found.add(str(context.get("context")))
-        return found
+        return found | {name for name, (_, counts) in newest.items() if counts}
     return None
 
 

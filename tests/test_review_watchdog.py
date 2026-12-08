@@ -887,6 +887,26 @@ def test_a_check_that_is_not_done_or_was_cancelled_counts_as_missing():
         assert [a["checks"] for a in recheck(gated(7, rollup=rollup), runs={GATES: []})] == [["python"]], context
 
 
+def test_the_newest_run_of_a_check_decides_whether_it_is_done():
+    """R1-6 of PR #90: GitHub reads a required check from the newest run (the measurement of option B). An older pass beside a
+    newer run that waits (an outage run, or the run of a label in its own group) is no pass: the head stays BLOCKED."""
+    def run_of(status: str, conclusion: str | None, number: int) -> dict:
+        return {"databaseId": number, "name": "leak", "status": status, "conclusion": conclusion}
+
+    python = {"name": "python", "status": "COMPLETED", "conclusion": "SUCCESS"}
+    runs = {GATES: [], LEAK: []}
+    for newer in (run_of("QUEUED", None, 11), run_of("COMPLETED", "CANCELLED", 11), run_of("IN_PROGRESS", None, 11)):
+        rollup = [python, run_of("COMPLETED", "SUCCESS", 10), newer]
+        assert recheck(gated(7, rollup=rollup), runs=runs)[0]["checks"] == ["leak"], newer
+        assert recheck(gated(7, rollup=[newer, run_of("COMPLETED", "SUCCESS", 10), python]), runs=runs)[0]["checks"] == ["leak"], \
+            "the order of the rollup is no order of the runs"
+    healed = [python, run_of("COMPLETED", "CANCELLED", 10), run_of("COMPLETED", "SUCCESS", 11)]
+    assert recheck(gated(7, rollup=healed), runs=runs) == [], "an older cancelled run beside a newer pass"
+    assert recheck(gated(7, rollup=[python, run_of("QUEUED", None, 10), run_of("COMPLETED", "SUCCESS", 11)]), runs=runs) == []
+    status = {"context": "leak", "state": "SUCCESS"}
+    assert recheck(gated(7, rollup=[python, status, run_of("QUEUED", None, 11)]), runs=runs) == [], "a commit status stays as it was"
+
+
 def test_a_pull_request_that_is_no_candidate_gets_nothing():
     runs = {GATES: [], LEAK: []}
     assert [a["action"] for a in recheck(gated(7), runs=runs)] == ["recheck"]
