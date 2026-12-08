@@ -5,7 +5,7 @@
 # `owner-approved` is the owner's Approved here), a review started again by workflow_dispatch (at most once per
 # head, as `carry` does it), or a comment for the owner when that review left no check either. Its comments hold a marker
 # for the head, so a run repeats nothing. It runs main's code only (a schedule runs on the default branch), writes no check,
-# and never adds a label. The comments are the reviewer app's, with a token of pull requests write, contents and checks read
+# and adds one label only, `recheck` (never `owner-approved`). The comments are the reviewer app's, with a token of pull requests write, contents and checks read
 # (GitHub Actions' token never gets pull requests write: tests/test_ci.py); GitHub Actions' token reads the review
 # workflow's runs and starts the review, as in `carry`. It also reruns, once, the `gates` run of an open pull request's head
 # that GitHub failed at startup (no job) when gates-retry did not, with GitHub Actions' token. A review that gave
