@@ -88,6 +88,7 @@ def test_the_gates_run_every_gate_on_githubs_runner_with_the_whole_history() -> 
     flow = yaml.safe_load((REPO / ".github" / "workflows" / "gates.yml").read_text())
     on = flow[True]  # YAML 1.1 reads the key `on` as true
     assert set(on) == {"pull_request", "push", "workflow_dispatch"} and on["push"] == {"branches": ["main"]}
+    assert set(on["pull_request"]["types"]) == {"opened", "synchronize", "reopened", "labeled"}, "`labeled`: the watchdog's `recheck` (OWL-164)"
     assert flow["permissions"] == {"contents": "read"} and set(flow["jobs"]) == {"changes", "python"}
     plan = flow["jobs"]["changes"]
     assert [s["run"] for s in plan["steps"] if "run" in s] == ["sh .github/gates-plan.sh", "sh .github/gates-attribution.sh"]

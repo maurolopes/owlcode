@@ -772,3 +772,293 @@ def test_the_step_comments_and_starts_the_branch_update_for_a_conflict(tmp_path:
     assert starts == ["workflow run branch-update.yml -R owner/repo --ref main"], "the branch update, not a review"
     tokens = (tmp_path / "one" / "fake" / "tokens").read_text().splitlines()
     assert all(t.startswith("dispatch-token ") for t in tokens if " workflow run " in f" {t} ")
+
+
+# --- A missing required check (OWL-164): an approved pull request with auto-merge on, blocked for 30 minutes ---
+REQUIRED = {"python", "leak", "verdict"}
+GATES, LEAK = "gates.yml", "leak.yml"
+
+
+def gated(number: int, *, has: tuple[str, ...] = ("leak",), rollup: list[dict] | None = None, blocked: str = OLD,
+          state: str = "BLOCKED", auto: bool = True, verdict: bool = True, labels: tuple[str, ...] = (),
+          comments: tuple[dict, ...] = (), draft: bool = False) -> dict:
+    """An approved pull request: its check `verdict` passed at `blocked`, auto-merge on, and a check rollup that holds the
+    checks in `has` (each passed), or the contexts of `rollup`."""
+    found = pull(number, verdict="COMPLETED" if verdict else False, conclusion="success" if verdict else None, labels=labels,
+                 comments=comments, draft=draft)
+    if verdict:
+        found["headRef"]["target"]["checkSuites"]["nodes"][0]["checkRuns"]["nodes"][0]["completedAt"] = blocked
+    contexts = rollup if rollup is not None else [{"name": n, "status": "COMPLETED", "conclusion": "SUCCESS"} for n in has]
+    found["mergeStateStatus"] = state
+    found["autoMergeRequest"] = {"enabledAt": blocked} if auto else None
+    found["commits"] = {"nodes": [{"commit": {"oid": f"{number:040d}", "statusCheckRollup": {"contexts": {"nodes": contexts}}}}]}
+    return found
+
+
+def wf(run_id: int, event: str = "pull_request", conclusion: str | None = "failure", attempt: int = 1,
+       status: str = "completed", number: int = 7, created: str = OLD, started: str | None = None) -> dict:
+    return {"id": run_id, "event": event, "status": status, "conclusion": conclusion, "run_attempt": attempt,
+            "head_sha": f"{number:040d}", "created_at": created, "run_started_at": started or created}
+
+
+def tried(number: int, count: int, when: str) -> dict:
+    marker = watchdog.RECHECK_MARKER.format(head=f"{number:040d}", count=count, time=when)
+    return {"databaseId": 99, "author": {"login": BOT}, "body": f"Some words.\n{marker}", "createdAt": when}
+
+
+def recheck(*pulls: dict, runs: dict | None = None, required: set[str] = REQUIRED) -> list[dict]:
+    heads = {f"{p['number']:040d}": (runs or {}) for p in pulls}
+    return watchdog.recheck_actions(pulls, required, heads, NOW, BOT)
+
+
+def test_an_approved_head_blocked_with_python_only_from_a_dispatch_run_gets_the_label_recheck():
+    """The outage of 2026-12-07: the manual run of `gates` passed on the head, but the pull request does not count it."""
+    [action] = recheck(gated(7), runs={GATES: [wf(5, event="workflow_dispatch", conclusion="success")], LEAK: []})
+    assert (action["pr"], action["action"], action["checks"], action["runs"], action["try"]) == (7, "recheck", ["python"], [], 1)
+    assert action["marker"] == watchdog.RECHECK_MARKER.format(head=f"{7:040d}", count=1, time=NOW.isoformat())
+    assert action["comment"] == 0 and action["stale"] is False
+
+
+def test_a_missing_check_whose_run_failed_in_attempt_1_is_rerun_and_gets_no_label():
+    [action] = recheck(gated(7), runs={GATES: [wf(5, conclusion="startup_failure"), wf(4, conclusion="success")]})
+    assert action["runs"] == [5], "the newest pull_request run"
+    [both] = recheck(gated(7, has=()), runs={GATES: [wf(5)], LEAK: [wf(6, conclusion="failure")]})
+    assert both["checks"] == ["leak", "python"] and both["runs"] == [6, 5]
+    [one] = recheck(gated(7, has=()), runs={GATES: [wf(5)], LEAK: []})
+    assert one["runs"] == [], "one check has no run to rerun: the label starts both"
+    [again] = recheck(gated(7), runs={GATES: [wf(5, attempt=2)]})
+    assert again["runs"] == [], "a rerun already failed: GitHub cannot rerun it, so the label"
+    [running] = recheck(gated(7), runs={GATES: [wf(5, status="queued", conclusion=None)]})
+    assert running["runs"] == [], "a run that never left the queue holds its group: the label starts a new one"
+
+
+def test_a_run_in_progress_that_began_lately_is_not_cancelled_by_the_label():
+    """R1-2 of PR #90: the owner's rerun, or gates-retry, is attempt 2 of a run created long ago, but it began a minute ago. The
+    label's run would join its group and cancel it, so the pass waits RECHECK_WAIT from the run's start."""
+    began = "2026-11-05T11:59:00Z"
+    rerun = wf(5, status="in_progress", conclusion=None, attempt=2, started=began)  # created an hour ago, restarted a minute ago
+    assert recheck(gated(7, rollup=[{"name": "python", "status": "IN_PROGRESS"}, {"name": "leak", "status": "COMPLETED", "conclusion": "SUCCESS"}]),
+                   runs={GATES: [rerun]}) == []
+    assert recheck(gated(7), runs={GATES: [wf(5, status="queued", conclusion=None, created=FRESH)]}) == [], "a queued run of 10 minutes"
+    assert recheck(gated(7, comments=(tried(7, 2, OLD),)), runs={GATES: [rerun]}) == [], "no comment for the owner while it runs"
+    old = wf(5, status="in_progress", conclusion=None, started="2026-11-05T11:30:00Z")
+    assert [a["action"] for a in recheck(gated(7), runs={GATES: [old]})] == ["recheck"], "a run of 30 minutes counts as missing"
+    done = wf(5, attempt=2, conclusion="failure", started=began)
+    assert [a["action"] for a in recheck(gated(7), runs={GATES: [done]})] == ["recheck"], "a run that ended is no run in progress"
+    dispatch = wf(6, event="workflow_dispatch", status="in_progress", conclusion=None, started=began)
+    assert [a["action"] for a in recheck(gated(7), runs={GATES: [dispatch]})] == ["recheck"], "its group is another one"
+
+
+def test_a_red_gate_beside_a_missing_one_gets_no_label_that_would_run_it_again():
+    """R1-3 of PR #90: the label `recheck` starts every job of `gates` and `leak`, so a red `python` would run again and could
+    merge with no owner's rerun. The newest check run of a name decides: a newer pass hides an older red run."""
+    def run_of(name: str, conclusion: str, number: int) -> dict:
+        return {"databaseId": number, "name": name, "status": "COMPLETED", "conclusion": conclusion}
+
+    runs = {GATES: [], LEAK: []}
+    assert recheck(gated(7, rollup=[run_of("python", "FAILURE", 10)]), runs=runs) == [], "`python` red, `leak` missing"
+    assert recheck(gated(7, rollup=[run_of("leak", "TIMED_OUT", 10)]), runs=runs) == [], "`leak` red, `python` missing"
+    assert recheck(gated(7, rollup=[{"context": "python", "state": "FAILURE"}]), runs=runs) == [], "a commit status in failure"
+    assert recheck(gated(7, rollup=[run_of("python", "STARTUP_FAILURE", 10), run_of("python", "SUCCESS", 11)]), runs=runs)[0]["checks"] == ["leak"], \
+        "an older red run beside a newer pass: the pass counts"
+    assert recheck(gated(7, rollup=[run_of("python", "SUCCESS", 10), run_of("python", "FAILURE", 11)]), runs=runs) == [], "the newer run is red"
+    cancelled = [run_of("python", "FAILURE", 10), run_of("python", "CANCELLED", 11)]
+    assert [a["action"] for a in recheck(gated(7, rollup=cancelled), runs=runs)] == ["recheck"], "a newer cancelled run is no red run"
+    assert recheck(gated(7, rollup=[run_of("web", "FAILURE", 10)]), runs=runs, required=REQUIRED)[0]["checks"] == ["leak", "python"], \
+        "a red check that no workflow here writes is no reason to stop"
+
+
+def test_a_head_with_every_required_check_done_gets_nothing_from_this_pass():
+    assert recheck(gated(7, has=("python", "leak", "verdict")), runs={}) == []
+    assert recheck(gated(7, has=("python", "leak")), runs={}) == [], "`verdict` is the reviewer's: it passed"
+    assert recheck(gated(7, has=()), runs={}, required={"verdict", "web"}) == [], "a check that no workflow here writes"
+    red = [{"name": "python", "status": "COMPLETED", "conclusion": "FAILURE"}, {"name": "leak", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    assert recheck(gated(7, rollup=red), runs={}) == [], "a red gate is no miss: `gates-failed` has it"
+    status = [{"context": "python", "state": "SUCCESS"}, {"name": "leak", "status": "COMPLETED", "conclusion": "SKIPPED"}]
+    assert recheck(gated(7, rollup=status), runs={}) == []
+
+
+def test_a_check_that_is_not_done_or_was_cancelled_counts_as_missing():
+    """A `gates` run cancelled by hand leaves a cancelled `python`, and a queued run no completed one."""
+    cases = [{"name": "python", "status": "COMPLETED", "conclusion": "CANCELLED"}, {"name": "python", "status": "QUEUED"},
+             {"name": "python", "status": "COMPLETED", "conclusion": "STALE"}, {"context": "python", "state": "PENDING"}]
+    for context in cases:
+        rollup = [context, {"name": "leak", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+        assert [a["checks"] for a in recheck(gated(7, rollup=rollup), runs={GATES: []})] == [["python"]], context
+
+
+def test_the_newest_run_of_a_check_decides_whether_it_is_done():
+    """R1-6 of PR #90: GitHub reads a required check from the newest run (the measurement of option B). An older pass beside a
+    newer run that waits (an outage run, or the run of a label in its own group) is no pass: the head stays BLOCKED."""
+    def run_of(status: str, conclusion: str | None, number: int) -> dict:
+        return {"databaseId": number, "name": "leak", "status": status, "conclusion": conclusion}
+
+    python = {"name": "python", "status": "COMPLETED", "conclusion": "SUCCESS"}
+    runs = {GATES: [], LEAK: []}
+    for newer in (run_of("QUEUED", None, 11), run_of("COMPLETED", "CANCELLED", 11), run_of("IN_PROGRESS", None, 11)):
+        rollup = [python, run_of("COMPLETED", "SUCCESS", 10), newer]
+        assert recheck(gated(7, rollup=rollup), runs=runs)[0]["checks"] == ["leak"], newer
+        assert recheck(gated(7, rollup=[newer, run_of("COMPLETED", "SUCCESS", 10), python]), runs=runs)[0]["checks"] == ["leak"], \
+            "the order of the rollup is no order of the runs"
+    healed = [python, run_of("COMPLETED", "CANCELLED", 10), run_of("COMPLETED", "SUCCESS", 11)]
+    assert recheck(gated(7, rollup=healed), runs=runs) == [], "an older cancelled run beside a newer pass"
+    assert recheck(gated(7, rollup=[python, run_of("QUEUED", None, 10), run_of("COMPLETED", "SUCCESS", 11)]), runs=runs) == []
+    status = {"context": "leak", "state": "SUCCESS"}
+    assert recheck(gated(7, rollup=[python, status, run_of("QUEUED", None, 11)]), runs=runs) == [], "a commit status stays as it was"
+
+
+def test_a_pull_request_that_is_no_candidate_gets_nothing():
+    runs = {GATES: [], LEAK: []}
+    assert [a["action"] for a in recheck(gated(7), runs=runs)] == ["recheck"]
+    assert recheck(gated(7, labels=("escalated",)), runs=runs) == [], "it waits on the owner"
+    assert recheck(gated(7, labels=("decide",)), runs=runs) == []
+    assert recheck(gated(7, verdict=False), runs=runs) == [], "no passed check `verdict`: the other passes of the watchdog"
+    assert recheck(gated(7, auto=False), runs=runs) == [], "auto-merge off: nothing merges it anyway"
+    assert recheck(gated(7, state="CLEAN"), runs=runs) == [] and recheck(gated(7, state="BEHIND"), runs=runs) == []
+    assert recheck(gated(7, draft=True), runs=runs) == []
+    assert recheck(gated(7, blocked=FRESH), runs=runs) == [], "blocked for 10 minutes: the checks may still come"
+    assert recheck(gated(7, blocked="2026-11-05T11:31:00Z"), runs=runs) == [], "29 minutes"
+    assert [a["action"] for a in recheck(gated(7, blocked="2026-11-05T11:30:00Z"), runs=runs)] == ["recheck"], "30 minutes"
+    old_auto = gated(7, blocked=OLD)
+    old_auto["autoMergeRequest"] = {"enabledAt": FRESH}
+    assert recheck(old_auto, runs=runs) == [], "the wait counts from the later of the verdict and auto-merge"
+    assert watchdog.recheck_actions([gated(7)], REQUIRED, {}, NOW, BOT) == [], "the runs of the head were not read: the next pass decides"
+    assert watchdog.recheck_actions([gated(7)], REQUIRED, {"f" * 40: runs}, NOW, BOT) == []
+
+
+def test_a_head_gets_two_tries_30_minutes_apart_then_one_comment_for_the_owner():
+    runs = {GATES: [], LEAK: []}
+    just = "2026-11-05T11:45:00Z"  # 15 minutes ago
+    assert recheck(gated(7, comments=(tried(7, 1, just),)), runs=runs) == [], "the first try may still work"
+    [second] = recheck(gated(7, comments=(tried(7, 1, "2026-11-05T11:30:00Z"),)), runs=runs)
+    assert (second["action"], second["try"], second["comment"]) == ("recheck", 2, 99), "the one comment is edited"
+    assert recheck(gated(7, comments=(tried(7, 2, just),)), runs=runs) == [], "the second try may still work"
+    [miss] = recheck(gated(7, comments=(tried(7, 2, "2026-11-05T11:30:00Z"),)), runs=runs)
+    assert (miss["action"], miss["marker"]) == ("recheck-miss", watchdog.MARKER.format(action="recheck-miss", head=f"{7:040d}"))
+    done = said(7, "recheck-miss")
+    assert recheck(gated(7, comments=(tried(7, 2, OLD), done)), runs=runs) == [], "once per head, and no label"
+    assert [a["action"] for a in recheck(gated(7, comments=(tried(7, 2, OLD, ),), labels=("recheck",)), runs=runs)] == ["recheck-miss"]
+    other = watchdog.RECHECK_MARKER.format(head="f" * 40, count=2, time=OLD)
+    old_head = {"databaseId": 5, "author": {"login": BOT}, "body": other, "createdAt": OLD}
+    assert [a["try"] for a in recheck(gated(7, comments=(old_head,)), runs=runs)] == [1], "a new head starts again"
+    assert [a["try"] for a in recheck(gated(7, comments=(tried(7, 1, OLD) | {"author": {"login": OWNER}},)), runs=runs)] == [1]
+
+
+def test_a_label_that_stayed_from_an_earlier_try_is_marked_stale():
+    [action] = recheck(gated(7, labels=("recheck",)), runs={GATES: [], LEAK: []})
+    assert action["stale"] is True
+
+
+def test_the_required_checks_come_from_the_ruleset_of_the_branch():
+    reply = [{"type": "deletion"}, {"type": "required_status_checks", "parameters": {"required_status_checks": [
+        {"context": "python", "integration_id": 1}, {"context": "leak"}, {"context": "verdict"}]}}, {"type": "pull_request"}]
+    assert watchdog.required_checks(reply) == REQUIRED
+    assert watchdog.required_checks([{"type": "deletion"}]) == set()
+    assert watchdog.required_checks({"message": "Not Found"}) is None and watchdog.required_checks(None) is None
+
+
+def recheck_step(tmp_path: Path, *, runs: dict[str, list[dict]] | None = None, fail: str | None = None,
+                 pulls: list[dict] | None = None, rules: str | None = None) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """The step with a pull request that has been blocked for a long time (the step reads the real clock)."""
+    past = "2026-01-01T00:00:00Z"
+    gone = gated(7, blocked=past)
+    gone["headRef"]["target"]["checkSuites"]["nodes"][0]["createdAt"] = past
+    more = [("rules/branches/main", rules if rules is not None else json.dumps(
+        [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": c} for c in sorted(REQUIRED)]}}]), 0)]
+    more += [(f"workflows/{name}/runs", json.dumps({"workflow_runs": found}), 0) for name, found in (runs or {}).items()]
+    return run_step(tmp_path, pulls if pulls is not None else [gone], more=more if fail is None else [(fail, "", 1), *more])
+
+
+def test_the_step_comments_then_reruns_the_failed_run_with_github_actions_token_and_adds_no_label(tmp_path: Path):
+    done, calls = recheck_step(tmp_path, runs={GATES: [wf(5)], LEAK: []})
+    assert done.returncode == 0, done.stderr
+    comment, rerun = (next(c for c in calls if c.startswith(p)) for p in ("pr comment 7", "run rerun"))
+    assert f"recheck:{7:040d}:1:" in comment and "try 1 of 2" in comment and "`python`" in comment
+    assert rerun == "run rerun 5 -R owner/repo" and calls.index(comment) < calls.index(rerun), "the comment is the state: first"
+    assert not any("/issues/7/labels" in c for c in calls), "a failed run that can be rerun needs no label"
+    tokens = (tmp_path / "fake" / "tokens").read_text().splitlines()
+    assert any(t.startswith("dispatch-token run rerun") for t in tokens), "GitHub Actions' token reruns"
+    assert any(t.startswith("dispatch-token api repos/owner/repo/rules/branches/main") for t in tokens)
+    assert any(f"head_sha={7:040d}" in t and t.startswith("dispatch-token") for t in tokens), "the runs of the head only"
+
+
+def test_the_step_puts_the_label_recheck_on_with_the_reviewer_apps_token_and_takes_it_off(tmp_path: Path):
+    """An app's label starts the workflows; the token of GitHub Actions does not."""
+    done, calls = recheck_step(tmp_path, runs={GATES: [wf(5, event="workflow_dispatch", conclusion="success")]})
+    assert done.returncode == 0, done.stderr
+    add, remove = "api -X POST repos/owner/repo/issues/7/labels -f labels[]=recheck", "api -X DELETE repos/owner/repo/issues/7/labels/recheck"
+    assert [c for c in calls if "/issues/7/labels" in c] == [add, remove]
+    assert calls.index(next(c for c in calls if c.startswith("pr comment 7"))) < calls.index(add) < calls.index(remove)
+    tokens = (tmp_path / "fake" / "tokens").read_text().splitlines()
+    assert f"token {add}" in tokens and f"token {remove}" in tokens, "the reviewer app's token"
+    assert not any(c.startswith("run rerun") for c in calls)
+
+
+def test_a_rerun_that_github_refuses_gets_the_label_instead(tmp_path: Path):
+    done, calls = recheck_step(tmp_path, runs={GATES: [wf(5)], LEAK: []}, fail="run rerun")
+    assert done.returncode == 0 and "refused the rerun of run 5" in done.stdout, done.stdout
+    assert [c for c in calls if "/issues/7/labels" in c] == ["api -X POST repos/owner/repo/issues/7/labels -f labels[]=recheck",
+                                                   "api -X DELETE repos/owner/repo/issues/7/labels/recheck"]
+
+
+def test_a_stale_label_comes_off_before_the_new_one_goes_on(tmp_path: Path):
+    past = "2026-01-01T00:00:00Z"
+    stale = gated(7, blocked=past, labels=("recheck",))
+    stale["headRef"]["target"]["checkSuites"]["nodes"][0]["createdAt"] = past
+    done, calls = recheck_step(tmp_path, runs={GATES: []}, pulls=[stale])
+    assert [c.split()[2] for c in calls if "/issues/7/labels" in c] == ["DELETE", "POST", "DELETE"], done.stdout
+
+
+def test_a_failed_label_or_removal_only_warns_and_the_third_miss_comments_once(tmp_path: Path):
+    done, calls = recheck_step(tmp_path / "add", runs={GATES: []}, fail="-X POST")
+    assert done.returncode == 0 and "was not added" in done.stdout and not any("-X DELETE" in c for c in calls)
+    done, calls = recheck_step(tmp_path / "remove", runs={GATES: []}, fail="-X DELETE")
+    assert done.returncode == 0 and "stays on" in done.stdout
+    past = "2026-01-01T00:00:00Z"
+    miss = gated(7, blocked=past, comments=(tried(7, 2, past),))
+    miss["headRef"]["target"]["checkSuites"]["nodes"][0]["createdAt"] = past
+    done, calls = recheck_step(tmp_path / "miss", runs={GATES: []}, pulls=[miss])
+    assert done.returncode == 0 and [c for c in calls if c.startswith("pr comment")] and not any("/issues/7/labels" in c for c in calls)
+    assert "recheck-miss" in next(c for c in calls if c.startswith("pr comment")) and "start them by hand" in done.stdout + "".join(calls)
+
+
+def test_a_pass_with_no_candidate_reads_neither_the_rules_nor_the_runs(tmp_path: Path):
+    done, calls = recheck_step(tmp_path, pulls=[pull(7, verdict=True, conclusion="success")])
+    assert done.returncode == 0 and not any("rules/branches" in c or "workflows/gates" in c for c in calls)
+
+
+def test_a_failed_read_of_the_rules_or_of_the_runs_leaves_the_pass_to_the_next_one(tmp_path: Path):
+    for case, fail in (("rules", "rules/branches"), ("runs", "workflows/gates.yml/runs")):
+        done, calls = recheck_step(tmp_path / case, runs={GATES: [], LEAK: []}, fail=fail)
+        assert done.returncode == 0, done.stderr
+        assert not any(c.startswith("pr comment") or "/issues/7/labels" in c for c in calls), case
+    done, calls = recheck_step(tmp_path / "text", runs={GATES: []}, rules="not json")
+    assert done.returncode == 0 and not any("/issues/7/labels" in c for c in calls) and "were not read" in done.stdout
+
+
+def test_the_review_workflow_starts_nothing_for_the_label_recheck():
+    """A label of the watchdog is no owner's Approved: `start` runs for `owner-approved` only, `carry` never for a label, and
+    the other jobs need `start`."""
+    review = yaml.safe_load((REAL_REPO / ".github" / "workflows" / "claude-code-review.yml").read_text())
+    jobs = review["jobs"]
+    assert "github.event.label.name == 'owner-approved'" in jobs["start"]["if"]
+    assert "labeled" not in jobs["carry"]["if"]
+    assert "start" in jobs["review"]["needs"] and "start" in jobs["report"]["needs"]
+    assert "github.event.label.name != 'owner-approved'" in review["concurrency"]["group"], "a label has a group of its own"
+
+
+def test_gates_and_leak_start_on_a_label_and_their_jobs_always_run():
+    """`gates` and `leak` also start on `labeled`. A run for a label other than `recheck` has a group of its own, so it cancels no
+    run of the head (a rerun that runs, a `recheck` run), and its jobs run in full under their own names: no run writes a skipped
+    `python` or `leak` (OWL-30: a skipped required check counts as passed; OWL-164, the owner's call, 2026-12-08: a skip under
+    another name hid the passed check, because GitHub reads a required check from the newest run of its workflow)."""
+    for name, base, gate in (("gates.yml", {"opened", "synchronize", "reopened"}, "python"),
+                             ("leak.yml", {"opened", "synchronize", "reopened", "edited", "ready_for_review"}, "leak")):
+        flow = yaml.safe_load((REAL_REPO / ".github" / "workflows" / name).read_text())
+        assert set(flow[True]["pull_request"]["types"]) == base | {"labeled"}, name
+        group = flow["concurrency"]["group"]
+        assert "github.event.action == 'labeled' && github.event.label.name != 'recheck'" in group and "github.run_id" in group, name
+        assert flow["concurrency"]["cancel-in-progress"] is True
+        assert gate in flow["jobs"], name
+        for job_id, job in flow["jobs"].items():
+            assert "labeled" not in str(job.get("if", "")) and "label" not in str(job.get("name", "")), (name, job_id)

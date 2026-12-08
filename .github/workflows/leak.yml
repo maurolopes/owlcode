@@ -8,13 +8,14 @@ name: leak
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened, edited, ready_for_review, labeled]  # `labeled`: the review watchdog's label `recheck` (OWL-164)
 
 permissions:
   contents: read
 
+# A run for another label has a group of its own and runs in full, as in gates.yml (OWL-164).
 concurrency:
-  group: leak-${{ github.event.pull_request.number }}
+  group: leak-${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') && format('label-{0}', github.run_id) || github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:

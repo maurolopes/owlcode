@@ -10,6 +10,7 @@ name: gates
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]  # `labeled`: the review watchdog's label `recheck` starts the checks again (OWL-164)
   push:
     branches: [main]
   workflow_dispatch:
@@ -17,8 +18,11 @@ on:
 permissions:
   contents: read
 
+# A run for another label (the Area label at the opening, `escalated`) has a group of its own: it cancels no run of the head. Its
+# jobs run in full, since a gate job never skips as a whole. The label `recheck` shares the head's group, so it replaces a run
+# that never left the queue.
 concurrency:
-  group: gates-${{ github.event.pull_request.number || github.ref }}
+  group: gates-${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') && format('label-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -37,11 +37,12 @@ def run(name: str, conclusion: str | None, ident: int, status: str = "COMPLETED"
 
 
 def pull(number: int = 7, runs: list[dict] | None = None, draft: bool = False, labels: tuple[str, ...] = (),
-         head: str = HEAD) -> dict:
+         head: str = HEAD, auto: bool = False) -> dict:
     """One open pull request as the query reads it: by default approved (`verdict` passed) with its `python` failed."""
     contexts = runs if runs is not None else [run("verdict", "SUCCESS", 20), run("python", "FAILURE", 10)]
     return {"number": number, "title": "ABC-7: a change", "isDraft": draft, "headRefOid": head, "headRef": {"name": "abc-7-change"},
             "labels": {"nodes": [{"name": n} for n in labels]},
+            "autoMergeRequest": {"enabledAt": "2026-12-08T01:00:00Z"} if auto else None,
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": contexts}}}}]}}
 
 
@@ -228,6 +229,31 @@ def test_the_label_escalated_goes_off_and_the_move_needs_a_key_and_a_linear_that
     tools = Tools(monkeypatch, [("linear state", 1, ""), graphql(pull())])
     gates.check(ENV)
     assert "::warning::the move of ABC-7 to In Progress failed: move it by hand" in capsys.readouterr().out
+
+
+def test_the_auto_merge_of_the_head_goes_off_with_the_comment_so_an_agent_s_label_never_merges_it(monkeypatch, capsys):
+    """OWL-164 (the owner's call, 2026-12-08): `gates` and `leak` start on any label, so a label that an agent adds (`escalated`)
+    can give a failed head a green `python`. The head's auto-merge goes off with the comment: only the owner's rerun merges
+    it (verdict-rerun turns auto-merge on again). With no auto-merge on, no call; a failed call only warns and the move goes on."""
+    tools = Tools(monkeypatch, [graphql(pull(auto=True))])
+    gates.check(ENV)
+    assert tools.of("pr merge") == ["pr merge 7 -R owner/repo --disable-auto"]
+    assert tools.calls.index("pr merge 7 -R owner/repo --disable-auto") < tools.calls.index("linear state ABC-7 In Progress")
+    tools = Tools(monkeypatch, [graphql(pull())])
+    gates.check(ENV)
+    assert not tools.of("pr merge") and tools.of("pr comment"), "no auto-merge, nothing to turn off"
+    tools = Tools(monkeypatch, [("--disable-auto", 1, ""), graphql(pull(auto=True))])
+    gates.check(ENV)
+    assert "::warning::PR #7: auto-merge could not be turned off: turn it off by hand" in capsys.readouterr().out
+    assert "linear state ABC-7 In Progress" in tools.calls, "a failed turn-off only warns"
+    # a head with its comment already, or a pull request that merged or closed, keeps its auto-merge as it is
+    posted = f"{gates.words(HEAD)} the check python ended with failure."
+    tools = Tools(monkeypatch, [("issues/7/comments", 0, posted), graphql(pull(auto=True))])
+    gates.check(ENV)
+    assert not tools.of("pr merge")
+    tools = Tools(monkeypatch, [("--json state", 0, "MERGED\n"), graphql(pull(auto=True))])
+    gates.check(ENV)
+    assert not tools.of("pr merge")
 
 
 def test_the_command_line_takes_check_only(monkeypatch, capsys):
