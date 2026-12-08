@@ -963,6 +963,11 @@ another file gets the failed check `verdict` titled "A bump that changes a produ
 no issue for a pure bump (the report's Linear steps print a notice and skip), and the pin is a code owner's file (or a
 guarded file whose guard check did not pass, after the product split its list), so the owner merges the pull request. A bump that also needs a product change (a test, a workflow of the product) has its issue and a keyed
 branch, as before.
+A product makes `.github/guarded` and trims its CODEOWNERS in the same pull request as the bump that brings the guard check
+(OWL-124, OWL-130): the loop's tests read the list, so a bump without it fails the gates in seven tests, and the product's older
+`verdict.py` does not read the list, so the list cannot come first. `loop:bump` stops a pure bump when the product has no
+`.github/guarded` and a listed test of the new copy reads it (`loop_sync.py` `guarded_fault`), and prints the line that names the
+list; in a keyed worktree it prints the line as a note (OWL-161).
 The Mac's tools (`orchestrator/`, `.workflow/agent_user.py`, `.workflow/approved_run.py`, `.workflow/model-catalog.json`
 and their tests) are not in the copy: the machine's commands run from the loop's checkout only, and a product's
 `mise.toml` needs no task for the `owlcode` commands (OWL-46, OWL-54: `bin/owlcode` is this repository's own).
