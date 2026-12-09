@@ -618,7 +618,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   auto-merge with it (GitHub merges as the account that turned auto-merge on, and a merge by GitHub Actions' token starts no
   workflow); the workflow `branch-update`'s job `update`, which asks GitHub to merge main into a branch; the workflow
   `gates-failed`'s job `failed`, which comments on an approved pull request whose gates did not pass, turns off its auto-merge, and reads the pull
-  requests and their checks, with no contents permission; the workflow `attribution`; the workflow `apply-workflow-patch`'s job `apply`, which marks the pull request ready after it applies a patch (pull requests write: a mark by GitHub Actions' token starts no review); and the workflow `verdict-rerun`'s job `rerun`, which turns on auto-merge after the
+  requests and their checks (its token has contents write, to turn off the auto-merge: OWL-184); the workflow `attribution`; the workflow `apply-workflow-patch`'s job `apply`, which marks the pull request ready after it applies a patch (pull requests write: a mark by GitHub Actions' token starts no review); and the workflow `verdict-rerun`'s job `rerun`, which turns on auto-merge after the
   owner's passed rerun of the gates on an approved head; and the review watchdog's job `watch`, whose merge try (below) runs `gh pr merge` with it. GitHub, not the app, writes that merge, so
   an update that brings in a workflow change is accepted (measured 2026-10-28). GitHub Actions' own token cannot
   approve a pull request (the repository setting is off). It does rerun failed jobs: the workflow `gates-retry` (the owner's call,
