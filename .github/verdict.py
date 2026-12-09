@@ -641,11 +641,16 @@ def manual_starts(comments: Iterable[Mapping[str, Any]], reviewer: str, runs: It
     return times
 
 
-def answered(stays: Iterable[Mapping[str, Any]], reviews: Iterable[Mapping[str, Any]], reviewer: str) -> str:
+def answered(stays: Iterable[Mapping[str, Any]], reviews: Iterable[Mapping[str, Any]], reviewer: str,
+             comments: Iterable[Mapping[str, Any]] = (), updater: str = "") -> str:
     """When the owner last answered the issue in Decide or Escalated, or "": the latest exit of `stays` (`linear.py
     escalated`) that is an answer. No agent moves an issue from there to In Progress except the reviewer, right after a request-changes
     of a review that `carry` started (agents/README.md "Who moves an issue"), so an exit to In Progress with no
-    such verdict during the stay is the owner's answer, merged by Linear with the claim after it."""
+    such verdict during the stay is the owner's answer, merged by Linear with the claim after it. The branch update also
+    moves the issue to In Progress, from Escalated, for a conflict on a pull request that waited for the owner: its
+    CONFLICT comment (`updater`'s, in `comments`) during the stay shows that move, and it answers nothing."""
+    conflicts = [str(c.get("created_at") or "") for c in comments
+                 if updater and (c.get("user") or {}).get("login") == updater and str(c.get("body") or "").startswith(CONFLICT)]
     mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer and r.get("state") in VERDICT_STATES]
     found = ""
     for stay in stays:
@@ -654,6 +659,8 @@ def answered(stays: Iterable[Mapping[str, Any]], reviews: Iterable[Mapping[str, 
             during = [r for r in mine if entered < str(r.get("submitted_at") or "") < left]
             last = max(during, key=lambda r: str(r.get("submitted_at") or ""), default=None)
             if last is not None and verdict_of(str(last.get("body") or "")).get("verdict") == "request-changes":
+                continue
+            if any(entered < when < left for when in conflicts):
                 continue
         elif to not in ANSWERS:
             continue
@@ -731,6 +738,8 @@ def main() -> int:
     one.add_argument("stays", type=Path)
     one.add_argument("reviews", type=Path)
     one.add_argument("--reviewer", required=True)
+    one.add_argument("--comments", type=Path, help="the pull request's comments: the branch update's CONFLICT comment is no answer")
+    one.add_argument("--updater", default="")
     one = sub.add_parser("since")
     one.add_argument("reviews", type=Path)
     one.add_argument("comments", type=Path)
@@ -778,7 +787,8 @@ def main() -> int:
         return 0
     reviews = read_reviews(args.reviews)
     if args.command == "answered":
-        print(answered(read_reviews(args.stays), reviews, args.reviewer))
+        comments = read_reviews(args.comments) if args.comments else []
+        print(answered(read_reviews(args.stays), reviews, args.reviewer, comments, args.updater))
         return 0
     if args.command == "since":
         runs = read_reviews(args.runs) if args.runs else []

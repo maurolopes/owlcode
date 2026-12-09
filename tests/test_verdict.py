@@ -1048,3 +1048,14 @@ def test_guarded_reads_the_list_beside_codeowners_and_mains_agents_md(tmp_path):
     assert cli("guarded", json.dumps(outside) + "\n", owners, cwd=main) == []
     assert cli("guarded", json.dumps(outside) + "\n", owners, cwd=tmp_path) == [AGENTS], "no copy of main's AGENTS.md"
     assert cli("owned", text, owners, cwd=main) == [".github/verdict.py"], "with a list, AGENTS.md leaves `owned`"
+
+
+def test_answered_skips_the_branch_updates_move_after_its_conflict_comment():
+    """The branch update moves an issue from Escalated to In Progress for a conflict on a pull request that waited for the
+    owner. Its CONFLICT comment during the stay shows that move: it is no answer, so the rounds do not start again."""
+    stays = [stay("2026-11-10T20:00:00Z", "2026-11-10T22:00:00Z", "In Progress")]
+    conflict = {"user": {"login": "updater"}, "body": verdict.CONFLICT + " Its head is abc.", "created_at": "2026-11-10T21:59:00Z"}
+    assert verdict.answered(stays, [], BOT, [conflict], "updater") == ""
+    assert verdict.answered(stays, [], BOT, [dict(conflict, user={"login": "maurolopes"})], "updater") == "2026-11-10T22:00:00Z"
+    assert verdict.answered(stays, [], BOT, [dict(conflict, created_at="2026-11-10T19:00:00Z")], "updater") == "2026-11-10T22:00:00Z"
+    assert verdict.answered(stays, [], BOT) == "2026-11-10T22:00:00Z", "no comments: as before"

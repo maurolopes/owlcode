@@ -1000,6 +1000,8 @@ The Mac's tools (`orchestrator/`, `.workflow/agent_user.py`, `.workflow/approved
 and their tests) are not in the copy: the machine's commands run from the loop's checkout only, and a product's
 `mise.toml` needs no task for the `owlcode` commands (OWL-46, OWL-54: `bin/owlcode` is this repository's own).
 
+A test of the list skips only for a missing tool (`reason="no jq"`) or the system (`reason="platform: ..."`): a product's CI fails any
+other skip (OWL-171, OWL-173), and `tests/test_review_watchdog.py` reads the reasons of the copied tests.
 A product's Python tests load the plugin `.workflow/pytest_workers.py` (OWL-137): a run's pytest workers follow the machine's
 load, with the orchestrator's share (`pytest workers N` in the run line) as the floor. The product adds `pythonpath =
 [".workflow"]` to its `[tool.pytest.ini_options]` and one line to its `tests/conftest.py`: `pytest_plugins =
