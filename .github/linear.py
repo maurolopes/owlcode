@@ -313,7 +313,7 @@ def restored(text: str, wanted: Sequence[tuple[str, str]]) -> str:
 
 
 def started(issue: Mapping[str, Any]) -> bool:
-    """A run started on the issue: it has a run line (`Run: MODEL, effort EFFORT`, agents/implementer.md step 4). The
+    """A run started on the issue: it has a run line (`Run: MODEL, effort EFFORT`, agents/implementer.md step 2). The
     orchestrator writes it when it starts the session, before the run reads the issue and long before its claim moves
     the issue to In Progress: from then on, findings added to it would be missed or worked on too
     early. A run line of an earlier run counts too: a new issue takes the findings, which is the safe side."""

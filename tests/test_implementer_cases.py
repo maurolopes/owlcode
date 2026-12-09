@@ -15,6 +15,14 @@ LIMIT = 20_000  # the common path stays under 20 kB (OWL-138 "Done when")
 
 # The old brief's sentences that the move changed on purpose, each with the reason.
 REWRITTEN = {
+    'Its pull request\'s latest verdict asks for changes, or a required check failed, or the branch update found a conflict with main (the workflow `branch-update`\'s comment on the pull request), and the pull request is still ready for review: go to "When a review asks for changes".':
+        'OWL-156: the resume does steps 3 and 4 first, after the claim at step 2',
+    "(Whoever starts the run checks the blockers: the orchestrator, or the owner's own start.)":
+        'OWL-156: shortened to keep the brief under 20 KB; the starter is the orchestrator or the owner',
+    'An issue whose fix no session took within 5 minutes of the event (`claim_wait_seconds`) gets one new session from the orchestrator, which resumes the issue from its pull request (a fix round, "Before you change a file" step 4; the owner\'s call, 2026-11-16).':
+        'OWL-156: the claim is step 2 of "Before you change a file" now',
+    'Claim the round first: convert the pull request to draft (`gh pr ready N --undo`) before your first change, then write the run line on the issue ("Before you change a file", step 4).':
+        'OWL-156: the claim is step 2 of "Before you change a file" now',
     'When the new issue needs a choice that the owner has not made, file it with no open choice in its text, and file a `Question:` issue that blocks it, as agents/planner.md "The issue" (State) says: the owner then moves the work issue to Todo with no search for a decision.':
         'OWL-127: the choice is the new issue\'s section "Decision", and the issue goes to Decide (DECISIONS.md "Two states wait on the owner")',
     "When it failed in attempt 1 with no job (`gh api repos/OWNER/REPO/actions/runs/ID/jobs --jq .total_count` prints 0) and ended less than 25 minutes ago, the review watchdog's rerun can come: when `gates-retry` failed at startup too (as on 2026-11-09), the watchdog's pass every 15 minutes reruns such a run 5 minutes or more after its end.":
