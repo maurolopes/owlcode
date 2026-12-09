@@ -1804,7 +1804,7 @@ def test_the_scripts_of_the_short_jobs_parse_as_python_3_12():
     check them against 3.14 only. A syntax of 3.13 or 3.14 (PEP 758's `except A, B:`) would pass the gates and break
     the jobs after the merge. This holds the syntax only: a new library call still needs the author's care."""
     import ast
-    for name in ("verdict.py", "linear.py", "branch_update.py", "gates_retry.py", "gates_failed.py", "review_steps.py", "review_report.py", "review_jobs.py", "verdict_rerun.py", "review_watchdog.py"):
+    for name in ("verdict.py", "linear.py", "branch_update.py", "gates_retry.py", "gates_failed.py", "gates_mirror.py", "review_steps.py", "review_report.py", "review_jobs.py", "verdict_rerun.py", "review_watchdog.py"):
         path = REPO / ".github" / name
         ast.parse(path.read_text(), str(path), feature_version=(3, 12))
     with pytest.raises(SyntaxError):  # the check can fail: 3.14 allows this, 3.12 does not

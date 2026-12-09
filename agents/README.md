@@ -689,9 +689,14 @@ What keeps an agent from merging its own work, or from changing the rules that w
   For each required check of the ruleset (`leak`, `python` and each check of `GATES_CHECKS`) that the pull request's own check rollup lacks or has not
   done, it reruns the latest `pull_request` run of that check's workflow for the head when it failed in attempt 1, with
   GitHub Actions' token. When none can be rerun, or GitHub refuses, it puts the label `recheck` on the pull request with
-  the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled`. Their jobs run in full for any label (a gate job never skips as a whole), in a
-  concurrency group of their own for a label other than `recheck`, so such a run cancels no run of the head. A label of an
-  agent can thus rerun a gate; `gates-failed` turns off the auto-merge of an approved head whose gate failed, so only the owner's
+  the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled`. In a product's gates workflow (the loop's own `gates.yml` runs every label in full until OWL-177), only `recheck` starts a full run of the gates. A run for any other label (the Area
+  label at the opening, `escalated`, `decide`, `owner-approved`, `apply-workflow-patch`) runs each gate job on GitHub's runner and
+  copies the result of the head's last full run with `.github/gates_mirror.py`, in place of a full run on a paid runner (the owner's
+  call, 2026-12-09, OWL-176: one pull request's head had three full runs, and each label added one). The job still always runs and
+  fails or passes, so a gate job never skips as a whole. The copy passes only when that full run passed, so the run of a label is no
+  pass for a red gate: GitHub reads the newest check run, and a cheap pass after a failed full run would show the red gate as green.
+  Such a run has a concurrency group of its own, so it cancels no run of the head. A label of an
+  agent can thus rerun a gate (`recheck` only); `gates-failed` turns off the auto-merge of an approved head whose gate failed, so only the owner's
   rerun merges it (the owner's call, 2026-12-08, OWL-164). An app's label
   starts workflows, GitHub Actions' token does not, and the review starts nothing for it. A check whose run is in progress
   and began less than 30 minutes ago is no miss (a rerun is not cancelled). At most two tries per head, 30
@@ -722,7 +727,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   pays for GitHub minutes sets `LOOP_WATCH_RUNNER`. tests/test_ci.py names each job's runner, so a new job chooses one
   on purpose. The product's own jobs and their containers are in the files that its AGENTS.md points to.
   The short jobs run main's `.github/*.py` scripts with the runner's `python3` (3.12), not the project's 3.14:
-  a test parses `verdict.py`, `linear.py`, `branch_update.py`, `gates_retry.py`, `gates_failed.py`, `review_steps.py`, `review_report.py`,
+  a test parses `verdict.py`, `linear.py`, `branch_update.py`, `gates_retry.py`, `gates_failed.py`, `gates_mirror.py`, `review_steps.py`, `review_report.py`,
   `review_jobs.py`, `verdict_rerun.py` and `review_watchdog.py` as 3.12 syntax, so a 3.13 syntax fails the gates. It
   holds the syntax only, not a library call new in 3.13; the other choice, `actions/setup-python`, costs seconds in every short job.
 
@@ -1006,6 +1011,30 @@ the type `labeled` in its `pull_request` types; a concurrency group that gives a
 a group of its own (`github.event.action == 'labeled' && github.event.label.name != 'recheck'` with `github.run_id`), so
 such a run cancels no run of the head; and jobs that always run (no `if` on the label, no skipped job), so no run writes a
 skipped required check.
+
+A product's gates workflow runs a label other than `recheck` as a copy, not as a full run (OWL-176; `.github/gates_mirror.py`
+is in the loop's files, so a bump brings it). The lines that its `gates.yml` adds, and no others:
+
+- `run-name`, so that a label run has its own name: `${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck' && format('gates label run: {0}', github.event.label.name)) || github.event.pull_request.title || github.workflow }}`.
+  The name is how the script tells a label run from a full run, since GitHub's run data has the event but not its action. The prefix is the script's `LABEL_RUN`.
+- An output of the planning job for a label other than `recheck`: the planning job's output `needed` is `mirror` when
+  `github.event.action == 'labeled' && github.event.label.name != 'recheck'`, else the plan. Each step of a gate job that reads
+  `needed == 'python'` (or the gate's own value) then skips by itself.
+- A `runs-on` that reads that output: GitHub's runner (`ubuntu-latest`) when `needed == 'mirror'`, else the product's runner.
+  A job's `runs-on` can read `needs.changes.outputs.needed`, so the paid runner is never started for a label run.
+- One step of each gate job, `if: needs.changes.outputs.needed == 'mirror'`, that fetches main's copy of the script and runs
+  it: `gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/.github/gates_mirror.py?ref=$DEFAULT_BRANCH" > "$RUNNER_TEMP/gates_mirror.py"`,
+  then `python3 "$RUNNER_TEMP/gates_mirror.py" JOB "$HEAD" gates.yml` (JOB: the job's own name; `HEAD`: `github.event.pull_request.head.sha`;
+  `GH_TOKEN`: `github.token`; `DEFAULT_BRANCH`: `github.event.repository.default_branch`). Main's copy, never the branch's: a pull
+  request cannot change the script that copies the result of its own gate. The step needs no checkout.
+- `permissions: {contents: read, actions: read}` on the gate job: the script reads the runs and the jobs of the workflow.
+
+The script exits 0 only when the newest full run of the head has a job of the same name that ended with `success`. It exits 1 for
+a failure, a cancel, a timeout, a skip, a run with no such job, or when no full run exists. It waits while that run is in
+progress. So the job always runs, and it fails or passes: a gate job never skips as a whole. A `web` job and the like copy the
+same way, each with its own name. The label `recheck` stays a full run. A new script that a `pull_request` run of the workflow
+fetches from main merges before the workflow change (implementer-cases.md "A workflow patch"): the loop's own `gates.yml` gets
+the lines in a later issue, after the script is on main.
 
 1. **Two GitHub Apps** under the owner's account, implementer and reviewer, with the permissions in "The guards",
    installed on the repository. An app's private key can mint a token for each repository that the app is installed on.
