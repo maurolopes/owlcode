@@ -710,7 +710,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   `mergeStateStatus`). In a state in which gh merges at once (CLEAN, UNSTABLE, HAS_HOOKS) the implementer app's token runs `gh pr merge --auto --merge` again,
   and a comment records the try; in any other state (BLOCKED, BEHIND, DIRTY, UNKNOWN), or 15 minutes after a try that left the pull
   request open, one comment for the owner with the state, and no more. A refusal that `review_report.py` RETRY lists is tried again at
-  the next pass. A pull request that changes a workflow file is left out (gh cannot merge it as the app). The pass adds no label and no commit.
+  the next pass: at most three tries for one head (one counting comment); after the third refusal, the comment for the owner. A pull request that changes a workflow file is left out (gh cannot merge it as the app). The pass adds no label and no commit.
 - **No agent attribution line** (AGENTS.md "Rules"). A commit with one is refused: by the commit-msg hook
   before the push, and by the gates' job `changes`, which fails `python` and `web`, since a pushed commit cannot change. In the loop's own repository (owlcode) that job's step runs `.github/gates-attribution.sh`, which a product does not copy: there the job turns red and fails `python` in its first step (a gate job never skips as a whole), and the ruleset holds the red gate.
   A pull request's text with one is cleaned: the workflow `attribution` runs at the opening and at each edit (a push keeps the text), reads the text again
