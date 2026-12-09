@@ -414,7 +414,9 @@ def again() -> int:
     then a review started by hand. GitHub Actions' token may start a workflow_dispatch run. An older main's verdict.py
     has no command `rereview`: no comment and no new round 1 then. A push to a ready pull request whose head before the
     push has no check `verdict` at all (`never_reviewed`) starts a review too, also a merge of main and also with an older
-    verdict.py, with no comment: the review counts its round from the earlier verdicts, as for a ready mark."""
+    verdict.py, with no comment: the review counts its round from the earlier verdicts, as for a ready mark. A head that the
+    step `carry` gave the approve's check (its check.json is not empty) gets no review: a branch update after an approve
+    whose earlier `carry` run was cancelled or failed."""
     pr, repo = env("PR"), env("GITHUB_REPOSITORY")
     run = python(VERDICT, "rereview", "reviews.jsonl", "--reviewer", env("REVIEWER"), "--head", env("HEAD"), check=False)
     word = run.stdout.rstrip("\n") if run.returncode == 0 else "false"
@@ -425,7 +427,8 @@ def again() -> int:
         if comment.returncode != 0:
             say(f"::warning::PR #{pr}: the comment failed, so the review may count an extra round: answer on the issue")
         why = "the approve does not cover the new head"
-    elif before := never_reviewed(repo):
+    elif not (Path("check.json").is_file() and Path("check.json").stat().st_size) and (before := never_reviewed(repo)):
+        # the step `carry` wrote no check on the new head: a branch update that it gave the approve's check gets no review
         why = f"the head before this push ({before[:7]}) has no check verdict"
     else:
         return 0

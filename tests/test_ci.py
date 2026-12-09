@@ -1091,7 +1091,8 @@ def test_a_push_to_a_ready_pull_request_with_no_verdict_starts_its_review(tmp_pa
     `carry` read the push as a branch update: it copies an earlier verdict, and this head never had one. So a push whose
     head before it has no check `verdict` at all starts the review, with no PUSHED comment (no approve stops covering a head:
     the round counts from the earlier verdicts). A head before it with a check, in progress or completed, keeps the rules of
-    `carry` and `report`; the label `decide` waits on the owner; a read that fails, or no payload, starts nothing."""
+    `carry` and `report`; the label `decide` waits on the owner; a read that fails, or no payload, starts nothing. A head
+    that the step `carry` gave the approve's check (its check.json) gets no review: an approve is final (R1-1 of PR 109)."""
     before = "a" * 40
     checks = f"api repos/owner/repo/commits/{before}/check-runs?check_name=verdict&per_page=1 --jq .total_count"
     dispatch = "workflow run claude-code-review.yml -R owner/repo --ref main -f pr=7"
@@ -1121,6 +1122,11 @@ def test_a_push_to_a_ready_pull_request_with_no_verdict_starts_its_review(tmp_pa
         assert run.returncode == 0 and dispatch not in calls and not any(c.startswith("pr comment") for c in calls), name
     run, calls = push("escalated", [(checks, "0\n", 0)], ("escalated",))
     assert dispatch in calls, "a workflow patch's label `escalated` does not stop it"
+    carried = {**false, "check.json": '{"name": "verdict", "conclusion": "success"}\n'}  # the step `carry` wrote the approve's check
+    run, calls = push("carried", [(checks, "0\n", 0)], files=carried)
+    assert run.returncode == 0 and dispatch not in calls, "a branch update that carry gave the approve's check: no review"
+    run, calls = push("empty", [(checks, "0\n", 0)], files={**false, "check.json": ""})
+    assert dispatch in calls, "an empty check.json: carry wrote no check"
     run, calls = push("approved", [(checks, "0\n", 0)], files={".github/verdict.py": "print('pushed')\n"})
     assert calls[-1] == dispatch and calls.count(dispatch) == 1 and checks not in calls, "a real commit after the approve: one review"
 
