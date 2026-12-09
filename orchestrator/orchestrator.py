@@ -4402,7 +4402,9 @@ class Runner:
 
         A start whose session the list shows at rest (`FINISHED`, an agent in error or closed) while its issue is still in Todo
         ended before its claim: its key leaves `recent` at once and the next start comes in this round, with no
-        `claim_grace_seconds` wait. A session that the list does not show as at rest keeps the wait. The tries of a key are the
+        `claim_grace_seconds` wait. A session that the list does not show as at rest keeps the wait. A key whose live session the list
+        shows at rest (`idle`, or `done` where `done_wakes_todo`) holds its slot only for `claim_grace_seconds` after its start, and then gets
+        the Todo wake in place of a start (OWL-185). The tries of a key are the
         starts on its issue since its last move to Todo (`start_count`), so a restart keeps them. After the second one
         the key is `unclaimed`: it gets one note on its issue with the last agent's error line and shows in the plan's `yours`.""" 
         lines: list[Event | Wait] = [] if dry else self.write_again(issues)
@@ -4430,6 +4432,8 @@ class Runner:
             wakes_from = ("idle", "done") if getattr(self.host, "done_wakes_todo", False) else ("idle",)
             rest_of = {k for k, status in spaces if status in wakes_from} - busy
             seen = {k: sorted({status for key, status in spaces if key == k}) for k, _ in spaces}
+            # A live process of a session at rest (a herdr pi pane) holds no slot after the grace of its start (OWL-185).
+            recent -= {k for k in alive & rest_of if now - self.last_start.get(k, float('-inf')) >= self.cfg.claim_grace_seconds}
             recent |= busy
             todo_now = {str(i["identifier"]) for i in issues if i.get("state") == self.cfg.todo}
             # The start's own workspace, found by its id, else by a label that only it has (a restart numbers the labels again): an
@@ -4533,7 +4537,9 @@ class Runner:
                              else Wait(key, waits))
                 continue
             # A key whose own start ended (a retry, `ended`, `unclaimed`) is no Todo-again case: the retry start comes, with no wake and no line.
-            own = key in ended or key in self.unclaimed or key in self.live or self.own_unclaimed(by_key[key], entered)
+            # `live` holds a session while its process runs: on herdr a pi pane at rest still has one, so a key that the list shows at
+            # rest is no live start (OWL-185). A start that no run claimed yet stays in `unclaimed`.
+            own = key in ended or key in self.unclaimed or (key in self.live and key not in rest_of) or self.own_unclaimed(by_key[key], entered)
             woke = self.wake_todo(key, set() if own else rest_of, dry, {} if own else seen, lines, idle_now)
             if woke is not None:
                 lines += woke

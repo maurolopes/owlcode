@@ -1557,6 +1557,21 @@ def test_a_herdr_pane_at_rest_in_done_gets_the_todo_wake(tmp_path: Path) -> None
     assert host.starts == [] and len(host.wakes) == 1
 
 
+def test_a_claimed_start_whose_herdr_pane_rests_in_done_still_gets_the_todo_wake(tmp_path: Path) -> None:
+    """OWL-185: `live` keeps a herdr session while its pane's process runs, also at rest; the list's `done` says it rests, so the wake goes."""
+    runner, host, _, _ = runner_of(tmp_path)
+    host.done_wakes_todo = True
+    host.wakeable = True
+    runner.live["ABC-635"] = orch.Started("s1", runner.clock(), "ABC-635")  # claimed: not in `unclaimed`; the host says alive
+    host.spaces = [_space("ABC-635", "done")]
+    runner.last_start["ABC-635"] = runner.clock()  # within the grace of its start: no wake, no start
+    assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False) == []
+    assert host.starts == [] and host.wakes == []
+    runner.clock.now += runner.cfg.claim_grace_seconds
+    assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False) == ["ABC-635: Todo again, woke its idle session"]
+    assert host.starts == [] and len(host.wakes) == 1
+
+
 def test_a_failed_run_line_write_starts_as_before_and_writes_the_token_later(tmp_path: Path) -> None:
     runner, host, writes, _ = runner_of(tmp_path, run_command=TOKEN_COMMAND)
     runner.host_name = "mini"
