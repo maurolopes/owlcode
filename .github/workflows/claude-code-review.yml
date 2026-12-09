@@ -406,7 +406,7 @@ jobs:
 
       # Before the check: an auto-merge that an earlier approve turned on, on a pull request that now changes a code owner's
       # file, would merge it seconds after the check turns green (one merged 5 s after its auto-merge went on), before
-      # the step after the check turns it off. A failure here never keeps the check from being written; the step
+      # the step after the check turns it off (the check `verdict` is the guard of that file, and the owner's label alone merges). A failure here never keeps the check from being written; the step
       # after the check reads the files again and turns auto-merge off too.
       - name: No auto-merge for the owner's files, before the check
         continue-on-error: true
@@ -484,12 +484,11 @@ jobs:
 
       # The owner's call, 2026-10-25 (DECISIONS.md "Delivery"): an approve turns on GitHub's auto-merge, and GitHub merges when
       # the ruleset lets the pull request through. A change to a file of .github/CODEOWNERS, to an owner's key of limits.toml
-      # or to AGENTS.md's section "Autonomous runs" never gets auto-merge: the ruleset
-      # let such pull requests through on the reviewer app's approve alone (three of them), so the owner
-      # merges them. Its issue goes to Escalated, the one state that waits on the owner, with the files. The owner's label
-      # `owner-approved` lifts that (OWNER_APPROVED: `start` took the label as the repository owner's, by main's
-      # verdict.py): the owner saw the head, so the label is also the owner's merge, and auto-merge goes on as for any
-      # approve. A later real commit gets no check from the label (`carry`), and its review's approve waits in Escalated
+      # or to AGENTS.md's section "Autonomous runs" gets the check `verdict` not passed on the reviewer's approve, and no
+      # auto-merge: the check is the guard of these files (OWL-168). Its issue goes to Escalated, the one state that waits
+      # on the owner, with the files. The owner's label `owner-approved` lifts that (OWNER_APPROVED: `start` took the label
+      # as the repository owner's, by main's verdict.py): the owner saw the head, so the label alone is the owner's merge:
+      # the check passes and auto-merge goes on as for any approve. A later real commit gets no check from the label (`carry`), and its review's approve waits in Escalated
       # again: the step before the check turns that auto-merge off. The files are read
       # first, so a failed read stops the step before any merge. A Linear failure (an outage, a false key from the branch's
       # name) only warns, and the check `verdict` is already written. The move to Escalated skips a pull request

@@ -4,10 +4,10 @@
 # comment that starts the rounds again the implementer app's FAILED_GATES, the gates' conclusion success. The issue waits in
 # Escalated with the label `escalated` (implementer.md): the rerun is the owner's answer, so this job takes the label off
 # and moves the issue to Approved. Main's code only: this job holds the tokens that write a check and turn on auto-merge.
-# A code owner's file gets no auto-merge here, unless the owner's label `owner-approved` stands (as in `report`,
-# the same rule): GitHub's issue events show the label's last event is `labeled` by the repository owner, and newer than the
+# The check `verdict` is the guard of a code owner's file (OWL-168): it passes here only when the owner's label
+# `owner-approved` stands (as in `report`, the same rule), and the label alone merges. GitHub's issue events show the label's last event is `labeled` by the repository owner, and newer than the
 # first gates run of this head (a label older than that was put on an older head). A review's or a comment's text proves
-# nothing: the reviewer app posts the model's words. Else the issue goes to Escalated and the owner merges.
+# nothing: the reviewer app posts the model's words. Else the issue goes to Escalated and waits for the label.
 # Only a rerun (attempt 2 or later) can pass on a head whose gates failed, so a first run starts
 # no job (a run that changes nothing has no job). The two steps only call main's .github/verdict_rerun.py
 # (a change of the logic needs no workflow patch).
