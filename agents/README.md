@@ -286,6 +286,7 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 |---|---|---|---|
 | Triage | Todo | The owner | The owner accepts the issue |
 | (new) | Todo | The implementer or the reviewer | It creates an issue that passes the fast lane's test, with the label `fast-lane` ("The fast lane") |
+| (new) | Backlog | The implementer | A `hands-off` issue whose sitting is later than the day after the deploy, with its trigger line (implementer-cases.md "A step that compares before and after") |
 | (new) | Decide | The agent that files it | The issue holds an open choice in its section "Decision" (`planner.md` "The issue", State; `linear.py create` files it there) |
 | Todo | Decide | The orchestrator, or the implementer of a start by hand | The issue's section "Decision" has no answer: one comment, and no run (orchestrator/README.md "An open choice gets no run") |
 | Todo | Canceled | The owner | The owner drops an issue before it starts, a fast-lane issue included |
@@ -509,7 +510,7 @@ These rules bound them at both ends.
 ## The fast lane
 
 An issue that an agent creates goes to Todo, with the label `fast-lane`, when all of these are true (the owner's call,
-2026-10-28; widened to any depth and any Area by the owner on 2026-11-09). Otherwise it goes to Triage.
+2026-10-28; widened to any depth and any Area by the owner on 2026-11-09). Otherwise it goes to Triage (a `hands-off` issue whose sitting is later than the day after the deploy goes to Backlog: implementer-cases.md "A step that compares before and after").
 
 1. It is a follow-up, at any depth, or work found on the way (`Found in KEY`), a task that must come first included.
 2. The issue the run works on does not carry `fast-lane`. So every fast-lane issue is one step from an issue the owner
