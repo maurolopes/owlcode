@@ -28,8 +28,8 @@ check and turn on auto-merge. A code owner's file, and a guarded file whose guar
 (main's verdict.py `merges`, the decision of `report` too), get no auto-merge here, unless the owner's label `owner-approved`
 stands (as in `report`): GitHub's issue events show that the label's last event is `labeled` by the repository
 owner, and newer than the first gates run of this head (a label older than that was put on an older head). A review's or a
-comment's text proves nothing: the reviewer app posts the model's words. Else the issue goes to Escalated
-and the owner merges. Only a rerun (attempt 2 or later) can pass on a head whose gates failed, so a first run starts no job
+comment's text proves nothing: the reviewer app posts the model's words. Else the check `verdict` is not passed,
+the issue goes to Escalated and the owner merges, or labels the head `owner-approved`, which alone merges it. Only a rerun (attempt 2 or later) can pass on a head whose gates failed, so a first run starts no job
 (the workflow's `if`).
 
 A write that the issue's record needs (a comment, a move, the label) warns (`::warning::`) and goes on, as the shell did.
