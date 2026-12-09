@@ -17,7 +17,7 @@
 # approve, `report` also turns on GitHub's auto-merge with the implementer app's token (its merge then starts the
 # workflows), except when the pull request changes a file of .github/CODEOWNERS, an owner's key of limits.toml
 # or AGENTS.md's section "Autonomous runs": then it turns off an earlier auto-merge, and moves
-# the issue to Escalated (the owner merges it). The labels `escalated` and `decide` mark an open pull request whose
+# the issue to Escalated (the check `verdict` is not passed until the owner's label `owner-approved` stands for the head, OWL-168; the label alone merges). The labels `escalated` and `decide` mark an open pull request whose
 # issue waits on the owner, in Escalated or in Decide: `report` adds `escalated` with each move to Escalated (the owner's
 # files) and `decide` on a needs-decision, a fourth ready signal adds `decide`, and a review that starts a round removes
 # both first. A failure to add or remove one only warns. A job that
@@ -404,10 +404,10 @@ jobs:
           SLUG: ${{ steps.token.outputs.app-slug }}
         run: echo "REVIEWER=${SLUG}[bot]" >> "$GITHUB_ENV"
 
-      # Before the check: an auto-merge that an earlier approve turned on, on a pull request that now changes a code owner's
-      # file, would merge it seconds after the check turns green (one merged 5 s after its auto-merge went on), before
-      # the step after the check turns it off. A failure here never keeps the check from being written; the step
-      # after the check reads the files again and turns auto-merge off too.
+      # Before the check: an auto-merge that an earlier approve turned on stays on after a push that adds a code owner's
+      # file or a guarded change. The check `verdict` is the guard of these files (OWL-168): the step `check` writes it
+      # not passed until the owner's label stands for the head, and then turns that auto-merge off; this step turns it
+      # off first, as a second guard. A failure here never keeps the check from being written.
       - name: No auto-merge for the owner's files, before the check
         continue-on-error: true
         env:
@@ -484,12 +484,11 @@ jobs:
 
       # The owner's call, 2026-10-25 (DECISIONS.md "Delivery"): an approve turns on GitHub's auto-merge, and GitHub merges when
       # the ruleset lets the pull request through. A change to a file of .github/CODEOWNERS, to an owner's key of limits.toml
-      # or to AGENTS.md's section "Autonomous runs" never gets auto-merge: the ruleset
-      # let such pull requests through on the reviewer app's approve alone (three of them), so the owner
-      # merges them. Its issue goes to Escalated, the one state that waits on the owner, with the files. The owner's label
-      # `owner-approved` lifts that (OWNER_APPROVED: `start` took the label as the repository owner's, by main's
-      # verdict.py): the owner saw the head, so the label is also the owner's merge, and auto-merge goes on as for any
-      # approve. A later real commit gets no check from the label (`carry`), and its review's approve waits in Escalated
+      # or to AGENTS.md's section "Autonomous runs" gets the check `verdict` not passed on the reviewer's approve, and no
+      # auto-merge: the check is the guard of these files (OWL-168). Its issue goes to Escalated, the one state that waits
+      # on the owner, with the files. The owner's label `owner-approved` lifts that (OWNER_APPROVED: `start` took the label
+      # as the repository owner's, by main's verdict.py): the owner saw the head, so the label alone is the owner's merge:
+      # the check passes and auto-merge goes on as for any approve. A later real commit gets no check from the label (`carry`), and its review's approve waits in Escalated
       # again: the step before the check turns that auto-merge off. The files are read
       # first, so a failed read stops the step before any merge. A Linear failure (an outage, a false key from the branch's
       # name) only warns, and the check `verdict` is already written. The move to Escalated skips a pull request
