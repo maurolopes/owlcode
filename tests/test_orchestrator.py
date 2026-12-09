@@ -1517,6 +1517,46 @@ def test_its_own_run_line_does_not_hold_the_retry_of_an_unclaimed_start(tmp_path
     assert restarted.start_round([foreign], [], dry=False) == ["ABC-635 waits: started elsewhere at 10:02 UTC, not claimed yet"]
 
 
+def test_an_own_unclaimed_start_after_a_restart_gets_no_todo_wake(tmp_path: Path) -> None:
+    """OWL-158 R1-5: a fresh Runner has no `unclaimed` and no `live`; the issue's newest run line, an own token newer than the move to Todo,
+    says the start was never claimed. R1-1: a line older than that move is of an earlier stay, and the idle session gets the wake."""
+    runner, _, _, clock = runner_of(tmp_path, run_command=TOKEN_COMMAND)
+    runner.host_name = "mini"
+
+    def fresh(moved: float | None) -> orch.Runner:
+        own = orch.Runner(runner.cfg, FakeHost(), FakeWrites().writes(), clock)
+        own.host_name = "mini"
+        own.host.spaces = [_space("ABC-635", "idle")]
+        own.host.wakeable = True
+        return own
+
+    tokened = run_comment("Run: m, effort high (start 20261102T095000Z-mini)", clock.now - 3000)
+    since = lambda at: (lambda key, state: at)  # noqa: E731
+    own = fresh(clock.now - 4000)
+    assert own.own_unclaimed(todo_with(tokened), since(clock.now - 4000))
+    assert not own.own_unclaimed(todo_with(tokened, run_comment("Run: m, effort high", clock.now - 2900)), since(clock.now - 4000))
+    assert not own.own_unclaimed(todo_with(run_comment("Run: m, effort high (start 20261102T095000Z-other)", clock.now - 3000)), since(clock.now - 4000))
+    assert not own.own_unclaimed(todo_with(), since(clock.now - 4000))
+    assert not fresh(None).own_unclaimed(todo_with(tokened), since(None))  # the move's time is unknown
+    assert own.start_decide([todo_with(tokened)], [], dry=False, entered=since(clock.now - 4000)).items[-1].text.startswith("started ABC-635")
+    assert own.host.wakes == []
+    # the session asked the owner before its claim: the tokened line is older than the move back to Todo
+    asked = fresh(clock.now - 100)
+    assert [i.text for i in asked.start_decide([todo_with(tokened)], [], dry=False, entered=since(clock.now - 100)).items] == ["ABC-635: Todo again, woke its idle session"]
+    assert asked.host.starts == [] and len(asked.host.wakes) == 1
+
+
+def test_a_herdr_pane_at_rest_in_done_gets_the_todo_wake(tmp_path: Path) -> None:
+    """OWL-158 R1-4: a herdr pi pane that asked the owner shows `done`; the wake of an issue back in Todo reaches it."""
+    assert orch.HerdrHost.done_wakes_todo is True
+    runner, host, _, _ = runner_of(tmp_path)
+    host.done_wakes_todo = True
+    host.spaces = [_space("ABC-635", "done")]
+    host.wakeable = True
+    assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False) == ["ABC-635: Todo again, woke its idle session"]
+    assert host.starts == [] and len(host.wakes) == 1
+
+
 def test_a_failed_run_line_write_starts_as_before_and_writes_the_token_later(tmp_path: Path) -> None:
     runner, host, writes, _ = runner_of(tmp_path, run_command=TOKEN_COMMAND)
     runner.host_name = "mini"
