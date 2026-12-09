@@ -37,14 +37,18 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}  # main's code only: this job holds the implementer app's token
 
-      - name: The implementer app's token, which comments and reads the checks
+      - name: The implementer app's token, which comments, reads the checks and turns auto-merge off
         id: token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3.2.0
         with:
           client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
           private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
           permission-pull-requests: write
-          permission-contents: read  # the head commit's checks in the GraphQL query (`commits`): a private repository needs it
+          # write, not read (OWL-184): `gh pr merge --disable-auto` (gates_failed.py) may need it, as the token of
+          # verdict-rerun.yml that turns auto-merge on has it. GitHub lists no permission for that mutation, and with read
+          # only, a failed turn-off only warns, so a later pass of the gates could merge a head whose gate failed. The
+          # GraphQL query also needs contents access for the head commit's checks (`commits`) in a private repository.
+          permission-contents: write
           permission-checks: read
           permission-statuses: read
 
