@@ -576,7 +576,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   there), and the guard's own files, `.github/CODEOWNERS`, the list `.github/guarded`, `.github/verdict.py` (which reads
   both lists and decides the merge), `agents/reviewer.md` and `agents/verdict.schema.json` (a change to them could pass
   its own guard check), and the product's own production files (its deploy and infrastructure folders: the product's
-  AGENTS.md "Autonomous runs"). A pull request that touches one needs the owner's review (the workflow `branch-update`
+  AGENTS.md "Autonomous runs"). A pull request that touches one waits for the owner's label or merge (the workflow `branch-update`
   sends a conflict with main back to its session while it waits: "The loop" step 5), not the reviewer app's: its check
   `verdict` fails until the owner adds the label `owner-approved` (the owner's call, 2026-12-08), or the owner merges it by hand. `.github/guarded` names the guarded files, in CODEOWNERS' syntax (the
   last match wins): the other files that check the agents' work, run beside a key, or shape the gates and the
