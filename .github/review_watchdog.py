@@ -25,7 +25,7 @@ says what it waits for.
         moved here from the workflow, so a change of the rules needs no workflow patch): read the pull requests and the
         review runs, `choose`, then comment and start each review or rerun each report. It reads GITHUB_REPOSITORY,
         GH_TOKEN (the reviewer app's: the comments and the pull requests), DISPATCH (GitHub Actions' token: the runs, the
-        jobs, the dispatch and the rerun), OWNER, MAIN (the default branch) and REVIEWER, and writes pulls.json in the
+        jobs, the dispatch and the rerun), OWNER, MAIN (the default branch), REVIEWER and, optional, GATES_WORKFLOW and GATES_CHECKS, and writes pulls.json in the
         working folder for `rerun-gates`. After these it makes the pass "A missing required check" below (it also reads the
         ruleset and the runs of `gates` and `leak`, with DISPATCH, and may put the label `recheck` on a pull request with
         GH_TOKEN). Exit 0; gh's code when a read of the pull requests or of the runs fails
@@ -110,7 +110,7 @@ request that is not a draft, whose head has a passed check `verdict` and auto-me
 of auto-merge. It reads the required checks of the default branch (the rules API) and takes those that the pull request's
 own check rollup lacks, or has not done (not completed, cancelled or stale), and that a workflow of RECHECK_WORKFLOWS
 writes (`leak`: `leak.yml`; `python` and each check of GATES_CHECKS, default `python web`: GATES_WORKFLOW, default `gates.yml`; a red check is no miss: `gates-failed` has it). A pull request that no
-check misses gets nothing, and so does one whose `python` or `leak` ended red (the newest check run of that name: the
+check misses gets nothing, and so does one whose `leak`, `python` or another check of GATES_CHECKS ended red (the newest check run of that name: the
 label would run the red gate again, and a rerun is the owner's: agents/README.md "Review rounds"), and so does one whose missing check has a run in progress that began less than RECHECK_WAIT ago (a
 rerun by the owner or by `gates-retry`: the label's run would cancel it). Else, in the order of the tries (at most RECHECK_TRIES per head, one comment that the watchdog
 edits, as `redispatch` does, with the count and the time in its marker):
