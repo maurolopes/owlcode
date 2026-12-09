@@ -612,13 +612,13 @@ What keeps an agent from merging its own work, or from changing the rules that w
   `.github/workflows/`, and that refusal is on purpose: a workflow could report the check `verdict`. The reviewer's app has read and write access to pull requests and
   checks, and read access to code, actions, commit statuses and metadata: it cannot push. Its token in the review job
   reads the checks only (the model writes no check). The implementer app's Client ID and key are also in GitHub Actions
-  (the variable `IMPLEMENTER_APP_CLIENT_ID`, the secret `IMPLEMENTER_APP_PRIVATE_KEY`), and only six steps that
+  (the variable `IMPLEMENTER_APP_CLIENT_ID`, the secret `IMPLEMENTER_APP_PRIVATE_KEY`), and only seven steps that
   run main's code name the key (tests/test_ci.py `KEY_STEPS`): one in the review workflow's `report`, which turns on
   auto-merge with it (GitHub merges as the account that turned auto-merge on, and a merge by GitHub Actions' token starts no
   workflow); the workflow `branch-update`'s job `update`, which asks GitHub to merge main into a branch; the workflow
   `gates-failed`'s job `failed`, which comments on an approved pull request whose gates did not pass, turns off its auto-merge, and reads the pull
   requests and their checks, with no contents permission; the workflow `attribution`; the workflow `apply-workflow-patch`'s job `apply`, which marks the pull request ready after it applies a patch (pull requests write: a mark by GitHub Actions' token starts no review); and the workflow `verdict-rerun`'s job `rerun`, which turns on auto-merge after the
-  owner's passed rerun of the gates on an approved head. GitHub, not the app, writes that merge, so
+  owner's passed rerun of the gates on an approved head; and the review watchdog's job `watch`, whose merge try (below) runs `gh pr merge` with it. GitHub, not the app, writes that merge, so
   an update that brings in a workflow change is accepted (measured 2026-10-28). GitHub Actions' own token cannot
   approve a pull request (the repository setting is off). It does rerun failed jobs: the workflow `gates-retry` (the owner's call,
   2026-11-08) reruns the failed jobs of a `gates` run with that token (`actions: write`, no app key), only from main's copy and its
@@ -702,6 +702,14 @@ What keeps an agent from merging its own work, or from changing the rules that w
   and began less than 30 minutes ago is no miss (a rerun is not cancelled). At most two tries per head, 30
   minutes apart, with one comment that the watchdog edits; the third miss gives one comment for the owner and no more
   tries. It merges no main into the pull request and adds no commit (the rules of an approve).
+  The pass "Auto-merge that did not fire" (OWL-180) covers the other cause: on 2026-12-09 an approved pull request with
+  auto-merge on, whose required checks all passed, stayed open for an hour until the owner merged it by hand. A pull request that is not a
+  draft, has neither `escalated` nor `decide`, whose head has a passed check `verdict` and auto-merge on, whose required checks all
+  passed and that is not merged 30 minutes after the latest of these times gets one line in the log (its number, its head, its
+  `mergeStateStatus`). In a state in which gh merges at once (CLEAN, UNSTABLE, HAS_HOOKS) the implementer app's token runs `gh pr merge --auto --merge` again,
+  and a comment records the try; in any other state (BLOCKED, BEHIND, DIRTY, UNKNOWN), or 15 minutes after a try that left the pull
+  request open, one comment for the owner with the state, and no more. A refusal that `review_report.py` RETRY lists is tried again at
+  the next pass. A pull request that changes a workflow file is left out (gh cannot merge it as the app). The pass adds no label and no commit.
 - **No agent attribution line** (AGENTS.md "Rules"). A commit with one is refused: by the commit-msg hook
   before the push, and by the gates' job `changes`, which fails `python` and `web`, since a pushed commit cannot change. In the loop's own repository (owlcode) that job's step runs `.github/gates-attribution.sh`, which a product does not copy: there the job turns red and fails `python` in its first step (a gate job never skips as a whole), and the ruleset holds the red gate.
   A pull request's text with one is cleaned: the workflow `attribution` runs at the opening and at each edit (a push keeps the text), reads the text again

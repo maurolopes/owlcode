@@ -12,7 +12,9 @@
 # its verdict but whose job `report` failed (no completed check `verdict`) gets the failed jobs of its run run again, once
 # per head, with GitHub Actions' token, or a comment for the owner. It starts on the schedule and on the end of each run of
 # `gates` and of `Claude Code Review` (OWL-133: GitHub ran the schedule 2.7 times a day): the script's waits stay: a pass that
-# comes early sleeps until the wait of a head that waits, then makes one more pass (OWL-148).
+# comes early sleeps until the wait of a head that waits, then makes one more pass (OWL-148). An approved pull request with
+# auto-merge on whose required checks all passed but that stays open for 30 minutes gets `gh pr merge --auto --merge` again,
+# with the implementer app's token (a merge by GitHub Actions' token starts no workflow), or a comment for the owner (OWL-180).
 name: review-watchdog
 
 on:
@@ -45,6 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}  # main's code only: this job holds the implementer app's token
           sparse-checkout: .github/review_watchdog.py
           sparse-checkout-cone-mode: false
       - name: The reviewer app's token, for the comments
@@ -64,9 +67,25 @@ jobs:
           SLUG: ${{ steps.token.outputs.app-slug }}
         run: echo "REVIEWER=${SLUG}[bot]" >> "$GITHUB_ENV"
 
+      # GitHub merges as the account that turned auto-merge on, and a merge by GitHub Actions' token starts no workflow: the
+      # merge try of the pass "Auto-merge that did not fire" (review_watchdog.py) runs with the implementer app's token, as the
+      # review's `report` does. Without the app, or when its token fails, the pass only comments for the owner.
+      - name: The implementer app's token, which merges a pull request whose auto-merge did not fire
+        id: merger
+        if: vars.IMPLEMENTER_APP_CLIENT_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1  # v3.2.0
+        with:
+          client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-checks: read
+
       - name: Start a lost review again, or say what the pull request waits for
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MERGER: ${{ steps.merger.outputs.token }}
           DISPATCH: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}
           MAIN: ${{ github.event.repository.default_branch }}

@@ -1126,3 +1126,217 @@ def test_a_rerun_in_progress_of_a_red_gate_is_not_cancelled_whatever_its_age():
     assert recheck(gated(7, rollup=rerun), runs={GATES: [old]}) == []
     plain = [leak, run_of("python", "IN_PROGRESS", None, 11)]
     assert [a["action"] for a in recheck(gated(7, rollup=plain), runs={GATES: [old]})] == ["recheck"], "no red run before it"
+
+
+# --- Auto-merge that did not fire (OWL-180): an approved pull request whose required checks all passed, not merged ---
+def stuck(number: int = 7, *, state: str = "CLEAN", at: str = OLD, last: str | None = None, passed: tuple[str, ...] = ("python", "leak", "verdict"),
+          **kwargs: object) -> dict:
+    """The pull request of OWL-180's "Why": its check `verdict` passed and auto-merge went on at `at`, and each check of
+    `passed` passed (the last of them at `last`, else `at`)."""
+    contexts = [{"databaseId": n, "name": name, "status": "COMPLETED", "conclusion": "SUCCESS", "completedAt": at}
+                for n, name in enumerate(passed, 1)]
+    if last and contexts:
+        contexts[-1]["completedAt"] = last
+    return gated(number, rollup=contexts, blocked=at, state=state, **kwargs)  # type: ignore[arg-type]
+
+
+def merge(*pulls: dict, workflow: bool = False, merger: bool = True, now: datetime = NOW) -> list[dict]:
+    return watchdog.merge_actions(pulls, REQUIRED, {int(p["number"]): workflow for p in pulls}, now, BOT, merger)
+
+
+def merge_names(*pulls: dict, **kwargs: object) -> list[tuple[int, str]]:
+    return [(a["pr"], a["action"]) for a in merge(*pulls, **kwargs)]  # type: ignore[arg-type]
+
+
+def test_the_constants_of_the_merge_try_are_the_ones_of_the_review_report():
+    """The watchdog's checkout holds this one script, so it cannot import `review_report.py`: a test keeps the copies equal."""
+    spec = importlib.util.spec_from_file_location("github_review_report", REAL_REPO / ".github" / "review_report.py")
+    assert spec and spec.loader
+    report = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(report)
+    assert watchdog.MERGES_AT_ONCE == report.MERGES_AT_ONCE
+    assert watchdog.MERGE_RETRY.pattern == report.RETRY.pattern and watchdog.MERGE_RETRY.flags == report.RETRY.flags
+    assert watchdog.STUCK_WAIT == timedelta(minutes=30)
+
+
+def test_an_approved_pull_request_whose_checks_all_passed_gets_the_merge_try_after_30_minutes_and_not_before():
+    """2026-12-09: every required check passed at 10:11:42, auto-merge was on, and the pull request stayed open for an hour."""
+    [action] = merge(stuck(7))
+    assert (action["pr"], action["action"], action["state"]) == (7, "merge-try", "CLEAN")
+    assert action["marker"] == watchdog.MARKER.format(action="merge-try", head=f"{7:040d}")
+    assert merge_names(stuck(7, at="2026-11-05T11:31:00Z")) == [], "the verdict and auto-merge are 29 minutes old"
+    assert merge_names(stuck(7, at="2026-11-05T11:30:00Z")) == [(7, "merge-try")], "30 minutes"
+    assert merge_names(stuck(7, last="2026-11-05T11:31:00Z")) == [], "the last required check is 29 minutes old"
+    assert merge_names(stuck(7, last="2026-11-05T11:30:00Z")) == [(7, "merge-try")]
+    later = stuck(7, at="2026-11-05T11:35:00Z")
+    assert merge_names(later) == [] and merge_names(later, now=NOW + timedelta(minutes=5)) == [(7, "merge-try")]
+
+
+def test_each_state_in_which_gh_merges_at_once_gets_the_try_and_any_other_state_the_comment():
+    for state in ("CLEAN", "UNSTABLE", "HAS_HOOKS"):
+        assert merge_names(stuck(7, state=state)) == [(7, "merge-try")], state
+    for state in ("BLOCKED", "BEHIND", "DIRTY", "UNKNOWN"):
+        [action] = merge(stuck(7, state=state))
+        assert (action["action"], action["state"]) == ("merge-miss", state), state
+    assert merge(stuck(7, state="BLOCKED"))[0]["detail"] == "", "no try was made: nothing to say about one"
+
+
+def test_a_second_pass_on_the_same_head_gets_the_comment_and_no_second_try():
+    tried = said(7, "merge-try", when="2026-11-05T11:40:00Z")
+    assert merge_names(stuck(7, comments=(tried,))) == [(7, "merge-miss")], "15 minutes after the try"
+    assert "ran gh pr merge" in merge(stuck(7, comments=(tried,)))[0]["detail"]
+    assert merge_names(stuck(7, comments=(said(7, "merge-try", when="2026-11-05T11:46:00Z"),))) == [], "a young try may still merge"
+    both = (tried, said(7, "merge-miss"))
+    assert merge_names(stuck(7, comments=both)) == [], "one comment per head, and no more"
+    assert merge_names(stuck(7, comments=(said(7, "merge-try"), said(7, "merge-miss", login="someone")))) == [(7, "merge-miss")], \
+        "only the bot's marker counts"
+    other = said(7, "merge-try", head=f"{8:040d}")
+    assert merge_names(stuck(7, comments=(other,))) == [(7, "merge-try")], "a marker of another head is no try of this one"
+
+
+def test_a_comment_for_a_blocked_head_does_not_use_up_the_try_of_a_later_clean_state():
+    assert merge_names(stuck(7, state="CLEAN", comments=(said(7, "merge-miss"),))) == [(7, "merge-try")]
+    assert merge_names(stuck(7, state="BLOCKED", comments=(said(7, "merge-miss"),))) == []
+
+
+def test_without_the_implementer_apps_token_the_pass_comments_and_tries_no_merge():
+    [action] = merge(stuck(7), merger=False)
+    assert action["action"] == "merge-miss" and "no implementer app token" in action["detail"]
+
+
+def test_a_pull_request_that_is_no_candidate_gets_no_merge_try():
+    """Each case misses one condition of the issue's list: a missing or red required check, a draft, `escalated`, `decide`,
+    auto-merge off, no passed verdict, and a head that the rollup does not belong to."""
+    red = stuck(7)
+    red["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0]["conclusion"] = "FAILURE"
+    waiting = stuck(7)
+    waiting["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0] |= {"status": "IN_PROGRESS", "conclusion": None}
+    newer = stuck(7)
+    newer["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"].append(
+        {"databaseId": 50, "name": "python", "status": "IN_PROGRESS", "conclusion": None})
+    cancelled = stuck(7)
+    cancelled["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0]["conclusion"] = "CANCELLED"
+    elsewhere = stuck(7)
+    elsewhere["commits"]["nodes"][0]["commit"]["oid"] = f"{99:040d}"
+    for name, case in (("a missing check", stuck(7, passed=("leak", "verdict"))), ("a red check", red), ("a check not done", waiting),
+                       ("a newer run that waits", newer), ("a cancelled check", cancelled), ("a draft", stuck(7, draft=True)),
+                       ("escalated", stuck(7, labels=("escalated",))), ("decide", stuck(7, labels=("decide",))),
+                       ("auto-merge off", stuck(7, auto=False)), ("no verdict", stuck(7, verdict=False)),
+                       ("another head's rollup", elsewhere)):
+        assert merge_names(case) == [], name
+    assert merge_names(stuck(7, labels=("workflow",))) == [(7, "merge-try")], "an Area label is no reason to wait"
+    assert watchdog.merge_actions((stuck(7),), set(), {7: False}, NOW, BOT, True) == [], "no required check is known"
+
+
+def test_a_check_with_no_time_leaves_the_pull_request_for_the_next_pass():
+    pull_ = stuck(7)
+    del pull_["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][1]["completedAt"]
+    assert merge_names(pull_) == []
+
+
+def test_a_commit_status_in_success_counts_as_a_passed_check():
+    status = stuck(7, passed=("python", "verdict"))
+    status["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"].append(
+        {"context": "leak", "state": "SUCCESS", "createdAt": OLD})
+    assert merge_names(status) == [(7, "merge-try")]
+    status["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][-1]["state"] = "PENDING"
+    assert merge_names(status) == []
+
+
+def test_a_pull_request_that_changes_a_workflow_file_or_whose_files_were_not_read_gets_nothing():
+    assert merge_names(stuck(7), workflow=True) == []
+    assert watchdog.merge_actions((stuck(7),), REQUIRED, {}, NOW, BOT, True) == [], "its read failed: the next pass decides"
+
+
+def merge_step(tmp_path: Path, *, more: list | None = None, files: str = "README.md\n", extra: dict[str, str] | None = None,
+               pulls: list[dict] | None = None, rules: str | None = None) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """The step with an approved pull request that every check passed on long ago (the step reads the real clock)."""
+    past = "2026-01-01T00:00:00Z"
+    gone = stuck(7, at=past)
+    gone["headRef"]["target"]["checkSuites"]["nodes"][0]["createdAt"] = past
+    required = rules if rules is not None else json.dumps(
+        [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": c} for c in sorted(REQUIRED)]}}])
+    return run_step(tmp_path, pulls if pulls is not None else [gone], more=[*(more or []), ("pulls/7/files", files, 0),
+                                                                             ("rules/branches/main", required, 0)],
+                    extra={"MERGER": "merger-token", **(extra or {})})
+
+
+def test_the_step_runs_the_merge_with_the_implementer_apps_token_then_comments_with_the_marker(tmp_path: Path):
+    done, calls = merge_step(tmp_path)
+    assert done.returncode == 0, done.stderr
+    merged = "pr merge 7 -R owner/repo --auto --merge"
+    comment = next(c for c in calls if c.startswith("pr comment 7"))
+    assert merged in calls and calls.index(merged) < calls.index(comment), "the try first: a refusal that is tried again writes no comment"
+    assert f"merge-try:{7:040d}" in comment and "merge state CLEAN" in comment and "ran gh pr merge --auto --merge" in comment
+    tokens = (tmp_path / "fake" / "tokens").read_text().splitlines()
+    assert f"merger-token {merged}" in tokens, "the implementer app's token: GitHub merges as that account, and the merge starts workflows"
+    assert "token api repos/owner/repo/pulls/7/files --paginate --jq .[] | .filename, (.previous_filename // empty)" in tokens
+    assert any(t.startswith("dispatch-token api repos/owner/repo/rules/branches/main") for t in tokens)
+    assert f"PR #7 ({7:040d}): approved, auto-merge on, every required check passed, not merged after 30 minutes; mergeStateStatus CLEAN" \
+        in done.stdout, "the log: the number, the head and the state"
+    assert not any("/labels" in c for c in calls), "no label"
+
+
+def test_a_refusal_that_a_new_try_fixes_writes_no_comment_and_any_other_refusal_counts_as_the_try(tmp_path: Path):
+    done, calls = merge_step(tmp_path / "retry", more=[("pr merge", 'GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)', 1)])
+    assert done.returncode == 0, done.stderr
+    assert any(c.startswith("pr merge 7") for c in calls) and not any(c.startswith("pr comment") for c in calls)
+    assert "the next pass tries again" in done.stdout
+    done, calls = merge_step(tmp_path / "other", more=[("pr merge", "Pull request is not mergeable: the merge commit cannot be cleanly created", 1)])
+    assert done.returncode == 0, done.stderr
+    [comment] = [c for c in calls if c.startswith("pr comment 7")]
+    assert f"merge-try:{7:040d}" in comment and "GitHub refused it" in comment and "not mergeable" in comment
+
+
+def test_the_step_comments_for_a_blocked_head_and_runs_no_merge(tmp_path: Path):
+    blocked = stuck(7, state="BLOCKED", at="2026-01-01T00:00:00Z")
+    done, calls = merge_step(tmp_path, pulls=[blocked])
+    assert done.returncode == 0, done.stderr
+    assert not any(c.startswith("pr merge") for c in calls)
+    [comment] = [c for c in calls if c.startswith("pr comment 7")]
+    assert f"merge-miss:{7:040d}" in comment and "merge state is BLOCKED" in comment
+    assert "mergeStateStatus BLOCKED" in done.stdout
+
+
+def test_the_step_without_the_implementer_apps_token_comments_and_runs_no_merge(tmp_path: Path):
+    done, calls = merge_step(tmp_path, extra={"MERGER": ""})
+    assert done.returncode == 0, done.stderr
+    assert not any(c.startswith("pr merge") for c in calls)
+    assert any(c.startswith("pr comment 7") and "no implementer app token" in c for c in calls)
+
+
+def test_the_step_leaves_a_workflow_file_a_failed_read_and_a_failed_ruleset_alone(tmp_path: Path):
+    for case, kwargs in (("workflow", {"files": ".github/workflows/gates.yml\nREADME.md\n"}),
+                         ("renamed", {"files": "docs/a.md\n.github/workflows/old.yml\n"}),
+                         ("files", {"more": [("pulls/7/files", "", 1)]}), ("rules", {"rules": "not json"})):
+        done, calls = merge_step(tmp_path / case, **kwargs)  # type: ignore[arg-type]
+        assert done.returncode == 0, (case, done.stderr)
+        assert not any(c.startswith(("pr merge", "pr comment")) for c in calls), case
+
+
+def test_a_pass_with_no_waiting_pull_request_reads_neither_the_rules_nor_the_files(tmp_path: Path):
+    done, calls = merge_step(tmp_path, pulls=[pull(7, verdict=True, conclusion="success"), stuck(8, at=OLD, auto=False)])
+    assert done.returncode == 0 and not any("rules/branches" in c or "/files" in c for c in calls)
+
+
+def test_the_workflow_gives_the_watch_step_the_implementer_apps_token_that_turns_on_auto_merge():
+    """The merge try needs the token of the account that turns on auto-merge: a merge by GitHub Actions' token starts no
+    workflow, and the reviewer app's token cannot write contents. The token step is the one of `report`'s `merger`, with
+    `continue-on-error` (no token: the pass only comments), and the watch step reads it as MERGER. No new trigger, no new
+    permission of the job: only this app token's own."""
+    job = yaml.safe_load(WATCHDOG.read_text())["jobs"]["watch"]
+    merger = next(s for s in job["steps"] if s.get("id") == "merger")
+    assert merger["uses"].startswith("actions/create-github-app-token@") and merger["continue-on-error"] is True
+    assert "IMPLEMENTER_APP_CLIENT_ID" in merger["if"], "a repository with no implementer app runs the pass without a token"
+    assert merger["with"]["client-id"] == "${{ vars.IMPLEMENTER_APP_CLIENT_ID }}"
+    assert merger["with"]["private-key"] == "${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}"
+    assert {k: v for k, v in merger["with"].items() if k.startswith("permission-")} == \
+        {"permission-contents": "write", "permission-pull-requests": "write", "permission-checks": "read"}
+    watch = next(s for s in job["steps"] if s.get("name") == STEP)
+    assert watch["env"]["MERGER"] == "${{ steps.merger.outputs.token }}"
+    assert watch["env"]["GH_TOKEN"] == "${{ steps.token.outputs.token }}", "the comments stay the reviewer app's"
+    assert next(s for s in job["steps"] if s.get("name") == GATES_STEP).get("env") == {"GH_TOKEN": "${{ github.token }}"}, \
+        "the gates step never sees the merge token"
+    # a `workflow_dispatch` on a branch checks out that branch: the job that holds the app's token must pin main's script
+    checkout = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+    assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}", "main's code only, also for a dispatch"
