@@ -19,7 +19,7 @@ approved pull requests. Products keep a pinned copy of the loop's files, and a c
    follow-up issues for other findings, and sends the issue to the owner after at most three rounds.
 8. Once the reviewer approves and required checks pass, GitHub merges the pull request automatically. A change to the
    workflows or to the guard's own files (`.github/CODEOWNERS`: the two lists, `verdict.py`, the reviewer's brief and its
-   schema) waits for the owner's review and merge. A change to the other files that check the agents' work (the scripts
+   schema) waits for the owner's label or merge. A change to the other files that check the agents' work (the scripts
    of `.github/`, the hooks, the guards: `.github/guarded`) merges on the approve when the reviewer's guard check says
    that it weakens no guard, and waits for the owner otherwise.
 

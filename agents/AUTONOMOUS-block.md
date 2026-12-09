@@ -91,7 +91,7 @@ model and the effort are the orchestrator's settings, never part of a rule.
   lines (the section "Rules"), never `--no-verify`.
 - **The guards.** A pull request that changes a file `.github/CODEOWNERS` names (the workflows, the two lists,
   `.github/verdict.py`, the reviewer's brief and its schema, and the product's production files that the repository
-  adds there) needs the owner's review: such a pull request waits for the owner's review and merge, or the owner's label
+  adds there) needs the owner's approval: such a pull request waits for the owner's merge, or the owner's label
   `owner-approved`, as for every Area. A guarded file (`.github/guarded`: the other scripts under `.github/`, the hooks,
   each skill's `SKILL.md`, the tools' settings, the lock files and the like; and this section of this file or a `## `
   heading, which `.github/verdict.py` `section_owned` finds) merges on the reviewer's approve when its guard check passes
