@@ -15,6 +15,10 @@ LIMIT = 20_000  # the common path stays under 20 kB (OWL-138 "Done when")
 
 # The old brief's sentences that the move changed on purpose, each with the reason.
 REWRITTEN = {
+    'Its pull request\'s latest verdict asks for changes, or a required check failed, or the branch update found a conflict with main (the workflow `branch-update`\'s comment on the pull request), and the pull request is still ready for review: go to "When a review asks for changes".':
+        'OWL-156: the resume does steps 3 and 4 first, after the claim at step 2',
+    "(Whoever starts the run checks the blockers: the orchestrator, or the owner's own start.)":
+        'OWL-156: shortened to keep the brief under 20 KB; the starter is the orchestrator or the owner',
     'An issue whose fix no session took within 5 minutes of the event (`claim_wait_seconds`) gets one new session from the orchestrator, which resumes the issue from its pull request (a fix round, "Before you change a file" step 4; the owner\'s call, 2026-11-16).':
         'OWL-156: the claim is step 2 of "Before you change a file" now',
     'Claim the round first: convert the pull request to draft (`gh pr ready N --undo`) before your first change, then write the run line on the issue ("Before you change a file", step 4).':

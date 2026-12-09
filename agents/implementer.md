@@ -9,7 +9,7 @@ here that names its heading in agents/implementer-cases.md ("cases" below): read
 1. Read the issue, its comments and its links (`python3 .github/linear.py list TEAM --key KEY`, with the key in the environment; in the
    owner's own account, through Linear's MCP server: agents/README.md "The record"). An issue in Todo is the owner's "implement": do not stop to
    propose a plan. An issue that the owner or the decider answered (back in Todo from Decide or Escalated, or with the
-   label `decided`): cases "After the owner's decision".
+   label `decided`): cases "After the owner's decision". An open "Decision": cases "An open Decision".
 2. Claim the issue. An issue in Todo of size L is more than one pull request: say so in a comment, leave it in Todo,
    and stop (the owner has the planner split it). An issue in Todo whose newest run line (the newest comment that starts
    with `Run:`) ends in `(start TOKEN)` and is less than 10 minutes old belongs to another run, unless TOKEN is your own:
@@ -21,12 +21,12 @@ here that names its heading in agents/implementer-cases.md ("cases" below): read
    - It carries `restart`: cases "A restart".
    - Its pull request's latest verdict asks for changes, or a required check failed, or the branch update found a
      conflict with main (the workflow `branch-update`'s comment on the pull request), and the pull request is still
-     ready for review: go to "When a review asks for changes". A pull request in draft means that another run is in its
+     ready for review: do steps 3 and 4, then go to "When a review asks for changes". A pull request in draft means that another run is in its
      fix round.
-   - It is a draft stack (a comment "Draft stack on KEY"): cases "A draft stack", its last paragraph.
+   - It is a draft stack (a comment "Draft stack on KEY"): do steps 3 and 4, then cases "A draft stack", its last paragraph.
    Otherwise another run holds it: stop. An issue that carries `hands-off` is never yours: stop. An issue with the
    Area `workflow` is yours like any other (the owner's call, 2026-11-16; step 6 for a workflow file).
-   (Whoever starts the run checks the blockers: the orchestrator, or the owner's own start.)
+   (The starter checks the blockers.)
    **The run line.** Every run writes one comment on the issue right after its claim, before its first change: `Run:
    MODEL, effort EFFORT`, with the model and the effort level as the harness reports them, and `unknown` for a value
    that the session cannot read. A run that the orchestrator started finds the orchestrator's
@@ -35,7 +35,7 @@ here that names its heading in agents/implementer-cases.md ("cases" below): read
    the orchestrator's line holds: cases "The run line".
 3. Read AGENTS.md, then DECISIONS.md where the issue touches it, then the files the issue names.
 4. When the issue goes against an entry of DECISIONS.md, or needs a choice the owner has not made, do not guess: ask
-   (below) and stop. An open "Decision": cases "An open Decision".
+   (below) and stop.
 5. Start the worktree with the issue's key in the branch name, in lower case (`mise run start abc-12-short-name`): Linear
    links the pull request to the issue by that key. An issue that has a branch already:
    cases "A branch that exists".
