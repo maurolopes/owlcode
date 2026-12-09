@@ -184,6 +184,27 @@ def test_a_reply_that_is_no_json_is_a_failed_read(monkeypatch: pytest.MonkeyPatc
     assert code == 1 and "could not be read" in out
 
 
+def test_a_jobs_reply_that_is_no_json_is_tried_again_until_the_timeout(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """R2-1: a jobs read with exit code 0 and no JSON is no traceback: it is tried again, as a failed read is."""
+    replies = iter(["<html>bad gateway</html>", json.dumps(jobs(python="success"))])
+
+    def gh(*args: str) -> Any:
+        if "/jobs" in args[1]:
+            return mirror.Result(0, next(replies, "<html>bad gateway</html>"))
+        return mirror.Result(0, json.dumps({"workflow_runs": [wf(5)]}))
+
+    monkeypatch.setattr(mirror, "gh", gh)
+    monkeypatch.setattr(mirror.time, "sleep", lambda seconds: None)
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr(mirror.time, "monotonic", lambda: float(next(clock)))
+    assert copy(capsys, timeout=600)[0] == 0, "the second read of the jobs is JSON and passes"
+    monkeypatch.setattr(mirror, "gh", lambda *args: mirror.Result(0, json.dumps({"workflow_runs": [wf(5)]}) if "/jobs" not in args[1] else "x"))
+    clock = iter(range(0, 1000, 10))
+    code, out = copy(capsys, timeout=60)
+    assert code == 1 and "jobs could not be read" in out
+
+
 def test_the_command_line_reads_the_repository_from_the_environment(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     seen: list[tuple[Any, ...]] = []
 
