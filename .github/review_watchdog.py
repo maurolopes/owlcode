@@ -579,7 +579,8 @@ def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str],
             continue
         if red_checks(pull) & set(workflows) & set(required):
             continue  # a red gate is the owner's to rerun: the label would run it again (`gates-failed` has the pull request)
-        latest = [newest_run(runs[head].get(workflows[check], ()), head) for check in missing]
+        # one run for each distinct workflow: checks of one workflow (`python` and `web`) share its run
+        latest = [newest_run(runs[head].get(file, ()), head) for file in list(dict.fromkeys(workflows[check] for check in missing))]
         if any(r is not None and young_run(r, now) for r in latest):
             continue  # a run in progress that began lately (a rerun, gates-retry): the label's run would cancel it
         count, last, comment = retries(pull, bot, head, RECHECK_FIND)
@@ -594,7 +595,7 @@ def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str],
         rerun = [int(r["id"]) for r in latest if r is not None and failed_first(r)] if all(latest) else []
         labels = {str(n.get("name")) for n in nodes(pull.get("labels"))}
         actions.append({**base, "action": "recheck", "marker": RECHECK_MARKER.format(head=head, count=count + 1, time=now.isoformat()),
-                        "try": count + 1, "comment": comment, "runs": rerun if len(rerun) == len(missing) else [],
+                        "try": count + 1, "comment": comment, "runs": rerun if len(rerun) == len(latest) else [],
                         "stale": RECHECK in labels})
     return actions
 

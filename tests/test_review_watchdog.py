@@ -849,6 +849,15 @@ def test_a_missing_check_whose_run_failed_in_attempt_1_is_rerun_and_gets_no_labe
     assert running["runs"] == [], "a run that never left the queue holds its group: the label starts a new one"
 
 
+def test_two_missing_checks_of_one_workflow_rerun_its_run_once():
+    """R1-1 of PR #97: `python` and `web` share gates.yml, so its failed run is one run to rerun, not two."""
+    workflows = watchdog.recheck_workflows({})
+    both = [{"name": "leak", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    heads = {f"{7:040d}": {GATES: [wf(5, conclusion="startup_failure")]}}
+    [action] = watchdog.recheck_actions([gated(7, rollup=both)], {"python", "web", "leak", "verdict"}, heads, NOW, BOT, workflows)
+    assert action["checks"] == ["python", "web"] and action["runs"] == [5]
+
+
 def test_a_run_in_progress_that_began_lately_is_not_cancelled_by_the_label():
     """R1-2 of PR #90: the owner's rerun, or gates-retry, is attempt 2 of a run created long ago, but it began a minute ago. The
     label's run would join its group and cancel it, so the pass waits RECHECK_WAIT from the run's start."""
