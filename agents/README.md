@@ -378,7 +378,7 @@ each round. You run nothing as the agents' user. With no command set, the review
 ## Review rounds
 
 Rounds are counted since the owner last answered the issue in Decide or Escalated (its move from there to Todo,
-Backlog, Approved or Canceled, or to In Progress when no request-changes came during the stay: `verdict.py answered`), or since the
+Backlog, Approved or Canceled, or to In Progress when no request-changes and no CONFLICT comment of the branch update came during the stay: `verdict.py answered`), or since the
 pull request was first reviewed: the reviewer's earlier verdicts on the pull request after that
 moment, plus one. So the owner's answer starts the count again: the next review is round 1, of the whole pull request,
 with the answer as part of the issue. The decider's move out of Decide starts the count again too, as the owner's answer
