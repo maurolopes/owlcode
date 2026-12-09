@@ -686,7 +686,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   auto-merge on blocked for about 5 hours: its check `python` came from a `workflow_dispatch` run, which a pull request does
   not count, a `leak` run stayed queued, and a failed run could not be rerun (OWL-164). So each pass also reads the pull
   requests that have a passed check `verdict` and auto-merge on, no `escalated` or `decide`, and that GitHub holds BLOCKED for 30 minutes or more.
-  For each required check of the ruleset (`python`, `leak`) that the pull request's own check rollup lacks or has not
+  For each required check of the ruleset (`leak`, `python` and each check of `GATES_CHECKS`) that the pull request's own check rollup lacks or has not
   done, it reruns the latest `pull_request` run of that check's workflow for the head when it failed in attempt 1, with
   GitHub Actions' token. When none can be rerun, or GitHub refuses, it puts the label `recheck` on the pull request with
   the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled`. Their jobs run in full for any label (a gate job never skips as a whole), in a
@@ -1110,7 +1110,7 @@ skipped required check.
    `GATES_SUITE_STEP` too; each shard uploads its report artifact under the same name in every attempt, with
    `overwrite: true`, so that `gh run rerun --failed` does not fail the upload with a 409 for an existing name, and the
    merge job reads the newest report of each shard, never the failed one of attempt 1; when a shard fails in a setup step only, the merge job fails in its suite step too
-   and `gates_retry.py` reruns the run anyway, judging it by the other failed jobs), `GATES_CHECKS` (the gates' checks, separated by spaces: `gates_failed.py` reads it), `GATES_WORKFLOW` (the gates' workflow file),
+   and `gates_retry.py` reruns the run anyway, judging it by the other failed jobs), `GATES_CHECKS` (the gates' checks, separated by spaces: `gates_failed.py` and the review watchdog read it), `GATES_WORKFLOW` (the gates' workflow file),
    `OWNER_LIMITS_FILE` (the owner's limits file), `OWNER_LIMITS`
    (the owner's keys, separated by spaces) and `OWNER_LIMIT_PREFIXES` (their prefixes).
 5. **A test pull request** that checks the reviewer's review posts, its check `verdict` satisfies the ruleset, and the Linear
