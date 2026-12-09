@@ -6,14 +6,11 @@ here that names its heading in agents/implementer-cases.md ("cases" below): read
 
 ## Before you change a file
 
-1. Read AGENTS.md, then DECISIONS.md where the issue touches it, then the files the issue names.
-2. Read the issue, its comments and its links (`python3 .github/linear.py list TEAM --key KEY`, with the key in the environment; in the
+1. Read the issue, its comments and its links (`python3 .github/linear.py list TEAM --key KEY`, with the key in the environment; in the
    owner's own account, through Linear's MCP server: agents/README.md "The record"). An issue in Todo is the owner's "implement": do not stop to
    propose a plan. An issue that the owner or the decider answered (back in Todo from Decide or Escalated, or with the
    label `decided`): cases "After the owner's decision".
-3. When the issue goes against an entry of DECISIONS.md, or needs a choice the owner has not made, do not guess: ask
-   (below) and stop. An open "Decision": cases "An open Decision".
-4. Claim the issue. An issue in Todo of size L is more than one pull request: say so in a comment, leave it in Todo,
+2. Claim the issue. An issue in Todo of size L is more than one pull request: say so in a comment, leave it in Todo,
    and stop (the owner has the planner split it). An issue in Todo whose newest run line (the newest comment that starts
    with `Run:`) ends in `(start TOKEN)` and is less than 10 minutes old belongs to another run, unless TOKEN is your own:
    stop, and write nothing on the issue. An orchestrator's start gives you its token in the start prompt
@@ -36,6 +33,9 @@ here that names its heading in agents/implementer-cases.md ("cases" below): read
    own run line on the issue already: write yours too, as the harness reports it, with no `(start ...)`: only
    the orchestrator's line of a start from Todo carries a token. When each run writes it, and what else
    the orchestrator's line holds: cases "The run line".
+3. Read AGENTS.md, then DECISIONS.md where the issue touches it, then the files the issue names.
+4. When the issue goes against an entry of DECISIONS.md, or needs a choice the owner has not made, do not guess: ask
+   (below) and stop. An open "Decision": cases "An open Decision".
 5. Start the worktree with the issue's key in the branch name, in lower case (`mise run start abc-12-short-name`): Linear
    links the pull request to the issue by that key. An issue that has a branch already:
    cases "A branch that exists".
@@ -192,7 +192,7 @@ Failed gates on an approved head that no change of yours would fix (a flaky chec
 cases "Failed gates on an approved head".
 
 Claim the round first: convert the pull request to draft (`gh pr ready N --undo`) before your first change, then write
-the run line on the issue ("Before you change a file", step 4). A pull request in draft tells a second run that the
+the run line on the issue ("Before you change a file", step 2). A pull request in draft tells a second run that the
 round is held.
 
 Read the verdict and the findings with these two commands (OWNER, REPO and N: the owner, the repository and the pull

@@ -11,7 +11,7 @@ the keys one after another, in their order, each as "With a key" says, to its en
 worktree, one branch, one pull request. A key that cannot start is skipped with its reason; go on with the next.
 
 The orchestrator starts a run with `/implement KEY start TOKEN`. The TOKEN is no part of the key: it is the run's own start
-token, which `agents/implementer.md` step 4 compares with the newest run line of the issue (`(start TOKEN)`). A run with
+token, which `agents/implementer.md` step 2 compares with the newest run line of the issue (`(start TOKEN)`). A run with
 that token owns its start. A run with no token, started by hand, treats such a line as another run's claim only while it
 is less than 10 minutes old.
 
@@ -49,9 +49,9 @@ owner can start one by hand with `/implement KEY`.
    section "Decision" and no answer goes back to Decide before a worktree, as implementer-cases.md "An open Decision"
    says: stop and say so. An issue with the Area
    `workflow` starts like any other (the owner's call, 2026-11-16). This is the owner's own start, so the blocker check is yours
-   (implementer.md step 4 leaves it to the start).
+   (implementer.md step 2 leaves it to the start).
 2. Read `agents/implementer.md` and follow it from "Before you change a file" to the end, with each heading of
-   `agents/implementer-cases.md` that it names when that case applies. Its step 4 claims the issue.
+   `agents/implementer-cases.md` that it names when that case applies. Its step 2 claims the issue.
    Its `.github/linear.py` commands name the actions: read the issue, move it to a state, remove a label, add one
    comment, create an issue, link two issues. Work in REPO's checkout: its worktree, its gates and its pull request.
 3. The owner watches this session, but the brief's rule holds: a question goes on the issue as one comment, and the

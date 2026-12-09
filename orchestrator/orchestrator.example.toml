@@ -26,10 +26,10 @@ distinct_areas = false  # true: one run per Area at a time. Off since the owner'
 claim_grace_seconds = 120   # a key started less than this ago is not started again: the run's claim may not be on Linear yet
 started_elsewhere_seconds = 600   # an issue in Todo whose newest run line carries the start token of another starter (another
                                   # developer's orchestrator) and is younger than this is not started: that start's session may
-                                  # not have claimed it yet. 600: a session claims about 20 s after its start, a slow
+                                  # not have claimed it yet. 600: a session claims about 15 s (median) after its start, a slow
                                   # one (a cold pane, a locked keychain) within minutes, and the other orchestrator tries its own
                                   # unclaimed start once more after its claim_grace_seconds; a dead start elsewhere costs this
-                                  # machine 10 minutes at most. agents/implementer.md step 4 names the same 10 minutes: change both
+                                  # machine 10 minutes at most. agents/implementer.md step 2 names the same 10 minutes: change both
 retry_wait_minutes = 3      # a turn that stopped on an API error gets one wake, "Retry", this long after the round saw the
                             # stop (the stop_patterns pairs below say which causes get no retry). The window after the
                             # retry is this long too: a stop in it pauses the profile of the stopped session (the whole loop when no cell runs

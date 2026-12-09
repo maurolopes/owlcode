@@ -2,7 +2,7 @@
 
 agents/implementer.md holds the common path of a run. Each heading below is a case that a run of size XS or S seldom
 meets, and implementer.md names it in one line where it applies: read a heading only when its case applies. A step of
-implementer.md names its section ("Before you change a file" step 4); a bare step number is one of the list in the same
+implementer.md names its section ("Before you change a file" step 2); a bare step number is one of the list in the same
 section. A quoted heading that this file does not hold is one of implementer.md ("While you work", "Asking the
 owner", "When a review asks for changes").
 
@@ -10,7 +10,7 @@ owner", "When a review asks for changes").
 
 An issue already In Progress that carries `restart` is yours: remove the label before anything else (`unlabel KEY
 restart`). That is your claim (when the command fails, another run removed it first: stop). Write the run line ("Before you change a file"
-step 4), then go on from that section's step 5, with the issue as it is now.
+step 2), then go on from that section's step 5, with the issue as it is now.
 
 The draft of a fix round's claim and the label `restart` meet here. A run that stops in its round leaves the draft: the owner
 then adds `restart`. The claim has a window (agents/README.md "Until an orchestrator exists"): a second run that
@@ -19,12 +19,12 @@ starts before the draft mark also resumes.
 ## The run line
 
 Every run writes one comment on the issue right after its claim, before its first change ("Before you change a file"
-step 4). That is each start: the move to In Progress, a `restart` claim, a fix round's claim
+step 2). That is each start: the move to In Progress, a `restart` claim, a fix round's claim
 ("When a review asks for changes"), a draft stack's claim or its resume ("A draft stack"). A fix round can run on
 another model than the first run, so each run writes its own line. The line records which settings ran each issue,
 for the comparison of agents/README.md "What to measure".
 
-The 10 minutes of "Before you change a file" step 4 are the orchestrator's `started_elsewhere_seconds`: change both together.
+The 10 minutes of "Before you change a file" step 2 are the orchestrator's `started_elsewhere_seconds`: change both together.
 
 The orchestrator's line names the local review's model and effort level too (`; review MODEL, effort EFFORT`), then the
 profile that ran the cell (`; profile NAME`), then the run's share of pytest workers (`; pytest workers N`): a
@@ -116,7 +116,7 @@ refuses a patch that holds a path outside `.github/workflows/`.
 A run that the start sends as a draft stack (agents/README.md "What can start now": the issue's only open blocker is in
 In Review, or in Approved with its pull request open) works ahead of that blocker's merge (also the new issue of a split pull request: "A split over 400 lines", whose text names the branch that holds its commits: start the worktree from that branch). In order:
 
-1. Claim the issue as "Before you change a file" step 4 says, write the run line (that step), and write one more comment on it: `Draft stack on KEY
+1. Claim the issue as "Before you change a file" step 2 says, write the run line (that step), and write one more comment on it: `Draft stack on KEY
    (branch BLOCKER-BRANCH)`. That comment is the mark that a later run reads ("The resume" below). A
    later run that resumes the stack writes its own run line. Start the worktree from the
    blocker's branch: `mise run start abc-12-short-name --from BLOCKER-BRANCH` (the blocker's pull request names its
@@ -281,7 +281,7 @@ rest (idle, or done on herdr). This holds for every session, also one that the o
 KEY`; the owner's call, 2026-11-16). The orchestrator wakes only a session that it started, so a session started by
 hand gets no message. An issue whose fix no session took within 5 minutes of the event (`claim_wait_seconds`) gets one
 new session from the orchestrator, which resumes the issue from its pull request (a fix round, "Before you change a
-file" step 4; the owner's call, 2026-11-16). When that session takes it neither within 5 minutes, the issue
+file" step 2; the owner's call, 2026-11-16). When that session takes it neither within 5 minutes, the issue
 goes to Escalated, and the owner moves it to Todo, so the orchestrator starts the run (agents/README.md "Until an
 orchestrator exists").
 
