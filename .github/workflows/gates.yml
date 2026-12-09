@@ -3,10 +3,15 @@
 # history) on each pull request and on each push to main. `python` is a required check of the ruleset `main`. GitHub counts
 # a skipped required check as passed, so a gate job never skips as a whole (OWL-30): `python` always runs, and on a
 # docs-only change its steps are skipped and the job passes. A failed `changes` fails `python` in its first step, so a
-# gate that did not run never stands as a pass. The workflow gates-failed.yml sends an approved head with a red gate back to
+# gate that did not run never stands as a pass. A label other than `recheck` runs no gate: the job `python` copies the result
+# of the head's last full run (.github/gates_mirror.py, OWL-176, OWL-177). The workflow gates-failed.yml sends an approved head with a red gate back to
 # an implementer. This file is this repository's own: a product that uses the loop has its own gates workflow, and
 # .workflow/loop-files.txt leaves this file out.
 name: gates
+
+# The name of a label run (a label other than `recheck`) starts with the script's LABEL_RUN: that is how the script tells it
+# from a full run.
+run-name: "${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck' && format('gates label run: {0}', github.event.label.name)) || github.event.pull_request.title || github.workflow }}"
 
 on:
   pull_request:
@@ -19,7 +24,7 @@ permissions:
   contents: read
 
 # A run for another label (the Area label at the opening, `escalated`) has a group of its own: it cancels no run of the head. Its
-# jobs run in full, since a gate job never skips as a whole. The label `recheck` shares the head's group, so it replaces a run
+# jobs run, since a gate job never skips as a whole, and the job `python` copies the last full result of the head. The label `recheck` shares the head's group, so it replaces a run
 # that never left the queue.
 concurrency:
   group: gates-${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') && format('label-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
@@ -30,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      needed: ${{ steps.plan.outputs.needed }}
+      needed: ${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') && 'mirror' || steps.plan.outputs.needed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -52,6 +57,9 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read  # the mirror step reads the runs and the jobs of this workflow
     env:
       MISE_DISABLE_TOOLS: node  # the agents' Node; no gate needs it
     steps:
@@ -60,6 +68,16 @@ jobs:
         env:
           RESULT: ${{ needs.changes.result }}
         run: echo "the job changes ended with $RESULT, so no gate ran" && exit 1
+      # a label other than `recheck`: main's copy of the script, never the branch's; no checkout and no mise
+      - name: Copy the result of the head's last full run
+        if: needs.changes.outputs.needed == 'mirror'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/.github/gates_mirror.py?ref=$DEFAULT_BRANCH" > "$RUNNER_TEMP/gates_mirror.py"
+          python3 "$RUNNER_TEMP/gates_mirror.py" python "$HEAD" gates.yml
       # the whole history: gitleaks scans every commit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: needs.changes.outputs.needed == 'python'
