@@ -338,6 +338,10 @@ def test_the_ready_step_holds_the_implementer_app_s_token_not_github_s():
     assert token["with"]["private-key"] == "${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}"
     assert token["with"]["permission-pull-requests"] == "write"
     assert token["with"]["permission-actions"] == "read", "the ready step reads the runs"
+    # OWL-172: a product's ready mark failed with "Resource not accessible by integration" for the three permissions above.
+    # Read is tried first, write only if a patch still fails with it; the cause is not measured yet (the owner's answer
+    # on the issue, 2026-12-09).
+    assert token["with"]["permission-contents"] == "read"
     assert job["timeout-minutes"] >= 8, "60 s for the push's runs, 100 s for each of two marks, and the other steps"
     assert "result.md.applied" in token["if"] and "result.md.applied" in ready["if"]
     assert job["steps"].index(ready) < len(job["steps"]) - 1, "the comment step comes after the ready step"
