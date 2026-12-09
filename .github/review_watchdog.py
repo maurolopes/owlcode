@@ -245,7 +245,7 @@ RECHECK_FIND = r"<!-- review-watchdog:recheck:{head}:(\d+):(\S+) -->"
 # auto-merge that did not fire (OWL-180): an approved head whose required checks all passed waits this long for GitHub's merge
 STUCK_WAIT = timedelta(minutes=30)
 MERGES_AT_ONCE = ("CLEAN", "UNSTABLE", "HAS_HOOKS")  # the states in which `gh pr merge --auto` merges at once (review_report.py)
-# gh's refusals that a new try can fix (review_report.py RETRY): the next pass tries again, and the try is not counted
+# gh's refusals that a new try can fix (review_report.py RETRY): the next pass tries again, and the refusal is counted per head (MERGE_RETRY_MARKER, MERGE_RETRY_TRIES)
 MERGE_RETRY = re.compile(r"Base branch was modified|is in (clean|unstable|has_hooks) status|status code: 50[234]|HTTP 50[234]",
                          re.IGNORECASE)
 # one comment per head, edited at each retried refusal: its marker holds the count and the time of the last one, as RECHECK_MARKER does
