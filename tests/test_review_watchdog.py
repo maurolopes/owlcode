@@ -1337,3 +1337,6 @@ def test_the_workflow_gives_the_watch_step_the_implementer_apps_token_that_turns
     assert watch["env"]["GH_TOKEN"] == "${{ steps.token.outputs.token }}", "the comments stay the reviewer app's"
     assert next(s for s in job["steps"] if s.get("name") == GATES_STEP).get("env") == {"GH_TOKEN": "${{ github.token }}"}, \
         "the gates step never sees the merge token"
+    # a `workflow_dispatch` on a branch checks out that branch: the job that holds the app's token must pin main's script
+    checkout = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+    assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}", "main's code only, also for a dispatch"
