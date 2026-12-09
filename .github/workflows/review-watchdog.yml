@@ -47,6 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}  # main's code only: this job holds the implementer app's token
           sparse-checkout: .github/review_watchdog.py
           sparse-checkout-cone-mode: false
       - name: The reviewer app's token, for the comments
