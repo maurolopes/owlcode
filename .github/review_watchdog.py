@@ -95,11 +95,11 @@ and no more starts. Without the jobs of the latest run (their read failed), the 
 
 Gates that never started. GitHub can fail a run at startup: conclusion `failure`, zero jobs. The workflow
 gates-retry reruns such a run, but on 2026-11-09 it failed at startup in the same second, and the pull request waited two
-hours. So each pass also takes the latest `gates` run of each open pull request's head: when it completed as a failure in
+hours. So each pass also takes the latest full `gates` run of each open pull request's head (a label run, titled with LABEL_RUN, never counts: it has jobs): when it completed as a failure in
 attempt 1, RETRY_WAIT or more ago (gates-retry had its turn), its id is printed. `rerun-gates` reads that run's jobs and
 reruns the whole run only when it has none: a run with a failed gate keeps its jobs and stays red. A rerun is attempt 2,
 so it happens once. Only a current head counts: the rerun of an outdated head would cancel the gates of the new one, which
-share its concurrency group. A run is left out when a newer `gates` run of the same pull request exists (a head pushed during a
+share its concurrency group. A run is left out when a newer full `gates` run of the same pull request exists (a head pushed during a
 sleep), and `watch` removes pulls.json before its second read, so a failed read leaves no old heads.
 
 A missing required check (OWL-164). A GitHub Actions outage (2026-12-07) left an approved pull request with auto-merge on
@@ -191,6 +191,7 @@ QUERY = """query($owner: String!, $name: String!) {
 
 WAIT = timedelta(minutes=15)
 REPORT_WAIT = timedelta(minutes=10)  # the job `report` ends within a few minutes of the review's verdict
+LABEL_RUN = "gates label run: "  # gates_mirror.py's LABEL_RUN (a test holds them equal): the title of a label run
 RETRY_WAIT = timedelta(minutes=5)  # gates-retry starts within a minute of the failure
 FAILED = {"failure", "startup_failure"}
 PASSED = {"success", "skipped"}  # the other jobs of a review run whose failed `report` alone may run again
@@ -454,7 +455,10 @@ def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[st
 def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime) -> list[int]:
     """The ids of the `gates` runs to check for a failure at startup ("Gates that never started" in the docstring)."""
     heads = {str(p.get("headRefOid")) for p in pulls if p.get("headRefOid")}
-    runs = [r for r in runs if r.get("event") == "pull_request" and r.get("conclusion") != "skipped"]  # a skipped run holds no check
+    # a skipped run holds no check; a label run (OWL-176) has jobs, so `rerun-gates` skips it, and its newer id would hide a
+    # full run that failed at startup: only full runs count here
+    runs = [r for r in runs if r.get("event") == "pull_request" and r.get("conclusion") != "skipped"
+            and not str(r.get("display_title") or "").startswith(LABEL_RUN)]
 
     def numbers(run: Mapping[str, Any]) -> set[int]:  # the run's own list: its display_title is the pull request's title
         return {int(p["number"]) for p in run.get("pull_requests") or [] if isinstance(p, Mapping) and "number" in p}
