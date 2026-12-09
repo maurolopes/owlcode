@@ -1064,3 +1064,38 @@ def test_gates_and_leak_start_on_a_label_and_their_jobs_always_run():
         assert gate in flow["jobs"], name
         for job_id, job in flow["jobs"].items():
             assert "labeled" not in str(job.get("if", "")) and "label" not in str(job.get("name", "")), (name, job_id)
+
+
+def test_a_skipped_run_of_another_label_is_no_newest_run():
+    """R1-4 of PR #90: a label's `pull_request` run that GitHub skipped is newer than the real run, and holds no check."""
+    head = f"{7:040d}"
+    pulls = (pull(7),)
+    assert stalled(pulls, gates_run(1, head), gates_run(2, head, conclusion="skipped")) == [1], "the real run that failed at startup"
+    assert stalled(pulls, gates_run(2, head, conclusion="skipped")) == []
+    real, skipped = wf(5), wf(6, conclusion="skipped")
+    assert watchdog.newest_run([real, skipped], f"{7:040d}") is real
+    [action] = recheck(gated(7), runs={GATES: [real, skipped]})
+    assert action["runs"] == [5], "the failed run is rerun: the skipped run did not hide it"
+
+
+def test_a_gate_that_the_gates_workflow_writes_beside_python_is_guarded_too():
+    """R2-1 of PR #90: a red `web` of `GATES_CHECKS` gets no label that would run it again."""
+    red = [{"databaseId": 10, "name": "web", "status": "COMPLETED", "conclusion": "FAILURE"}]
+    workflows = {**watchdog.RECHECK_WORKFLOWS, "web": GATES}
+    runs = {f"{7:040d}": {GATES: [], LEAK: []}}
+    required = REQUIRED | {"web"}
+    assert watchdog.recheck_actions([gated(7, rollup=red)], required, runs, NOW, BOT, workflows) == []
+    assert watchdog.recheck_actions([gated(7, rollup=red)], required, runs, NOW, BOT) != [], "a check that no workflow here writes"
+
+
+def test_a_rerun_in_progress_of_a_red_gate_is_not_cancelled_whatever_its_age():
+    """R2-2 of PR #90: the owner's rerun of a red `python` is neither red nor, once old, a young run."""
+    def run_of(name: str, status: str, conclusion: str | None, number: int) -> dict:
+        return {"databaseId": number, "name": name, "status": status, "conclusion": conclusion}
+
+    leak = run_of("leak", "COMPLETED", "SUCCESS", 9)
+    old = wf(5, status="in_progress", conclusion=None, started="2026-11-05T10:00:00Z")
+    rerun = [leak, run_of("python", "COMPLETED", "FAILURE", 10), run_of("python", "IN_PROGRESS", None, 11)]
+    assert recheck(gated(7, rollup=rerun), runs={GATES: [old]}) == []
+    plain = [leak, run_of("python", "IN_PROGRESS", None, 11)]
+    assert [a["action"] for a in recheck(gated(7, rollup=plain), runs={GATES: [old]})] == ["recheck"], "no red run before it"
