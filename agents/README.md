@@ -701,7 +701,8 @@ What keeps an agent from merging its own work, or from changing the rules that w
   agent can thus rerun a gate (`recheck` only); `gates-failed` turns off the auto-merge of an approved head whose gate failed, so only the owner's
   rerun merges it (the owner's call, 2026-12-08, OWL-164). An app's label
   starts workflows, GitHub Actions' token does not, and the review starts nothing for it. A check whose run is in progress
-  and began less than 30 minutes ago is no miss (a rerun is not cancelled). At most two tries per head, 30
+  and began less than 30 minutes ago, or whose run in progress is a rerun (attempt 2 or later) whatever its age, is no miss (a
+  rerun is not cancelled; a rerun stuck in the queue gets no label and no comment, and the owner sees it in the Actions tab). At most two tries per head, 30
   minutes apart, with one comment that the watchdog edits; the third miss gives one comment for the owner and no more
   tries. It merges no main into the pull request and adds no commit (the rules of an approve).
   The pass "Auto-merge that did not fire" (OWL-180) covers the other cause: on 2026-12-09 an approved pull request with
