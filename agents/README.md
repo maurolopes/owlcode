@@ -286,6 +286,7 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 |---|---|---|---|
 | Triage | Todo | The owner | The owner accepts the issue |
 | (new) | Todo | The implementer or the reviewer | It creates an issue that passes the fast lane's test, with the label `fast-lane` ("The fast lane") |
+| (new) | Backlog | The implementer | A `hands-off` issue whose sitting is later than the day after the deploy, with its trigger line (implementer-cases.md "A step that compares before and after") |
 | (new) | Decide | The agent that files it | The issue holds an open choice in its section "Decision" (`planner.md` "The issue", State; `linear.py create` files it there) |
 | Todo | Decide | The orchestrator, or the implementer of a start by hand | The issue's section "Decision" has no answer: one comment, and no run (orchestrator/README.md "An open choice gets no run") |
 | Todo | Canceled | The owner | The owner drops an issue before it starts, a fast-lane issue included |
@@ -509,7 +510,7 @@ These rules bound them at both ends.
 ## The fast lane
 
 An issue that an agent creates goes to Todo, with the label `fast-lane`, when all of these are true (the owner's call,
-2026-10-28; widened to any depth and any Area by the owner on 2026-11-09). Otherwise it goes to Triage.
+2026-10-28; widened to any depth and any Area by the owner on 2026-11-09). Otherwise it goes to Triage (a `hands-off` issue whose sitting is later than the day after the deploy goes to Backlog: implementer-cases.md "A step that compares before and after").
 
 1. It is a follow-up, at any depth, or work found on the way (`Found in KEY`), a task that must come first included.
 2. The issue the run works on does not carry `fast-lane`. So every fast-lane issue is one step from an issue the owner
@@ -700,7 +701,8 @@ What keeps an agent from merging its own work, or from changing the rules that w
   agent can thus rerun a gate (`recheck` only); `gates-failed` turns off the auto-merge of an approved head whose gate failed, so only the owner's
   rerun merges it (the owner's call, 2026-12-08, OWL-164). An app's label
   starts workflows, GitHub Actions' token does not, and the review starts nothing for it. A check whose run is in progress
-  and began less than 30 minutes ago is no miss (a rerun is not cancelled). At most two tries per head, 30
+  and began less than 30 minutes ago, or whose run in progress is a rerun (attempt 2 or later) whatever its age, is no miss (a
+  rerun is not cancelled; a rerun stuck in the queue gets no label and no comment, and the owner sees it in the Actions tab). At most two tries per head, 30
   minutes apart, with one comment that the watchdog edits; the third miss gives one comment for the owner and no more
   tries. It merges no main into the pull request and adds no commit (the rules of an approve).
   The pass "Auto-merge that did not fire" (OWL-180) covers the other cause: on 2026-12-09 an approved pull request with

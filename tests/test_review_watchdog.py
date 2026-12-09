@@ -1135,6 +1135,17 @@ def test_a_rerun_in_progress_of_a_red_gate_is_not_cancelled_whatever_its_age():
     assert [a["action"] for a in recheck(gated(7, rollup=plain), runs={GATES: [old]})] == ["recheck"], "no red run before it"
 
 
+def test_an_old_rerun_in_progress_of_a_missing_check_gets_no_label_even_when_the_rollup_lost_the_red_run():
+    """R1-1 of PR #106 (OWL-182): the rollup lists no red run, but the run is attempt 2: the label would cancel it."""
+    old = "2026-11-05T10:00:00Z"
+    assert watchdog.rerun_in_progress(wf(5, status="in_progress", conclusion=None, attempt=2, started=old))
+    assert recheck(gated(7), runs={GATES: [wf(5, status="queued", conclusion=None, attempt=2, started=old)]}) == []
+    [action] = recheck(gated(7), runs={GATES: [wf(5, status="queued", conclusion=None, attempt=1, started=old)]})
+    assert action["action"] == "recheck", "attempt 1 stuck in the queue still gets the label"
+    [done] = recheck(gated(7), runs={GATES: [wf(5, conclusion="cancelled", attempt=2)]})
+    assert done["action"] == "recheck", "a completed rerun is no rerun in progress"
+
+
 # --- Auto-merge that did not fire (OWL-180): an approved pull request whose required checks all passed, not merged ---
 def stuck(number: int = 7, *, state: str = "CLEAN", at: str = OLD, last: str | None = None, passed: tuple[str, ...] = ("python", "leak", "verdict"),
           **kwargs: object) -> dict:

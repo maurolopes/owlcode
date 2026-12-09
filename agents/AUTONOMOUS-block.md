@@ -23,7 +23,7 @@ model and the effort are the orchestrator's settings, never part of a rule.
   wait on the owner"). A run in Todo whose section "Decision" has no answer moves the issue back to Decide and stops.
 - **The fast lane.** An issue an agent creates (work found on the way, or the reviewer's follow-up at any depth) goes to
   Todo with the label `fast-lane` when it passes the fast lane's test (agents/README.md "The fast lane", the owner's
-  call, 2026-10-28). Every other issue an agent creates goes to Triage, and only the owner moves an issue out of Triage.
+  call, 2026-10-28). Every other issue an agent creates goes to Triage, and only the owner moves an issue out of Triage. The exception: a `hands-off` issue whose sitting is later than the day after the deploy goes to Backlog (agents/implementer-cases.md "A step that compares before and after").
 - **Priority and size are set in Triage, then they are the owner's.** The agent that creates an issue sets both
   (agents/planner.md "The issue"); the owner checks them when the issue leaves Triage. A fast-lane issue is never in
   Triage: the fast lane's test (XS or S) is its check. After that no agent changes them: an agent that thinks one is

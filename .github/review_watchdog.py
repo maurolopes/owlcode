@@ -116,8 +116,9 @@ own check rollup lacks, or has not done (not completed, cancelled or stale), and
 writes (`leak`: `leak.yml`; `python` and each check of GATES_CHECKS, default `python web`: GATES_WORKFLOW, default `gates.yml`; a red check is no miss: `gates-failed` has it). A pull request that no
 check misses gets nothing, and so does one whose `leak`, `python` or another check of GATES_CHECKS ended red (the newest check run of that name: the
 label would run the red gate again, and a rerun is the owner's: agents/README.md "Review rounds"), and so does one whose gate check has a rerun in progress after a red
-run, whatever its age, and one whose missing check has a run in progress that began less than RECHECK_WAIT ago (a
-rerun by the owner or by `gates-retry`: the label's run would cancel it). A skipped run (all its jobs skipped) is no newest run: it holds no check. Else, in the order of the tries (at most RECHECK_TRIES per head, one comment that the watchdog
+run, whatever its age, and one whose missing check has a run in progress that began less than RECHECK_WAIT ago, or that is a rerun
+(`run_attempt` above 1), whatever its age (a rerun by the owner or by `gates-retry`: the label's run would cancel it; a rerun
+stuck in the queue gets no label and no comment, and the owner sees it in the Actions tab). A skipped run (all its jobs skipped) is no newest run: it holds no check. Else, in the order of the tries (at most RECHECK_TRIES per head, one comment that the watchdog
 edits, as `redispatch` does, with the count and the time in its marker):
 
 1. When the newest `pull_request` run of each missing check's workflow for the head failed in attempt 1 (`failure` or
@@ -633,6 +634,13 @@ def young_run(run: Mapping[str, Any], now: datetime) -> bool:
     return run.get("status") != DONE and began is not None and now - began < RECHECK_WAIT
 
 
+def rerun_in_progress(run: Mapping[str, Any]) -> bool:
+    """Whether a run is not completed and is a rerun (`run_attempt` above 1), whatever its age (OWL-182): the rollup may no longer
+    list the red run that it replaced, so `rerun_checks` cannot see it. The label's run would cancel it. A rerun that stays in
+    the queue gets nothing from the watchdog, no label and no comment: the owner sees it in the Actions tab."""
+    return run.get("status") != DONE and int(run.get("run_attempt") or 0) > 1
+
+
 def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str], runs: Mapping[str, Mapping[str, Iterable[Mapping[str, Any]]]],
                     now: datetime, bot: str, workflows: Mapping[str, str] = RECHECK_WORKFLOWS) -> list[dict[str, Any]]:
     """The `recheck` and `recheck-miss` actions ("A missing required check" in the docstring). `runs` maps a head to the runs
@@ -649,8 +657,8 @@ def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str],
             continue  # a red gate is the owner's to rerun, and a rerun of it that runs is not to cancel (`gates-failed` has the pull request)
         # one run for each distinct workflow: checks of one workflow (`python` and `web`) share its run
         latest = [newest_run(runs[head].get(file, ()), head) for file in list(dict.fromkeys(workflows[check] for check in missing))]
-        if any(r is not None and young_run(r, now) for r in latest):
-            continue  # a run in progress that began lately (a rerun, gates-retry): the label's run would cancel it
+        if any(r is not None and (young_run(r, now) or rerun_in_progress(r)) for r in latest):
+            continue  # a run in progress that began lately, or any rerun (attempt 2 or later: the owner's, gates-retry): the label's run would cancel it
         count, last, comment = retries(pull, bot, head, RECHECK_FIND)
         base = {"pr": number, "head": head, "run": 0, "try": 0, "comment": 0, "checks": missing, "runs": [], "stale": False}
         if count >= RECHECK_TRIES:
