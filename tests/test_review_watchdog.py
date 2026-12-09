@@ -819,6 +819,23 @@ def test_an_approved_head_blocked_with_python_only_from_a_dispatch_run_gets_the_
     assert action["comment"] == 0 and action["stale"] is False
 
 
+def test_each_check_of_gates_checks_has_the_gates_workflow_for_the_recheck_pass():
+    """OWL-174: a product's `web` job beside `python` in one gates workflow is rechecked, and a red `web` is red."""
+    assert watchdog.recheck_workflows({}) == {"python": GATES, "web": GATES, "leak": LEAK}
+    assert watchdog.recheck_workflows({"GATES_CHECKS": "unit lint", "GATES_WORKFLOW": "c.yml"}) == \
+        {"python": "c.yml", "unit": "c.yml", "lint": "c.yml", "leak": LEAK}
+    workflows = watchdog.recheck_workflows({})
+    required = {"python", "web", "leak", "verdict"}
+    queued = [{"name": "python", "status": "COMPLETED", "conclusion": "SUCCESS"}, {"name": "leak", "status": "COMPLETED", "conclusion": "SUCCESS"},
+              {"name": "web", "status": "QUEUED"}]
+    heads = {f"{7:040d}": {GATES: [wf(5, status="queued", conclusion=None)]}}
+    [action] = watchdog.recheck_actions([gated(7, rollup=queued)], required, heads, NOW, BOT, workflows)
+    assert action["action"] == "recheck" and action["checks"] == ["web"]
+    red = gated(7, rollup=[{"databaseId": 9, "name": "web", "status": "COMPLETED", "conclusion": "FAILURE"}])
+    assert watchdog.red_checks(red) & set(workflows) & required == {"web"}
+    assert watchdog.recheck_actions([red], required, heads, NOW, BOT, workflows) == [], "a red web: no label that runs it again"
+
+
 def test_a_missing_check_whose_run_failed_in_attempt_1_is_rerun_and_gets_no_label():
     [action] = recheck(gated(7), runs={GATES: [wf(5, conclusion="startup_failure"), wf(4, conclusion="success")]})
     assert action["runs"] == [5], "the newest pull_request run"
