@@ -142,8 +142,8 @@ holds one line with its number, its head and its `mergeStateStatus`. Then, once 
 
 1. In a state of MERGES_AT_ONCE (CLEAN, UNSTABLE, HAS_HOOKS), MERGER runs `gh pr merge --auto --merge` again: gh merges at once in
    these states (`review_report.py`). The comment that records the try (`merge-try`) comes after it. A refusal that MERGE_RETRY
-   lists (`review_report.py` RETRY) is counted in one comment per head, and the next pass tries again, up to MERGE_RETRY_TRIES (3)
-   times; after the third, or after any other refusal, the next pass writes the comment for the owner (`merge-miss`).
+   lists (`review_report.py` RETRY) is counted in one comment per head, and the next pass tries again: a head gets at most
+   MERGE_RETRY_TRIES (3) tries in all; after the third refusal, or after any other refusal, the next pass writes the comment for the owner (`merge-miss`).
 2. Else (BLOCKED, BEHIND, DIRTY, UNKNOWN), or when the head was tried already and is still open WAIT (15 minutes) after the try's
    comment, one comment for the owner (`merge-miss`) with the state, and no more. The same comment says that no token was there
    when MERGER is not set (the pass then tries no merge).
@@ -913,8 +913,8 @@ def recheck(env: Mapping[str, str], pr: str, action: Mapping[str, Any]) -> None:
 def merge_try(env: Mapping[str, str], action: Mapping[str, Any]) -> None:
     """The try of a `merge-try` action: the implementer app's token (MERGER) runs `gh pr merge --auto --merge` again, which merges
     at once in the states of MERGES_AT_ONCE. The comment comes after the try and holds the head's state, so a refusal that
-    MERGE_RETRY lists counts a retry in one comment per head (MERGE_RETRY_MARKER) and the next pass tries again, up to MERGE_RETRY_TRIES
-    times, then the next pass writes `merge-miss`; any other refusal counts as the try, and the next pass writes the
+    MERGE_RETRY lists counts a retry in one comment per head (MERGE_RETRY_MARKER) and the next pass tries again: a head gets at most
+    MERGE_RETRY_TRIES tries in all, then the next pass writes `merge-miss`; any other refusal counts as the try, and the next pass writes the
     comment for the owner (`merge-miss`)."""
     repo, pr, short = env["GITHUB_REPOSITORY"], str(action["pr"]), str(action["head"])[:7]
     done = gh("pr", "merge", pr, "-R", repo, "--auto", "--merge", token=env.get("MERGER", ""))
