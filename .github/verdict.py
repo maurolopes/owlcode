@@ -18,11 +18,12 @@
     python3 .github/verdict.py escalates REVIEWS --reviewer LOGIN [--since TIME]
         `true` when the reviewer's last verdict posted at TIME or later is a needs-decision (the reviewer moved the issue to
         Decide, so the pull request gets the label `decide`), else `false`
-    python3 .github/verdict.py answered STAYS REVIEWS --reviewer LOGIN
+    python3 .github/verdict.py answered STAYS REVIEWS --reviewer LOGIN [--comments COMMENTS --updater LOGIN]
         when the owner last answered the issue in Decide or Escalated (ISO 8601), or nothing. STAYS is `linear.py
         escalated`'s JSON. An exit to Todo, Backlog, Approved or Canceled is an answer. An exit to In Progress is an answer
         too (Linear merges the owner's move to Todo with the claim after it), unless the reviewer's last verdict while the
-        issue was in Decide or Escalated asks for changes: then the reviewer moved it, after a review that `carry` started
+        issue was in Decide or Escalated asks for changes: then the reviewer moved it, after a review that `carry` started.
+        It is no answer either when the updater LOGIN's CONFLICT comment in COMMENTS falls inside the stay: the branch update moved it
     python3 .github/verdict.py since REVIEWS COMMENTS --reviewer LOGIN --updater LOGIN [--since TIME] [--runs RUNS --owner LOGIN --pr N]
         the time the review rounds count from: TIME (the issue last left Decide or Escalated), or the latest comment in COMMENTS
         (the issue comments API's objects, one a line) that starts the count again, when it is later and the reviewer's

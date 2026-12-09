@@ -917,6 +917,12 @@ def test_answered_on_the_command_line(tmp_path):
         run = subprocess.run([sys.executable, "-I", script, "answered", str(tmp_path / stays), str(tmp_path / "reviews.jsonl"),
                               "--reviewer", BOT], capture_output=True, text=True, check=True)
         assert run.stdout.strip() == out
+    (tmp_path / "comments.jsonl").write_text(json.dumps({"user": {"login": "updater"}, "body": verdict.CONFLICT + " Its head is abc.",
+                                                         "created_at": "2026-10-25T09:00:00Z"}) + "\n")
+    run = subprocess.run([sys.executable, "-I", script, "answered", str(tmp_path / "stays.json"), str(tmp_path / "reviews.jsonl"),
+                          "--reviewer", BOT, "--comments", str(tmp_path / "comments.jsonl"), "--updater", "updater"],
+                         capture_output=True, text=True, check=True)
+    assert run.stdout.strip() == "", "the branch update's conflict comment during the stay: no answer"
 
 
 def test_a_merged_or_closed_pull_request_ends_the_moves_of_its_review(tmp_path):
