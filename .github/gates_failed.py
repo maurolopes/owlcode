@@ -144,7 +144,8 @@ def words(head: str) -> str:
 def comment(pull: Mapping[str, Any], bad: list[Mapping[str, Any]]) -> str:
     what = ", ".join(f"the check {run_['name']} ended with {str(run_.get('conclusion') or 'no result').lower()}" for run_ in bad)
     link = next((str(run_["detailsUrl"]) for run_ in bad if run_.get("detailsUrl")), "")
-    return (f"{words(pull['headRefOid'])} {what}{f' ({link})' if link else ''}. A gate that is skipped did not run. An implementer "
+    return (f"{words(pull['headRefOid'])} {what}{f' ({link})' if link else ''}. A gate that is skipped did not run. A run that is named "
+            "`gates label run: ...` only copies the head's newest full `gates` run: rerun that full run instead. An implementer "
             "fixes what made it fail and marks the pull request ready again: the review runs again as round 1 "
             '(agents/implementer.md "When a review asks for changes").')
 

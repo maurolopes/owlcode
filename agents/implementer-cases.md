@@ -356,7 +356,7 @@ main, so check main's copy, not your branch's: `git fetch -q origin main && git 
 origin/main:.github/workflows/verdict-rerun.yml`): when the
 gates failed on an approved head and no change of yours would fix them (a flaky check that your branch did not cause),
 do not push and do not mark the pull request ready. A run that failed only in a setup step, or that GitHub failed at startup with no
-job, or whose `web` job failed in the browser suite with no test failed after its retry, gets one rerun with no person (the workflow `gates-retry`; the review watchdog when `gates-retry` missed it); for any other failure the owner reruns the failed job (an app cannot). When the gates
+job, or whose `web` job failed in the browser suite with no test failed after its retry, gets one rerun with no person (the workflow `gates-retry`; the review watchdog when `gates-retry` missed it); for any other failure the owner reruns the failed job (an app cannot). A red label run only copies the head's newest full `gates` run (agents/README.md "Setting up a product"): the owner reruns that full run, because a rerun of the label run copies the same result and fails again. When the gates
 then pass on the same head, that workflow writes the check `verdict` from the approve, with no new review. First read the
 failed `gates` run of the head (`gh run list --branch BRANCH --workflow gates.yml --json databaseId,headSha,attempt,status,conclusion,updatedAt`,
 then match `headSha`; a completed run's `updatedAt` is its end time). When it ended less than 2 minutes ago, or its attempt 2 is queued or in progress, `gates-retry`'s

@@ -87,6 +87,14 @@ def read_runs(read: Result) -> list[Mapping[str, Any]] | None:
         return None
 
 
+def read_jobs(read: Result) -> Mapping[str, Any] | None:
+    """The reply of a read of the jobs endpoint, or None when the read failed or is no JSON."""
+    try:
+        return json.loads(read.out) if not read.code else None
+    except json.JSONDecodeError:
+        return None
+
+
 def mirror(repo: str, job: str, sha: str, workflow: str, timeout: float, appear: float, poll: float) -> int:
     """0 when the newest full run of the head passed in its job `job`, else 1 (the module's docstring)."""
     start = time.monotonic()
@@ -103,9 +111,9 @@ def mirror(repo: str, job: str, sha: str, workflow: str, timeout: float, appear:
             say(f"::error::no full run of {workflow} exists for the head {sha}")
             return 1
         if run is not None and run.get("status") == DONE:
-            jobs = gh("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
-            if not jobs.code:  # a failed read of the jobs is tried again too
-                why = job_result(json.loads(jobs.out), job)
+            jobs = read_jobs(gh("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100"))
+            if jobs is not None:  # a failed read of the jobs, or one that is no JSON, is tried again too
+                why = job_result(jobs, job)
                 if why:
                     say(f"::error::{why}: {run.get('html_url') or run['id']}")
                     return 1

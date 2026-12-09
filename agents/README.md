@@ -1036,6 +1036,9 @@ same way, each with its own name. The label `recheck` stays a full run. A new sc
 fetches from main merges before the workflow change (implementer-cases.md "A workflow patch"): the loop's own `gates.yml` gets
 the lines in a later issue, after the script is on main.
 
+A red label run only copies the head's newest full run, so a rerun of that label run fails again with no new test. To clear it,
+rerun the head's newest full `gates` run (the run that the script's message links); its rerun writes the head's newest checks of the gates, which GitHub reads. The red label run stays, but it is older.
+
 1. **Two GitHub Apps** under the owner's account, implementer and reviewer, with the permissions in "The guards",
    installed on the repository. An app's private key can mint a token for each repository that the app is installed on.
    So **a public repository gets its own app pair**, installed on that repository only: its keys then reach nothing
