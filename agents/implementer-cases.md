@@ -270,8 +270,8 @@ hands-off --label AREA --priority P --assignee me --related KEY` (`me` is the ow
 product"). It differs from work found on the way ("While you work") in four points: its first line is `From: KEY`,
 it carries `hands-off` beside its Area label, it is assigned to the owner, and it has no size (the owner's own work
 has no diff: agents/planner.md "The issue"). Like that work, it is in Triage with a priority. The pull request then
-goes to review and merges as usual; the owner does the live steps before the deploy, except those that "A step that
-compares before and after" below puts after it.
+goes to review and merges as usual; the owner does the live steps before the deploy.
+A step that compares before and after a deploy is the exception: "A step that compares before and after" below puts it after the deploy.
 
 Before you file, read the open `hands-off` issues of the same Area (`python3 .github/linear.py list TEAM`): the live
 steps of one deploy are one issue, also when several runs find them on one night. A step whose sitting is later (the
