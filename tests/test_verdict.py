@@ -917,6 +917,12 @@ def test_answered_on_the_command_line(tmp_path):
         run = subprocess.run([sys.executable, "-I", script, "answered", str(tmp_path / stays), str(tmp_path / "reviews.jsonl"),
                               "--reviewer", BOT], capture_output=True, text=True, check=True)
         assert run.stdout.strip() == out
+    (tmp_path / "comments.jsonl").write_text(json.dumps({"user": {"login": "updater"}, "body": verdict.CONFLICT + " Its head is abc.",
+                                                         "created_at": "2026-10-25T09:00:00Z"}) + "\n")
+    run = subprocess.run([sys.executable, "-I", script, "answered", str(tmp_path / "stays.json"), str(tmp_path / "reviews.jsonl"),
+                          "--reviewer", BOT, "--comments", str(tmp_path / "comments.jsonl"), "--updater", "updater"],
+                         capture_output=True, text=True, check=True)
+    assert run.stdout.strip() == "", "the branch update's conflict comment during the stay: no answer"
 
 
 def test_a_merged_or_closed_pull_request_ends_the_moves_of_its_review(tmp_path):
@@ -1048,3 +1054,14 @@ def test_guarded_reads_the_list_beside_codeowners_and_mains_agents_md(tmp_path):
     assert cli("guarded", json.dumps(outside) + "\n", owners, cwd=main) == []
     assert cli("guarded", json.dumps(outside) + "\n", owners, cwd=tmp_path) == [AGENTS], "no copy of main's AGENTS.md"
     assert cli("owned", text, owners, cwd=main) == [".github/verdict.py"], "with a list, AGENTS.md leaves `owned`"
+
+
+def test_answered_skips_the_branch_updates_move_after_its_conflict_comment():
+    """The branch update moves an issue from Escalated to In Progress for a conflict on a pull request that waited for the
+    owner. Its CONFLICT comment during the stay shows that move: it is no answer, so the rounds do not start again."""
+    stays = [stay("2026-11-10T20:00:00Z", "2026-11-10T22:00:00Z", "In Progress")]
+    conflict = {"user": {"login": "updater"}, "body": verdict.CONFLICT + " Its head is abc.", "created_at": "2026-11-10T21:59:00Z"}
+    assert verdict.answered(stays, [], BOT, [conflict], "updater") == ""
+    assert verdict.answered(stays, [], BOT, [dict(conflict, user={"login": "maurolopes"})], "updater") == "2026-11-10T22:00:00Z"
+    assert verdict.answered(stays, [], BOT, [dict(conflict, created_at="2026-11-10T19:00:00Z")], "updater") == "2026-11-10T22:00:00Z"
+    assert verdict.answered(stays, [], BOT) == "2026-11-10T22:00:00Z", "no comments: as before"

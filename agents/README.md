@@ -378,7 +378,7 @@ each round. You run nothing as the agents' user. With no command set, the review
 ## Review rounds
 
 Rounds are counted since the owner last answered the issue in Decide or Escalated (its move from there to Todo,
-Backlog, Approved or Canceled, or to In Progress when no request-changes came during the stay: `verdict.py answered`), or since the
+Backlog, Approved or Canceled, or to In Progress when no request-changes and no CONFLICT comment of the branch update came during the stay: `verdict.py answered`), or since the
 pull request was first reviewed: the reviewer's earlier verdicts on the pull request after that
 moment, plus one. So the owner's answer starts the count again: the next review is round 1, of the whole pull request,
 with the answer as part of the issue. The decider's move out of Decide starts the count again too, as the owner's answer
@@ -1001,6 +1001,8 @@ The Mac's tools (`orchestrator/`, `.workflow/agent_user.py`, `.workflow/approved
 and their tests) are not in the copy: the machine's commands run from the loop's checkout only, and a product's
 `mise.toml` needs no task for the `owlcode` commands (OWL-46, OWL-54: `bin/owlcode` is this repository's own).
 
+A test of the list skips only for a missing tool (`reason="no jq"`) or the system (`reason="platform: ..."`): a product's CI fails any
+other skip (OWL-171, OWL-173; the one exception is `tests/test_attribution.py`, whose skip fires only in the loop's own clone), and `tests/test_review_watchdog.py` reads the reasons of the copied tests.
 A product's Python tests load the plugin `.workflow/pytest_workers.py` (OWL-137): a run's pytest workers follow the machine's
 load, with the orchestrator's share (`pytest workers N` in the run line) as the floor. The product adds `pythonpath =
 [".workflow"]` to its `[tool.pytest.ini_options]` and one line to its `tests/conftest.py`: `pytest_plugins =

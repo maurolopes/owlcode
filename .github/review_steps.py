@@ -231,7 +231,8 @@ def facts() -> int:
     # when the owner last answered the issue in Decide or Escalated: an exit to In Progress that a request-changes did not cause is
     # an answer too, which Linear merged with the claim after it
     answered = main_script("verdict.py", "answered", str(HERE / "escalated.json"), str(HERE / "reviews.jsonl"),
-                           "--reviewer", reviewer, check=False)
+                           "--reviewer", reviewer, "--comments", str(HERE / "comments.jsonl"), "--updater", env("UPDATER"),
+                           check=False)
     left = text(answered) if answered.returncode == 0 else ""
     counted = main_script("verdict.py", "since", str(HERE / "reviews.jsonl"), str(HERE / "comments.jsonl"),
                           "--reviewer", reviewer, "--updater", env("UPDATER"), "--since", left,

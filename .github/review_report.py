@@ -498,8 +498,10 @@ def wait_text(pr: str, owned: list[str], waits: str) -> str:
         return f"The reviewer approved PR #{pr}. {guards} The owner adds the label owner-approved, or merges it.\n"
     files = "".join(f"- {path}\n" for path in owned)
     limits = env("OWNER_LIMITS_FILE") or "limits.toml"  # as verdict.py reads it
-    return (f"The reviewer approved PR #{pr}. It changes files that only the owner merges (.github/CODEOWNERS, an "
-            f"owner's key of {limits}, or AGENTS.md's section Autonomous runs):\n\n"
+    # with the list `guarded`, an owner's key of limits and AGENTS.md's section are guarded changes, not the owner's files
+    names = ".github/CODEOWNERS" if Path(".github/guarded").is_file() else (
+        f".github/CODEOWNERS, an owner's key of {limits}, or AGENTS.md's section Autonomous runs")
+    return (f"The reviewer approved PR #{pr}. It changes files that only the owner merges ({names}):\n\n"
             f"{files}\n" + (f"{guards}\n\n" if guards else "") +
             "Read the change and add the label owner-approved: the check verdict then passes and auto-merge goes on, and the "
             "issue goes to Done at the merge. Or move the issue to Todo with an answer, or to Canceled to drop it (and close "
