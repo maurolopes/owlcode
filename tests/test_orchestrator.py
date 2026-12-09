@@ -1564,6 +1564,10 @@ def test_a_claimed_start_whose_herdr_pane_rests_in_done_still_gets_the_todo_wake
     host.wakeable = True
     runner.live["ABC-635"] = orch.Started("s1", runner.clock(), "ABC-635")  # claimed: not in `unclaimed`; the host says alive
     host.spaces = [_space("ABC-635", "done")]
+    runner.last_start["ABC-635"] = runner.clock()  # within the grace of its start: no wake, no start
+    assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False) == []
+    assert host.starts == [] and host.wakes == []
+    runner.clock.now += runner.cfg.claim_grace_seconds
     assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False) == ["ABC-635: Todo again, woke its idle session"]
     assert host.starts == [] and len(host.wakes) == 1
 
