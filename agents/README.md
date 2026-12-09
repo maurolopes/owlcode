@@ -689,7 +689,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   For each required check of the ruleset (`leak`, `python` and each check of `GATES_CHECKS`) that the pull request's own check rollup lacks or has not
   done, it reruns the latest `pull_request` run of that check's workflow for the head when it failed in attempt 1, with
   GitHub Actions' token. When none can be rerun, or GitHub refuses, it puts the label `recheck` on the pull request with
-  the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled`. In a product's gates workflow (the loop's own `gates.yml` runs every label in full until OWL-177), only `recheck` starts a full run of the gates. A run for any other label (the Area
+  the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled`. In a product's gates workflow (the loop's own `gates.yml` does the same since OWL-177), only `recheck` starts a full run of the gates. A run for any other label (the Area
   label at the opening, `escalated`, `decide`, `owner-approved`, `apply-workflow-patch`) runs each gate job on GitHub's runner and
   copies the result of the head's last full run with `.github/gates_mirror.py`, in place of a full run on a paid runner (the owner's
   call, 2026-12-09, OWL-176: one pull request's head had three full runs, and each label added one). The job still always runs and
@@ -1033,8 +1033,8 @@ The script exits 0 only when the newest full run of the head has a job of the sa
 a failure, a cancel, a timeout, a skip, a run with no such job, or when no full run exists. It waits while that run is in
 progress. So the job always runs, and it fails or passes: a gate job never skips as a whole. A `web` job and the like copy the
 same way, each with its own name. The label `recheck` stays a full run. A new script that a `pull_request` run of the workflow
-fetches from main merges before the workflow change (implementer-cases.md "A workflow patch"): the loop's own `gates.yml` gets
-the lines in a later issue, after the script is on main.
+fetches from main merges before the workflow change (implementer-cases.md "A workflow patch"): the loop's own `gates.yml` got
+the lines in OWL-177, after the script was on main.
 
 A red label run only copies the head's newest full run, so a rerun of that label run fails again with no new test. To clear it,
 rerun the head's newest full `gates` run (the run that the script's message links); its rerun writes the head's newest checks of the gates, which GitHub reads. The red label run stays, but it is older.

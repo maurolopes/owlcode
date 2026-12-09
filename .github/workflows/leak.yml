@@ -13,7 +13,7 @@ on:
 permissions:
   contents: read
 
-# A run for another label has a group of its own and runs in full, as in gates.yml (OWL-164).
+# A run for another label has a group of its own and runs in full (OWL-164); gates.yml copies the last full result for it since OWL-177.
 concurrency:
   group: leak-${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') && format('label-{0}', github.run_id) || github.event.pull_request.number }}
   cancel-in-progress: true

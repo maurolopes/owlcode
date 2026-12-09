@@ -121,7 +121,7 @@ edits, as `redispatch` does, with the count and the time in its marker):
 2. Else, or when GitHub refused a rerun, the reviewer app's token puts the label `recheck` on the pull request and takes it
    off at once: `gates.yml` and `leak.yml` start on `pull_request` type `labeled`. A product's gates
    run in full for `recheck` only: a run for another label copies the head's last full result with `gates_mirror.py` (OWL-176;
-   the loop's own `gates.yml` runs every label in full until OWL-177), and a gate job never skips as a whole. So a label of an
+   the loop's own `gates.yml` does the same since OWL-177), and a gate job never skips as a whole. So a label of an
    agent can rerun a gate (`recheck`): `gates_failed.py` turns off the auto-merge of an
    approved head whose gate failed, and only the owner's rerun merges it (the owner's call, 2026-12-08). An app's label
    starts workflows where GitHub Actions' own token does not. The watchdog adds this label only (it never adds
