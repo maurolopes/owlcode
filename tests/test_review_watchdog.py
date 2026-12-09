@@ -1092,8 +1092,8 @@ def test_gates_and_leak_start_on_a_label_and_their_jobs_always_run():
             assert "labeled" not in str(job.get("if", "")) and "label" not in str(job.get("name", "")), (name, job_id)
 
 
-def test_a_skipped_run_of_another_label_is_no_newest_run():
-    """R1-4 of PR #90: a label's `pull_request` run that GitHub skipped is newer than the real run, and holds no check."""
+def test_a_skipped_run_is_no_newest_run():
+    """R1-4 of PR #90: a newer `pull_request` run whose jobs all skipped holds no check, and must not hide the real run."""
     head = f"{7:040d}"
     pulls = (pull(7),)
     assert stalled(pulls, gates_run(1, head), gates_run(2, head, conclusion="skipped")) == [1], "the real run that failed at startup"

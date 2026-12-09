@@ -113,7 +113,7 @@ writes (`leak`: `leak.yml`; `python` and each check of GATES_CHECKS, default `py
 check misses gets nothing, and so does one whose `leak`, `python` or another check of GATES_CHECKS ended red (the newest check run of that name: the
 label would run the red gate again, and a rerun is the owner's: agents/README.md "Review rounds"), and so does one whose gate check has a rerun in progress after a red
 run, whatever its age, and one whose missing check has a run in progress that began less than RECHECK_WAIT ago (a
-rerun by the owner or by `gates-retry`: the label's run would cancel it). A skipped run (the run of another label) is no newest run. Else, in the order of the tries (at most RECHECK_TRIES per head, one comment that the watchdog
+rerun by the owner or by `gates-retry`: the label's run would cancel it). A skipped run (all its jobs skipped) is no newest run: it holds no check. Else, in the order of the tries (at most RECHECK_TRIES per head, one comment that the watchdog
 edits, as `redispatch` does, with the count and the time in its marker):
 
 1. When the newest `pull_request` run of each missing check's workflow for the head failed in attempt 1 (`failure` or
@@ -452,7 +452,7 @@ def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[st
 def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime) -> list[int]:
     """The ids of the `gates` runs to check for a failure at startup ("Gates that never started" in the docstring)."""
     heads = {str(p.get("headRefOid")) for p in pulls if p.get("headRefOid")}
-    runs = [r for r in runs if r.get("event") == "pull_request" and r.get("conclusion") != "skipped"]  # a label's skipped run is no run
+    runs = [r for r in runs if r.get("event") == "pull_request" and r.get("conclusion") != "skipped"]  # a skipped run holds no check
 
     def numbers(run: Mapping[str, Any]) -> set[int]:  # the run's own list: its display_title is the pull request's title
         return {int(p["number"]) for p in run.get("pull_requests") or [] if isinstance(p, Mapping) and "number" in p}
@@ -577,8 +577,8 @@ def recheck_missing(pull: Mapping[str, Any], required: Iterable[str], workflows:
 
 
 def newest_run(runs: Iterable[Mapping[str, Any]], head: str) -> Mapping[str, Any] | None:
-    """The newest `pull_request` run of the head: the only event whose checks count for a pull request. A skipped run (the
-    run of another label) is left out: it holds no check, and the real run may be older."""
+    """The newest `pull_request` run of the head: the only event whose checks count for a pull request. A skipped run (all
+    its jobs skipped) is left out: it holds no check, and the real run may be older."""
     mine = [r for r in runs if r.get("event") == "pull_request" and r.get("head_sha") == head and r.get("conclusion") != "skipped"]
     return max(mine, key=lambda r: int(r.get("id") or 0)) if mine else None
 
