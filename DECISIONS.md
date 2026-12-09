@@ -136,6 +136,9 @@ say so and ask the owner first.
     start on any label (the review watchdog's `recheck`), and the run of an agent's label must not merge a head whose gate
     failed: only the owner's rerun does (the owner's call, 2026-12-08, OWL-164; a skip under another name failed on the
     measurement: GitHub reads a required check from the newest run of its workflow, so the skipped run hid the passed one).
+    A run for a label other than `recheck` copies the result of the head's last full run on GitHub's runner and starts no full run
+    (the owner's call, 2026-12-09, OWL-176: one head had three full runs on a paid runner); it passes only when that run
+    passed, so a label's cheap run never shows a red gate as green.
     The review job ends when the model ends.
   - **GitHub merges on the verdict** (2026-10-25, the owner's call: an approved pull request waited for the owner's
     click, and Linear is where the owner sees what waits). An approve turns on GitHub's auto-merge, and GitHub merges
