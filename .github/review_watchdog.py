@@ -95,11 +95,11 @@ and no more starts. Without the jobs of the latest run (their read failed), the 
 
 Gates that never started. GitHub can fail a run at startup: conclusion `failure`, zero jobs. The workflow
 gates-retry reruns such a run, but on 2026-11-09 it failed at startup in the same second, and the pull request waited two
-hours. So each pass also takes the latest `gates` run of each open pull request's head: when it completed as a failure in
+hours. So each pass also takes the latest full `gates` run of each open pull request's head (a label run, titled with LABEL_RUN, never counts: it has jobs): when it completed as a failure in
 attempt 1, RETRY_WAIT or more ago (gates-retry had its turn), its id is printed. `rerun-gates` reads that run's jobs and
 reruns the whole run only when it has none: a run with a failed gate keeps its jobs and stays red. A rerun is attempt 2,
 so it happens once. Only a current head counts: the rerun of an outdated head would cancel the gates of the new one, which
-share its concurrency group. A run is left out when a newer `gates` run of the same pull request exists (a head pushed during a
+share its concurrency group. A run is left out when a newer full `gates` run of the same pull request exists (a head pushed during a
 sleep), and `watch` removes pulls.json before its second read, so a failed read leaves no old heads.
 
 A missing required check (OWL-164). A GitHub Actions outage (2026-12-07) left an approved pull request with auto-merge on
