@@ -142,7 +142,8 @@ holds one line with its number, its head and its `mergeStateStatus`. Then, once 
 
 1. In a state of MERGES_AT_ONCE (CLEAN, UNSTABLE, HAS_HOOKS), MERGER runs `gh pr merge --auto --merge` again: gh merges at once in
    these states (`review_report.py`). The comment that records the try (`merge-try`) comes after it. A refusal that MERGE_RETRY
-   lists (`review_report.py` RETRY) writes no comment, so the next pass tries again; any other refusal counts as the try.
+   lists (`review_report.py` RETRY) is counted in one comment per head, and the next pass tries again: a head gets at most
+   MERGE_RETRY_TRIES (3) tries in all; after the third refusal, or after any other refusal, the next pass writes the comment for the owner (`merge-miss`).
 2. Else (BLOCKED, BEHIND, DIRTY, UNKNOWN), or when the head was tried already and is still open WAIT (15 minutes) after the try's
    comment, one comment for the owner (`merge-miss`) with the state, and no more. The same comment says that no token was there
    when MERGER is not set (the pass then tries no merge).
@@ -244,9 +245,13 @@ RECHECK_FIND = r"<!-- review-watchdog:recheck:{head}:(\d+):(\S+) -->"
 # auto-merge that did not fire (OWL-180): an approved head whose required checks all passed waits this long for GitHub's merge
 STUCK_WAIT = timedelta(minutes=30)
 MERGES_AT_ONCE = ("CLEAN", "UNSTABLE", "HAS_HOOKS")  # the states in which `gh pr merge --auto` merges at once (review_report.py)
-# gh's refusals that a new try can fix (review_report.py RETRY): the next pass tries again, and the try is not counted
+# gh's refusals that a new try can fix (review_report.py RETRY): the next pass tries again, and the refusal is counted per head (MERGE_RETRY_MARKER, MERGE_RETRY_TRIES)
 MERGE_RETRY = re.compile(r"Base branch was modified|is in (clean|unstable|has_hooks) status|status code: 50[234]|HTTP 50[234]",
                          re.IGNORECASE)
+# one comment per head, edited at each retried refusal: its marker holds the count and the time of the last one, as RECHECK_MARKER does
+MERGE_RETRY_MARKER = "<!-- review-watchdog:merge-retry:{head}:{count}:{time} -->"
+MERGE_RETRY_FIND = r"<!-- review-watchdog:merge-retry:{head}:(\d+):(\S+) -->"
+MERGE_RETRY_TRIES = 3  # retried refusals of one head before the comment for the owner (`merge-miss`)
 WORKFLOWS = ".github/workflows/"  # gh cannot merge a pull request that changes a file here as the implementer app
 
 
@@ -721,12 +726,16 @@ def merge_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str], w
         tried = marked(pull, bot, "merge-try", head)
         missed = marked(pull, bot, "merge-miss", head) is not None
         base = {"pr": number, "head": head, "state": state, "run": 0, "try": 0, "comment": 0, "checks": [], "detail": ""}
-        if tried is None and state in MERGES_AT_ONCE and merger:
-            actions.append({**base, "action": "merge-try", "marker": MARKER.format(action="merge-try", head=head)})
+        count, _, comment = retries(pull, bot, head, MERGE_RETRY_FIND)
+        if tried is None and state in MERGES_AT_ONCE and merger and count < MERGE_RETRY_TRIES:
+            actions.append({**base, "action": "merge-try", "marker": MARKER.format(action="merge-try", head=head),
+                            "retries": count, "retry_comment": comment})
         elif missed or (tried is not None and now - tried < WAIT):
             continue  # one comment per head; a try that is young may still merge
         else:
             detail = ("The review watchdog ran gh pr merge --auto --merge, and the pull request is still open. " if tried is not None
+                      else f"GitHub refused the watchdog's merge {count} times in a way that a new try can fix. "
+                      if count >= MERGE_RETRY_TRIES and merger
                       else "" if state not in MERGES_AT_ONCE
                       else "The review watchdog has no implementer app token, so it tried no merge. ")
             actions.append({**base, "action": "merge-miss", "detail": detail, "marker": MARKER.format(action="merge-miss", head=head)})
@@ -904,13 +913,24 @@ def recheck(env: Mapping[str, str], pr: str, action: Mapping[str, Any]) -> None:
 def merge_try(env: Mapping[str, str], action: Mapping[str, Any]) -> None:
     """The try of a `merge-try` action: the implementer app's token (MERGER) runs `gh pr merge --auto --merge` again, which merges
     at once in the states of MERGES_AT_ONCE. The comment comes after the try and holds the head's state, so a refusal that
-    MERGE_RETRY lists writes none and the next pass tries again; any other refusal counts as the try, and the next pass writes the
+    MERGE_RETRY lists counts a retry in one comment per head (MERGE_RETRY_MARKER) and the next pass tries again: a head gets at most
+    MERGE_RETRY_TRIES tries in all, then the next pass writes `merge-miss`; any other refusal counts as the try, and the next pass writes the
     comment for the owner (`merge-miss`)."""
     repo, pr, short = env["GITHUB_REPOSITORY"], str(action["pr"]), str(action["head"])[:7]
     done = gh("pr", "merge", pr, "-R", repo, "--auto", "--merge", token=env.get("MERGER", ""))
     answer = ((done.stdout or "") + (done.stderr or "")).strip()
     if done.returncode and MERGE_RETRY.search(answer):
-        say(f"::warning::PR #{pr} ({short}): GitHub refused the merge in a way that a new try can fix: the next pass tries again")
+        count = int(action.get("retries", 0)) + 1
+        say(f"::warning::PR #{pr} ({short}): GitHub refused the merge in a way that a new try can fix ({count} of "
+            f"{MERGE_RETRY_TRIES}): the next pass tries again")
+        note = (f"The review watchdog's merge of this head ({short}) was refused in a way that a new try can fix: try {count}. "
+                + MERGE_RETRY_MARKER.format(head=action["head"], count=count, time=datetime.now(UTC).isoformat()))
+        if action.get("retry_comment"):
+            written = gh("api", "-X", "PATCH", f"repos/{repo}/issues/comments/{action['retry_comment']}", "-f", f"body={note}")
+        else:
+            written = gh("pr", "comment", pr, "-R", repo, "--body", note)
+        if written.returncode:
+            say(f"::warning::PR #{pr}: the count of retried merges was not written: the next pass tries again with no limit")
         return
     reason = f' GitHub refused it: "{answer.splitlines()[-1][:200]}".' if done.returncode and answer else ""
     body = MERGE_TRY_TEXT.format(short=short, state=action.get("state", ""), answer=reason) + f" {action['marker']}"

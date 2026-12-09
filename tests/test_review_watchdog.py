@@ -1194,6 +1194,40 @@ def test_a_second_pass_on_the_same_head_gets_the_comment_and_no_second_try():
     assert merge_names(stuck(7, comments=(other,))) == [(7, "merge-try")], "a marker of another head is no try of this one"
 
 
+def retried(number: int, count: int, when: str = OLD) -> dict:
+    marker = watchdog.MERGE_RETRY_MARKER.format(head=f"{number:040d}", count=count, time=when)
+    return {"databaseId": 55, "author": {"login": BOT}, "body": f"Some words.\n{marker}", "createdAt": when}
+
+
+def test_a_head_whose_merge_was_refused_in_a_retried_way_three_times_gets_the_comment_for_the_owner():
+    """OWL-181: a retried refusal writes no `merge-try`, so a head that got one on every pass was tried with no limit."""
+    [action] = merge(stuck(7, comments=(retried(7, 2),)))
+    assert (action["action"], action["retries"], action["retry_comment"]) == ("merge-try", 2, 55)
+    [action] = merge(stuck(7, comments=(retried(7, 3),)))
+    assert action["action"] == "merge-miss" and "3 times" in action["detail"]
+    assert merge_names(stuck(7, comments=(retried(7, 3), said(7, "merge-miss")))) == [], "one comment per head"
+    assert merge_names(stuck(7, comments=(retried(8, 3),))) == [(7, "merge-try")], "the count of another head is no count of this one"
+
+
+def test_a_retried_refusal_writes_one_counting_comment_that_the_next_one_edits(monkeypatch):
+    calls: list[tuple[str, ...]] = []
+
+    def gh(*args: str, token: str = ""):
+        calls.append(args)
+        if args[0] == "pr" and args[1] == "merge":
+            return subprocess.CompletedProcess(args, 1, "", "Pull request is in clean status")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(watchdog, "gh", gh)
+    env = {"GITHUB_REPOSITORY": "acme/product", "MERGER": "t"}
+    head = f"{7:040d}"
+    watchdog.merge_try(env, {"pr": 7, "head": head, "state": "CLEAN", "marker": "m", "retries": 0, "retry_comment": 0})
+    assert calls[-1][:3] == ("pr", "comment", "7") and "merge-retry:" + head + ":1:" in calls[-1][-1]
+    watchdog.merge_try(env, {"pr": 7, "head": head, "state": "CLEAN", "marker": "m", "retries": 1, "retry_comment": 55})
+    assert calls[-1][:4] == ("api", "-X", "PATCH", "repos/acme/product/issues/comments/55") and ":2:" in calls[-1][-1]
+    assert not any("merge-try" in c[-1] for c in calls if c[0] == "pr" and c[1] == "comment"), "no `merge-try` comment"
+
+
 def test_a_comment_for_a_blocked_head_does_not_use_up_the_try_of_a_later_clean_state():
     assert merge_names(stuck(7, state="CLEAN", comments=(said(7, "merge-miss"),))) == [(7, "merge-try")]
     assert merge_names(stuck(7, state="BLOCKED", comments=(said(7, "merge-miss"),))) == []
@@ -1277,10 +1311,10 @@ def test_the_step_runs_the_merge_with_the_implementer_apps_token_then_comments_w
     assert not any("/labels" in c for c in calls), "no label"
 
 
-def test_a_refusal_that_a_new_try_fixes_writes_no_comment_and_any_other_refusal_counts_as_the_try(tmp_path: Path):
+def test_a_refusal_that_a_new_try_fixes_is_counted_and_not_a_merge_try_and_any_other_refusal_counts_as_the_try(tmp_path: Path):
     done, calls = merge_step(tmp_path / "retry", more=[("pr merge", 'GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)', 1)])
     assert done.returncode == 0, done.stderr
-    assert any(c.startswith("pr merge 7") for c in calls) and not any(c.startswith("pr comment") for c in calls)
+    assert any(c.startswith("pr merge 7") for c in calls) and not any(f"merge-try:{7:040d}" in c for c in calls)
     assert "the next pass tries again" in done.stdout
     done, calls = merge_step(tmp_path / "other", more=[("pr merge", "Pull request is not mergeable: the merge commit cannot be cleanly created", 1)])
     assert done.returncode == 0, done.stderr
