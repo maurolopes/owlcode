@@ -95,8 +95,21 @@ def test_the_gates_run_every_gate_on_githubs_runner_with_the_whole_history() -> 
     job = flow["jobs"]["python"]
     assert job["needs"] == "changes" and job["if"] == "${{ !cancelled() }}", "it runs also when `changes` failed, never skips"
     assert job["runs-on"] == "ubuntu-latest" and job["timeout-minutes"] <= 20
-    refuse, *work = job["steps"]
+    assert job["permissions"] == {"contents": "read", "actions": "read"}, "the mirror step reads the runs of the workflow"
+    refuse, mirror, *work = job["steps"]
     assert refuse["if"] == "needs.changes.result != 'success'" and refuse["run"].endswith("exit 1"), "a failed `changes` fails the gate"
+    assert mirror["if"] == "needs.changes.outputs.needed == 'mirror'" and "uses" not in mirror, "a label run: no checkout, no mise"
+    assert mirror["env"] == {"GH_TOKEN": "${{ github.token }}", "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+                             "HEAD": "${{ github.event.pull_request.head.sha }}"}
+    assert 'contents/.github/gates_mirror.py?ref=$DEFAULT_BRANCH' in mirror["run"], "main's copy of the script, never the branch's"
+    assert mirror["run"].rstrip().endswith('python3 "$RUNNER_TEMP/gates_mirror.py" python "$HEAD" gates.yml')
+    assert plan["outputs"]["needed"].startswith("${{ (github.event.action == 'labeled' && github.event.label.name != 'recheck') && 'mirror' ||")
+    mirror_spec = importlib.util.spec_from_file_location("gates_mirror", REPO / ".github" / "gates_mirror.py")
+    assert mirror_spec and mirror_spec.loader
+    gates_mirror = importlib.util.module_from_spec(mirror_spec)
+    mirror_spec.loader.exec_module(gates_mirror)
+    prefix = flow["run-name"].split("format('", 1)[1].split("{0}", 1)[0]
+    assert prefix == gates_mirror.LABEL_RUN, "the run-name's prefix is the script's LABEL_RUN"
     assert all(s["if"] == "needs.changes.outputs.needed == 'python'" for s in work), "a docs-only change skips the steps, not the job"
     checkout = work[0]
     assert checkout["uses"].startswith("actions/checkout@") and checkout["with"]["fetch-depth"] == 0
