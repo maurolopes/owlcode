@@ -149,7 +149,8 @@ lines).
   changes them (agents/README.md "The issue states").
 - **Take it when:** only for an issue that waits for a condition (the owner's call, 2026-11-01). The line `Take it when: …` comes right after the
   origin line ("First line" above), which stays first; with no origin line it is the first line. It holds a number or an event that a person can check ("the install has 200 accounts", "the hourly run takes
-  more than 1 minute", "3 real interview rounds were prepared"). "When friction shows" and "only if observed" are no
+  more than 1 minute", "3 real interview rounds were prepared", "7 days after the deploy that holds pull request #N": a
+  live step that compares a window before and after a deploy, implementer-cases.md "A live step"). "When friction shows" and "only if observed" are no
   trigger. An issue that waits for an open blocker names the blocker instead. When no measurable trigger exists, do not
   park the issue: ask the owner to give it a trigger or to cancel it. Canceled is for work that the owner will not do
   (obsolete, not needed, not worth it); a parked issue is not canceled.
