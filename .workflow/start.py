@@ -13,7 +13,7 @@ change to a tracked file; nobody runs it by hand. In order:
 4. with --carry, move the main checkout's uncommitted changes there (every tracked change, and the untracked PATHs named):
    a question that turned into an edit on main loses nothing; the main checkout is restored only after the move applied;
 5. install the dependencies there (`mise run start:deps`, the product's own task), then warm the web lint's caches in the
-   background (`mise run start:warm`: a cold ESLint takes about 50 s, a warm one 1 s, and the caches belong to the folder).
+   background (`mise run start:warm`: a cold ESLint takes about 11 s, a warm one 0.8 s, and the caches belong to the folder).
 
 The last line printed is the new worktree's path. Standard library only; git and gh do the work.
 """
