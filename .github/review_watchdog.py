@@ -111,7 +111,7 @@ of auto-merge. It reads the required checks of the default branch (the rules API
 own check rollup lacks, or has not done (not completed, cancelled or stale), and that a workflow of RECHECK_WORKFLOWS
 writes (`python`: `gates.yml`, `leak`: `leak.yml`; a red check is no miss: `gates-failed` has it). A pull request that no
 check misses gets nothing, and so does one whose `python`, `leak` or other gate check of GATES_CHECKS (default `python web`,
-all written by GATES_WORKFLOW) ended red (the newest check run of that name: the label would run the red gate again, and a
+written by GATES_WORKFLOW; the env list of `watch` holds it, optional) ended red (the newest check run of that name: the label would run the red gate again, and a
 rerun is the owner's: agents/README.md "Review rounds"), and so does one whose gate check has a rerun in progress after a red
 run, whatever its age, and one whose missing check has a run in progress that began less than RECHECK_WAIT ago (a rerun by the
 owner or by `gates-retry`: the label's run would cancel it). A skipped run (the run of another label) is no newest run. Else, in the order of the tries (at most RECHECK_TRIES per head, one comment that the watchdog
@@ -591,10 +591,11 @@ def young_run(run: Mapping[str, Any], now: datetime) -> bool:
 
 
 def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str], runs: Mapping[str, Mapping[str, Iterable[Mapping[str, Any]]]],
-                    now: datetime, bot: str, workflows: Mapping[str, str] = RECHECK_WORKFLOWS) -> list[dict[str, Any]]:
+                    now: datetime, bot: str, workflows: Mapping[str, str] = RECHECK_WORKFLOWS,
+                    gates: Iterable[str] = ()) -> list[dict[str, Any]]:
     """The `recheck` and `recheck-miss` actions ("A missing required check" in the docstring). `runs` maps a head to the runs
     of each workflow for it (the workflow's file to its runs API reply's list): a head with no entry is left for the next
-    pass. A `recheck` action holds the missing `checks` and the `runs` to rerun, which is empty when the label is to go on."""
+    pass. `gates` are the gate checks whose red or rerun stops the label, besides those of `workflows`. A `recheck` action holds the missing `checks` and the `runs` to rerun, which is empty when the label is to go on."""
     required = list(required)
     actions: list[dict[str, Any]] = []
     for pull in pulls:
@@ -602,7 +603,7 @@ def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str],
         missing = recheck_missing(pull, required, workflows, now)
         if not missing or head not in runs:
             continue
-        if (red_checks(pull) | rerun_checks(pull)) & set(workflows) & set(required):
+        if (red_checks(pull) | rerun_checks(pull)) & (set(workflows) | set(gates)) & set(required):
             continue  # a red gate is the owner's to rerun, and a rerun of it that runs is not to cancel (`gates-failed` has the pull request)
         latest = [newest_run(runs[head].get(workflows[check], ()), head) for check in missing]
         if any(r is not None and young_run(r, now) for r in latest):
@@ -798,14 +799,18 @@ def read_runs(repo: str, workflow: str, head: str, dispatch: str) -> list[dict[s
         return None
 
 
+def gate_checks(env: Mapping[str, str]) -> set[str]:
+    """The checks that GATES_WORKFLOW writes (GATES_CHECKS, as `gates_failed.py` reads it): a red one gets no label."""
+    return set((env.get("GATES_CHECKS") or "python web").split()) | set(RECHECK_WORKFLOWS)
+
+
 def recheck_pass(env: Mapping[str, str], pulls: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
     """The actions of "A missing required check": it reads the ruleset and the runs of each workflow only for a pull request
     that is eligible, so a repository with none costs no call. A read that fails leaves the pass for the next one."""
     if not any(recheck_eligible(p, now) for p in pulls):
         return []
     repo, dispatch = env["GITHUB_REPOSITORY"], env.get("DISPATCH", "")
-    gates = env.get("GATES_WORKFLOW") or RECHECK_WORKFLOWS["python"]
-    workflows = {**RECHECK_WORKFLOWS, **{c: gates for c in (env.get("GATES_CHECKS") or "python web").split()}, "python": gates}
+    workflows = {**RECHECK_WORKFLOWS, "python": env.get("GATES_WORKFLOW") or RECHECK_WORKFLOWS["python"]}
     rules = gh("api", f"repos/{repo}/rules/branches/{env['MAIN']}", token=dispatch)
     try:
         required = required_checks(json.loads(rules.stdout)) if not rules.returncode else None
@@ -820,7 +825,7 @@ def recheck_pass(env: Mapping[str, str], pulls: list[dict[str, Any]], now: datet
         found = {workflows[check]: read_runs(repo, workflows[check], head, dispatch) for check in checks}
         if checks and all(r is not None for r in found.values()):  # a head whose read failed waits for the next pass
             runs[head] = {name: r for name, r in found.items() if r is not None}
-    return recheck_actions(pulls, required, runs, now, env["REVIEWER"], workflows)
+    return recheck_actions(pulls, required, runs, now, env["REVIEWER"], workflows, gate_checks(env))
 
 
 def watch_pass(env: Mapping[str, str], now: datetime, folder: Path) -> tuple[int, timedelta | None]:

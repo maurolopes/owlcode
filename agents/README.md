@@ -1110,7 +1110,7 @@ skipped required check.
    `GATES_SUITE_STEP` too; each shard uploads its report artifact under the same name in every attempt, with
    `overwrite: true`, so that `gh run rerun --failed` does not fail the upload with a 409 for an existing name, and the
    merge job reads the newest report of each shard, never the failed one of attempt 1; when a shard fails in a setup step only, the merge job fails in its suite step too
-   and `gates_retry.py` reruns the run anyway, judging it by the other failed jobs), `GATES_CHECKS` (the gates' checks, separated by spaces: `gates_failed.py` reads it), `GATES_WORKFLOW` (the gates' workflow file),
+   and `gates_retry.py` reruns the run anyway, judging it by the other failed jobs), `GATES_CHECKS` (the gates' checks, separated by spaces: `gates_failed.py` and `review_watchdog.py` read it), `GATES_WORKFLOW` (the gates' workflow file),
    `OWNER_LIMITS_FILE` (the owner's limits file), `OWNER_LIMITS`
    (the owner's keys, separated by spaces) and `OWNER_LIMIT_PREFIXES` (their prefixes).
 5. **A test pull request** that checks the reviewer's review posts, its check `verdict` satisfies the ruleset, and the Linear
