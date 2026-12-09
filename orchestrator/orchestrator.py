@@ -4402,7 +4402,9 @@ class Runner:
 
         A start whose session the list shows at rest (`FINISHED`, an agent in error or closed) while its issue is still in Todo
         ended before its claim: its key leaves `recent` at once and the next start comes in this round, with no
-        `claim_grace_seconds` wait. A session that the list does not show as at rest keeps the wait. The tries of a key are the
+        `claim_grace_seconds` wait. A session that the list does not show as at rest keeps the wait. A key whose live session the list
+        shows at rest (`idle`, or `done` where `done_wakes_todo`) holds its slot only for `claim_grace_seconds` after its start, and then gets
+        the Todo wake in place of a start (OWL-185). The tries of a key are the
         starts on its issue since its last move to Todo (`start_count`), so a restart keeps them. After the second one
         the key is `unclaimed`: it gets one note on its issue with the last agent's error line and shows in the plan's `yours`.""" 
         lines: list[Event | Wait] = [] if dry else self.write_again(issues)
