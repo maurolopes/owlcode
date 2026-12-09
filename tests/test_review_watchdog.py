@@ -819,6 +819,23 @@ def test_an_approved_head_blocked_with_python_only_from_a_dispatch_run_gets_the_
     assert action["comment"] == 0 and action["stale"] is False
 
 
+def test_each_check_of_gates_checks_has_the_gates_workflow_for_the_recheck_pass():
+    """OWL-174: a product's `web` job beside `python` in one gates workflow is rechecked, and a red `web` is red."""
+    assert watchdog.recheck_workflows({}) == {"python": GATES, "web": GATES, "leak": LEAK}
+    assert watchdog.recheck_workflows({"GATES_CHECKS": "unit lint", "GATES_WORKFLOW": "c.yml"}) == \
+        {"python": "c.yml", "unit": "c.yml", "lint": "c.yml", "leak": LEAK}
+    workflows = watchdog.recheck_workflows({})
+    required = {"python", "web", "leak", "verdict"}
+    queued = [{"name": "python", "status": "COMPLETED", "conclusion": "SUCCESS"}, {"name": "leak", "status": "COMPLETED", "conclusion": "SUCCESS"},
+              {"name": "web", "status": "QUEUED"}]
+    heads = {f"{7:040d}": {GATES: [wf(5, status="queued", conclusion=None)]}}
+    [action] = watchdog.recheck_actions([gated(7, rollup=queued)], required, heads, NOW, BOT, workflows)
+    assert action["action"] == "recheck" and action["checks"] == ["web"]
+    red = gated(7, rollup=[{"databaseId": 9, "name": "web", "status": "COMPLETED", "conclusion": "FAILURE"}])
+    assert watchdog.red_checks(red) & set(workflows) & required == {"web"}
+    assert watchdog.recheck_actions([red], required, heads, NOW, BOT, workflows) == [], "a red web: no label that runs it again"
+
+
 def test_a_missing_check_whose_run_failed_in_attempt_1_is_rerun_and_gets_no_label():
     [action] = recheck(gated(7), runs={GATES: [wf(5, conclusion="startup_failure"), wf(4, conclusion="success")]})
     assert action["runs"] == [5], "the newest pull_request run"
@@ -830,6 +847,15 @@ def test_a_missing_check_whose_run_failed_in_attempt_1_is_rerun_and_gets_no_labe
     assert again["runs"] == [], "a rerun already failed: GitHub cannot rerun it, so the label"
     [running] = recheck(gated(7), runs={GATES: [wf(5, status="queued", conclusion=None)]})
     assert running["runs"] == [], "a run that never left the queue holds its group: the label starts a new one"
+
+
+def test_two_missing_checks_of_one_workflow_rerun_its_run_once():
+    """R1-1 of PR #97: `python` and `web` share gates.yml, so its failed run is one run to rerun, not two."""
+    workflows = watchdog.recheck_workflows({})
+    both = [{"name": "leak", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    heads = {f"{7:040d}": {GATES: [wf(5, conclusion="startup_failure")]}}
+    [action] = watchdog.recheck_actions([gated(7, rollup=both)], {"python", "web", "leak", "verdict"}, heads, NOW, BOT, workflows)
+    assert action["checks"] == ["python", "web"] and action["runs"] == [5]
 
 
 def test_a_run_in_progress_that_began_lately_is_not_cancelled_by_the_label():
@@ -1076,20 +1102,6 @@ def test_a_skipped_run_of_another_label_is_no_newest_run():
     assert watchdog.newest_run([real, skipped], f"{7:040d}") is real
     [action] = recheck(gated(7), runs={GATES: [real, skipped]})
     assert action["runs"] == [5], "the failed run is rerun: the skipped run did not hide it"
-
-
-def test_a_gate_that_the_gates_workflow_writes_beside_python_is_guarded_too():
-    """R2-1 of PR #90: a red `web` of `GATES_CHECKS` gets no label that would run it again."""
-    red = [{"databaseId": 10, "name": "web", "status": "COMPLETED", "conclusion": "FAILURE"}]
-    runs = {f"{7:040d}": {GATES: [], LEAK: []}}
-    required = REQUIRED | {"web"}
-    workflows = watchdog.RECHECK_WORKFLOWS
-    assert watchdog.recheck_actions([gated(7, rollup=red)], required, runs, NOW, BOT, workflows, watchdog.gate_checks({})) == []
-    assert watchdog.recheck_actions([gated(7, rollup=red)], required, runs, NOW, BOT) != [], "a check that no gate writes"
-    assert watchdog.gate_checks({}) == {"python", "web", "leak"} and watchdog.gate_checks({"GATES_CHECKS": "lint"}) == {"lint", "python", "leak"}
-    both = gated(7, has=())
-    [action] = watchdog.recheck_actions([both], required, {f"{7:040d}": {GATES: [wf(5)], LEAK: [wf(6)]}}, NOW, BOT, workflows, {"python", "web"})
-    assert action["runs"] == [6, 5], "web is no new miss: each run once"
 
 
 def test_a_rerun_in_progress_of_a_red_gate_is_not_cancelled_whatever_its_age():
