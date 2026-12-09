@@ -149,9 +149,16 @@ def test_only_the_head_branchs_own_commit_counts():
     assert choose(moved) == []
 
 
-def test_an_escalated_pull_request_waits_on_the_owner():
-    assert choose(pull(7, labels=("escalated",))) == []
+def test_a_ready_escalated_pull_request_with_no_verdict_gets_its_review_once_per_head():
+    """OWL-163: a pull request kept the label `escalated` of its workflow patch, its head had no check `verdict`, and the
+    watchdog left it alone. Only `decide` waits on the owner; the owner's Approve still gets its note first."""
+    assert choose(pull(7, labels=("escalated",))) == [(7, "dispatch")]
+    assert choose(pull(7, labels=("escalated",), comments=(said(7, "dispatch"),))) == [(7, "second-miss")], "once per head"
+    assert choose(pull(7, labels=("escalated",), comments=(said(7, "dispatch"), said(7, "second-miss")))) == []
+    assert choose(pull(7, labels=("escalated",), verdict=True)) == [], "a head with its check waits on the owner"
+    assert choose(pull(7, labels=("escalated",), draft=True)) == [], "a workflow patch waits in draft"
     assert choose(pull(7, labels=("decide",))) == [], "a round past the third: the label decide, no review, no verdict"
+    assert choose(pull(7, labels=("escalated", "decide"))) == []
 
 
 def test_each_pull_request_is_chosen_on_its_own():
@@ -577,7 +584,7 @@ def test_a_head_that_the_watchdog_does_not_act_on_has_no_wait():
     young = {"pushed": FRESH}
     assert waits(pull(7, verdict=True, **young)) is None, "its check `verdict` or `Under review` is there"
     assert waits(pull(7, draft=True, **young)) is None
-    assert waits(pull(7, labels=("escalated",), **young)) is None
+    assert waits(pull(7, labels=("decide",), **young)) is None
     assert waits(pull(7, **young), runs=(run(7),)) is None, "a review runs"
     assert waits(pull(7, **young), runs=(run(None),)) is None, "a review that names no pull request may be this one's"
 

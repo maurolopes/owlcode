@@ -1085,6 +1085,45 @@ def test_a_real_commit_after_the_approve_gets_a_new_review(tmp_path):
     assert dispatch in calls
 
 
+def test_a_push_to_a_ready_pull_request_with_no_verdict_starts_its_review(tmp_path):
+    """OWL-163: a session merged main into a ready pull request whose ready marks had started no review (a conflict), and
+    `carry` read the push as a branch update: it copies an earlier verdict, and this head never had one. So a push whose
+    head before it has no check `verdict` at all starts the review, with no PUSHED comment (no approve stops covering a head:
+    the round counts from the earlier verdicts). A head before it with a check, in progress or completed, keeps the rules of
+    `carry` and `report`; the label `decide` waits on the owner; a read that fails, or no payload, starts nothing."""
+    before = "a" * 40
+    checks = f"api repos/owner/repo/commits/{before}/check-runs?check_name=verdict&per_page=1 --jq .total_count"
+    dispatch = "workflow run claude-code-review.yml -R owner/repo --ref main -f pr=7"
+    false = {".github/verdict.py": "print('false')\n"}  # main's `rereview`, faked: no approve
+
+    def push(name: str, rules: list[tuple[str, str, int]], labels: tuple[str, ...] = (), payload: bool = True,
+             files: dict[str, str] = false) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        (tmp_path / name).mkdir()
+        event = tmp_path / name / "event.json"
+        event.write_text(json.dumps({"action": "synchronize", "before": before,
+                                     "pull_request": {"number": 7, "labels": [{"name": n} for n in labels]}}))
+        more = {"HEAD": "b" * 40, "DISPATCH": "actions-token", "MAIN": "main"}
+        if payload:
+            more["GITHUB_EVENT_PATH"] = str(event)
+        return run_step(tmp_path / name / "run", "carry", NOT_COVERED, rules, files, more)
+
+    run, calls = push("never", [(checks, "0\n", 0)])
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert calls == [checks, dispatch] and f"{before[:7]}) has no check verdict" in run.stdout, calls
+    tokens = (tmp_path / "never" / "run" / "fake" / "tokens").read_text().splitlines()
+    assert f"actions-token {dispatch}" in tokens and f"token {checks}" in tokens
+    run, calls = push("old", [(checks, "0\n", 0)], files={".github/verdict.py": "import sys\nsys.exit(2)\n"})
+    assert run.returncode == 0 and calls == [checks, dispatch], "an older main's verdict.py: the first review still starts"
+    for name, rules, labels, payload in (("checked", [(checks, "1\n", 0)], (), True), ("unread", [(checks, "", 1)], (), True),
+                                         ("decide", [(checks, "0\n", 0)], ("decide",), True), ("nopayload", [], (), False)):
+        run, calls = push(name, rules, labels, payload)
+        assert run.returncode == 0 and dispatch not in calls and not any(c.startswith("pr comment") for c in calls), name
+    run, calls = push("escalated", [(checks, "0\n", 0)], ("escalated",))
+    assert dispatch in calls, "a workflow patch's label `escalated` does not stop it"
+    run, calls = push("approved", [(checks, "0\n", 0)], files={".github/verdict.py": "print('pushed')\n"})
+    assert calls[-1] == dispatch and calls.count(dispatch) == 1 and checks not in calls, "a real commit after the approve: one review"
+
+
 def run_job(tmp_path: Path, command: str, rules: list[tuple[str, str, int]], verdict_py: str | None, more: dict[str, str]
             ) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
     """One command of main's review_jobs.py in a folder that holds only the files that the test gives it (verdict.py or

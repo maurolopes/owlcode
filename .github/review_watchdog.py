@@ -50,8 +50,10 @@ or the push of its head, is 15 minutes old or more (WAIT). Then, in this order:
 1. The repository owner approved the head on GitHub, and the label `owner-approved` is not there: GitHub's Approve is not
    the owner's Approved here (the owner's answer, 2026-11-04: the label stays the one signal). One
    comment, once per head (`approve-note`). The watchdog never adds the label.
-2. The label `escalated` or `decide` and no such approve: nothing. The pull request waits on the owner, as it should
-   (a round past the third gets `decide` and no review: DECISIONS.md "Two states wait on the owner").
+2. The label `decide` and no such approve: nothing. The pull request waits on the owner, as it should (a round past the
+   third gets `decide` and no review: DECISIONS.md "Two states wait on the owner"). The label `escalated` does not stop
+   step 3 (OWL-163): a ready pull request with no check `verdict` waits for a review that never started (a second ready
+   mark that started none, a workflow patch applied on a head with no run), and a workflow patch waits in draft.
 3. Else the review is started again by `workflow_dispatch` with `pr`, as the review workflow's `carry` does, at most once
    per head (`dispatch`). When that run left no check either, WAIT after its comment, one comment for the owner
    (`second-miss`), once per head, and no more dispatches.
@@ -436,8 +438,10 @@ def action_for(pull: Mapping[str, Any], busy: set[int], unknown: bool, now: date
                    and (r.get("commit") or {}).get("oid") == head for r in nodes(pull.get("reviews")))
     if approved and OWNER_LABEL not in labels:
         return "approve-note" if marked(pull, bot, "approve-note", head) is None else None
-    if labels & set(OWNER_WAITS):
-        return None
+    if "decide" in labels:
+        return None  # a round past the third, or a choice: it waits on the owner. A ready `escalated` one with no check
+        # `verdict` gets its review (OWL-163): a workflow patch waits in draft, and a ready mark that started no review is
+        # the case that this pass is for
     dispatched = marked(pull, bot, "dispatch", head)
     if dispatched is None:
         return None if unknown else "dispatch"  # a review that names no pull request may be this one's
