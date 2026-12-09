@@ -378,7 +378,7 @@ each round. You run nothing as the agents' user. With no command set, the review
 ## Review rounds
 
 Rounds are counted since the owner last answered the issue in Decide or Escalated (its move from there to Todo,
-Backlog, Approved or Canceled, or to In Progress when no request-changes came during the stay: `verdict.py answered`), or since the
+Backlog, Approved or Canceled, or to In Progress when no request-changes and no CONFLICT comment of the branch update came during the stay: `verdict.py answered`), or since the
 pull request was first reviewed: the reviewer's earlier verdicts on the pull request after that
 moment, plus one. So the owner's answer starts the count again: the next review is round 1, of the whole pull request,
 with the answer as part of the issue. The decider's move out of Decide starts the count again too, as the owner's answer
@@ -918,7 +918,7 @@ When the pull request is still ready
 5 minutes after the event that began the wait (`claim_wait_seconds`; the count starts again at the last time the pull request
 left draft, when that is later than the event: a session that claimed the round has its time), no session took it: the orchestrator starts one new session for the issue
 with the run command, as a start from Todo does (the owner's call, 2026-11-16). That session resumes the issue from its
-pull request ("Before you change a file", step 4 of the implementer's brief). The start follows the same slot rule as a start
+pull request ("Before you change a file", step 2 of the implementer's brief). The start follows the same slot rule as a start
 from Todo (within `max_runs`), never begins beside a session of the key that the host shows busy (or that this process started
 and the host does not list), and writes the run line `Run: MODEL, effort EFFORT; review MODEL, effort EFFORT; profile NAME;
 pytest workers N (fix round of PR #N)` on the issue (the review's model and the cell's profile as below): that comment
@@ -948,15 +948,15 @@ removal of `restart` each read the issue, then write in a second request: two ru
 pass the claim. The fix round's draft claim starts only when the session takes the orchestrator's message, after the
 request-changes: a second `/implement KEY` in that time also resumes. The orchestrator's own
 starts have none of these windows; the fix round's window stays, since a session claims its own round.
-A start from Todo has a gap of its own before the claim: the session moves the issue about 20 s after the orchestrator
-started it, and other starters (another developer's orchestrator, or the owner's `/implement KEY`) see the
+A start from Todo has a gap of its own before the claim: the session moves the issue after the orchestrator
+started it (measured on 2026-12-07, 282 starts: median 15 s, p90 56 s, 13 starts over 120 s, most of them on a slower model), and other starters (another developer's orchestrator, or the owner's `/implement KEY`) see the
 issue in Todo until then. The orchestrator's run line closes most of that gap: it writes the line right after
 the start, with a start token (`Run: MODEL, effort EFFORT; review MODEL, effort EFFORT; profile NAME; pytest workers N (start TOKEN)`, the start's UTC time
 and the host's name), and
 gives the same token to the session in its prompt (`{token}` in the `skill_prompt` of the profile's harness). While
 that line is the newest run line of an issue in Todo and is younger than `started_elsewhere_seconds` (10 minutes), another
 orchestrator does not start the issue (its plan says `started elsewhere at HH:MM UTC, not claimed yet`), and a session whose
-token is not on the line stops at its claim (implementer.md step 4); a session started by hand has no token. A session's
+token is not on the line stops at its claim (implementer.md step 2); a session started by hand has no token. A session's
 own run line comes after its claim and has no token, so an issue that a run claimed and gave back is free again. What
 remains: two starters that read within one round trip of the line's write both start (Linear has no compare-and-set), a
 start whose run line was not written has no guard, and a dead start elsewhere holds the issue for the 10 minutes. A token that
@@ -1001,6 +1001,8 @@ The Mac's tools (`orchestrator/`, `.workflow/agent_user.py`, `.workflow/approved
 and their tests) are not in the copy: the machine's commands run from the loop's checkout only, and a product's
 `mise.toml` needs no task for the `owlcode` commands (OWL-46, OWL-54: `bin/owlcode` is this repository's own).
 
+A test of the list skips only for a missing tool (`reason="no jq"`) or the system (`reason="platform: ..."`): a product's CI fails any
+other skip (OWL-171, OWL-173; the one exception is `tests/test_attribution.py`, whose skip fires only in the loop's own clone), and `tests/test_review_watchdog.py` reads the reasons of the copied tests.
 A product's Python tests load the plugin `.workflow/pytest_workers.py` (OWL-137): a run's pytest workers follow the machine's
 load, with the orchestrator's share (`pytest workers N` in the run line) as the floor. The product adds `pythonpath =
 [".workflow"]` to its `[tool.pytest.ini_options]` and one line to its `tests/conftest.py`: `pytest_plugins =
@@ -1293,7 +1295,7 @@ defined the lead time in its own way. The 2026-10-24 one measured 8.4 h median l
 reviews per reviewed pull request, 0.69 round-1 blocks on code, 5 to 11 owner prompts, and 2 defects after a merge in 25.
 
 By model and effort level: each implementer run writes its settings on the issue as the run line `Run: MODEL,
-effort EFFORT` (implementer.md "Before you change a file", step 4). The orchestrator writes the line too when it starts a
+effort EFFORT` (implementer.md "Before you change a file", step 2). The orchestrator writes the line too when it starts a
 run, with the model and the effort level it passed (the cells of its config's inference profile): that line comes first, so
 it is never `unknown`. Group the issues by the line of their first run,
 and compare per group: pull requests, review rounds, blocking rounds, and issues sent to Escalated after the last round (the

@@ -1381,3 +1381,31 @@ def test_the_workflow_gives_the_watch_step_the_implementer_apps_token_that_turns
     # a `workflow_dispatch` on a branch checks out that branch: the job that holds the app's token must pin main's script
     checkout = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
     assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}", "main's code only, also for a dispatch"
+
+
+# A skip in a copied test is a failed run in a product's CI (OWL-171, OWL-173): only these reasons are allowed.
+SKIP_OK = ("platform:", "no ")  # the Mac's own tools or system; a missing tool
+SKIP_LOOP_ONLY = "the history up to PINNED is not in this clone"  # test_attribution: the product's copy returns before it
+
+
+def test_a_copied_test_skips_only_for_a_missing_tool_or_a_platform():
+    """Each test of `.workflow/loop-files.txt` that a product copies skips only when a tool is missing (`no jq`) or the system
+    differs (`platform: ...`): any other reason skips in the product's CI, which fails a skip (agents/README.md "Setting up a
+    product")."""
+    import ast
+    import glob
+
+    listed = [line.strip() for line in (REAL_REPO / ".workflow" / "loop-files.txt").read_text().splitlines()
+              if line.strip().startswith("tests/test_")]
+    files = sorted({Path(p) for pattern in listed for p in glob.glob(str(REAL_REPO / pattern))})
+    assert files, "the list names no test"
+    bad = []
+    for path in files:
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute) or node.func.attr not in ("skip", "skipif"):
+                continue
+            reason = next((k.value for k in node.keywords if k.arg == "reason"), node.args[0] if node.func.attr == "skip" and node.args else None)
+            text = reason.value if isinstance(reason, ast.Constant) and isinstance(reason.value, str) else None
+            if text is None or not (text.startswith(SKIP_OK) or text.startswith(SKIP_LOOP_ONLY)):
+                bad.append(f"{path.name}:{node.lineno}: {text!r}")
+    assert not bad, "a skip in a copied test fails a product's CI; start the reason with `platform:` or `no TOOL`:\n" + "\n".join(bad)

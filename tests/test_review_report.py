@@ -4,6 +4,7 @@ its steps with a fake gh (approve, request changes, needs-decision, a code owner
 import ast
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -129,7 +130,15 @@ def test_a_refused_auto_merge_of_a_merged_pull_request_moves_no_issue(tmp_path):
         assert f"::notice::PR #7 is {state.lower()}: ABC-9 stays as it is" in run.stdout
 
 
-def test_the_texts_name_the_products_limits_file(tmp_path):
+def review_text(*args):
+    """`wait_text` of main's script, loaded by its path."""
+    spec = importlib.util.spec_from_file_location("review_report_text", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.wait_text(*args)
+
+
+def test_the_texts_name_the_products_limits_file(tmp_path, monkeypatch):
     """The limits file comes from OWNER_LIMITS_FILE, as verdict.py reads it: with `quota.toml` the owner's note names it,
     never `limits.toml`. With no value, the text is this product's. (The gates' check names are gates_failed.py's: GATES_CHECKS.)"""
     view = [("--json state --jq .state", "OPEN\n", 0), ("--json autoMergeRequest", "true\n", 0),
@@ -142,7 +151,11 @@ def test_the_texts_name_the_products_limits_file(tmp_path):
         run, _ = run_step(tmp_path / name / "owned", "report", REPORT_MERGE, [owned, *view], linear,
                               {"LINEAR_API_KEY": "key", **more})
         assert run.returncode == 0, run.stdout + run.stderr
-        assert limits in (tmp_path / name / "owned" / "work" / "owner.md").read_text(), name
+        note = (tmp_path / name / "owned" / "work" / "owner.md").read_text()
+        assert "merges (.github/CODEOWNERS):" in note, name  # the step's folder has the list `guarded`
+        monkeypatch.chdir(tmp_path)  # a folder with no list: the old words, with the product's limits file
+        monkeypatch.setattr(os, "environ", {**os.environ, **more})
+        assert limits in review_text("7", [".github/CODEOWNERS"], ""), name
 
 
 FOLLOW_LINEAR = """LABELS = ("follow-up", "fast-lane", "hands-off")
@@ -567,3 +580,15 @@ def test_a_head_pushed_while_the_review_ran_waits_even_when_the_label_stood_for_
     assert run.returncode == 0, run.stdout + run.stderr
     assert json.loads((tmp_path / "work" / "check.json").read_text())["conclusion"] == "success", "the labeled head passes"
     assert json.loads((tmp_path / "work" / "carry.json").read_text())["conclusion"] == "failure", "the new head waits"
+
+
+def test_the_owner_note_names_only_the_code_owners_file_when_the_list_guarded_exists(tmp_path, monkeypatch):
+    """With `.github/guarded`, an owner's key of limits and AGENTS.md's section are guarded changes, not the owner's files:
+    the note names only `.github/CODEOWNERS`. With no list it keeps the old words."""
+    monkeypatch.chdir(tmp_path)
+    old = review_text("7", [".github/CODEOWNERS"], "")
+    assert "owner's key of" in old and "Autonomous runs" in old
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github" / "guarded").write_text("")
+    new = review_text("7", [".github/CODEOWNERS"], "")
+    assert "merges (.github/CODEOWNERS):" in new and "Autonomous runs" not in new
