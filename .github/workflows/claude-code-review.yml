@@ -1,5 +1,6 @@
-# The reviewer role (agents/reviewer.md) on one pull request, when the pull request is marked ready for review: never on a
-# push alone (agents/README.md "The loop"; from 2026-10-20 to 2026-10-24 a review on every push gave one pull request seven reviews
+# The reviewer role (agents/reviewer.md) on one pull request, when the pull request is marked ready for review. A push
+# alone starts a review only through the job `carry`: after an approve, or when the head before the push has no check
+# `verdict` at all (agents/README.md "The loop"; from 2026-10-20 to 2026-10-24 a review on every push gave one pull request seven reviews
 # and a 33-line docs change five). The run posts one formal review, approve or request changes, with the reviewer app's
 # token (pull requests and checks read and write; actions and code read); Anthropic's Claude app could
 # not post a review or read the checks. The model side is the owner's Claude subscription (CLAUDE_CODE_OAUTH_TOKEN). With
@@ -13,7 +14,8 @@
 # the ruleset ignores the check (2026-10-25: a green `verdict` stayed "Expected"). An app's check gets its own suite. The job `carry` gives a branch update (only automatic merges
 # of main, whatever main changed) the approve's check with no review, starts a new review as round 1 when a real
 # commit came after the approved one (`report` does the same for a push
-# while the review ran), and gives a dismissed verdict a failed check. On an
+# while the review ran), starts a review when the head before the push has no check `verdict` at all (OWL-163: a ready
+# mark that started no review, for example on a conflict with main; the round counts from the earlier verdicts), and gives a dismissed verdict a failed check. On an
 # approve, `report` also turns on GitHub's auto-merge with the implementer app's token (its merge then starts the
 # workflows), except when the pull request changes a file of .github/CODEOWNERS, an owner's key of limits.toml
 # or AGENTS.md's section "Autonomous runs": then it turns off an earlier auto-merge, and moves
@@ -27,7 +29,8 @@
 # The round is 1, 2 or 3 (agents/README.md "Review rounds"), counted from the reviewer app's earlier verdicts on the
 # pull request since the owner last answered the issue in Decide or Escalated; a fourth ready signal gets a comment and no review.
 # `workflow_dispatch` runs a review by hand and may set the round (after the owner's answer: 1). The job `carry` also starts
-# one this way, the push that starts a review: a real commit after the approved one (round 1); the reviewer's move out of Escalated after that review starts no count: verdict.py `answered` knows it by the request-changes during the stay.
+# one this way, the push that starts a review: a real commit after the approved one (round 1), or a push whose head
+# before the push has no check `verdict` (the round counts from the earlier verdicts, as for a ready mark); the reviewer's move out of Escalated after that review starts no count: verdict.py `answered` knows it by the request-changes during the stay.
 # The owner's Approved on GitHub is the label `owner-approved` (the owner's call, 2026-10-30): GitHub never lets the
 # author approve, and the owner is the git author of every pull request. When the repository owner adds it, `start` (main's
 # verdict.py checks the account) posts an approve for the owner with the reviewer app's token, on the head the owner
@@ -42,7 +45,8 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && format('Claude Code R
 
 on:
   pull_request:
-    # synchronize is the carry job's only: a review only for an approved pull request that a real commit or main's lines changed; labeled is the owner's Approved only
+    # synchronize is the carry job's only: a review only for an approved pull request that a real commit or main's lines changed,
+    # or when the head before the push has no check `verdict` (OWL-163); labeled is the owner's Approved only
     # closed is the cancel of a running review only: no job runs on it
     types: [opened, ready_for_review, synchronize, labeled, closed]
   pull_request_review:
@@ -516,7 +520,8 @@ jobs:
   # since the approved one is the automatic merge of main (the owner's call, 2026-10-25). Since then (the owner's call,
   # 2026-11-02) that holds also when main changed lines that the pull request changes: the owner accepts the small risk of
   # two reviewed pull requests that break together, which the gates on main and the deploy's tests catch. A real commit
-  # after the approve (a conflict resolved by hand too) gets a new review as round 1. On a
+  # after the approve (a conflict resolved by hand too) gets a new review as round 1. A push whose head before the push has
+  # no check `verdict` at all gets a review too, with its round counted from the earlier verdicts (OWL-163). On a
   # dismissed review it fails the check on the head unless the last verdict is still an approve. It writes the check with the
   # reviewer app's token, as `start` and `report` do, and it runs main's code only.
   carry:
@@ -562,7 +567,9 @@ jobs:
       # fix: earlier the pull request waited with nobody told. So
       # the review runs again, as round 1 (the owner's call, 2026-10-28): first a comment whose first words are verdict.py's
       # PUSHED, from which the review counts its rounds again, then a review started by hand. GitHub Actions' token
-      # may start a workflow_dispatch run. An older verdict.py has no command `rereview`: nothing then.
+      # may start a workflow_dispatch run. An older verdict.py has no command `rereview`: no comment and no new round 1 then.
+      # A push whose head before the push has no check `verdict` at all (OWL-163, review_jobs.py `never_reviewed`) also
+      # starts a review, with no comment: its round counts from the earlier verdicts. The label `decide` stops it.
       - name: A real commit after the approve gets a new review
         if: github.event_name == 'pull_request'
         env:
