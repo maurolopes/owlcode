@@ -1533,9 +1533,15 @@ def test_an_own_unclaimed_start_after_a_restart_gets_no_todo_wake(tmp_path: Path
     assert own.start_round([todo_with(tokened)], [], dry=False)[-1].startswith("started ABC-635") and own.host.wakes == []
 
 
-def test_a_herdr_pane_at_rest_in_done_gets_the_todo_wake() -> None:
+def test_a_herdr_pane_at_rest_in_done_gets_the_todo_wake(tmp_path: Path) -> None:
     """OWL-158 R1-4: a herdr pi pane that asked the owner shows `done`; the wake of an issue back in Todo reaches it."""
     assert orch.HerdrHost.done_wakes_todo is True
+    runner, host, _, _ = runner_of(tmp_path)
+    host.done_wakes_todo = True
+    host.spaces = [_space("ABC-635", "done")]
+    host.wakeable = True
+    assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False) == ["ABC-635: Todo again, woke its idle session"]
+    assert host.starts == [] and len(host.wakes) == 1
 
 
 def test_a_failed_run_line_write_starts_as_before_and_writes_the_token_later(tmp_path: Path) -> None:

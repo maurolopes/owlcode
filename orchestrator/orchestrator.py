@@ -4665,7 +4665,7 @@ class Runner:
         (`todo_wake`, cleared when the issue leaves Todo); the pick still counts against `max_runs` and holds its Area.
         Returns the events (a woken pick gets the line `TODO_WOKEN_WAIT` in each later round, so the plan says why it holds a slot), or None when the pick starts a session: no idle session, or a wake that
         found none or failed (the start goes on in the next round, as before). A dry run sends nothing. `idle` holds the keys
-        with a session at rest (`idle`, or `done`: a closed or errored Paseo agent, which the host's wake accepts). When a key has
+        with a session at rest (`idle`, or `done`: a closed or errored Paseo agent, or a herdr pane at rest after its turn; the host's wake accepts both). When a key has
         sessions of the orchestrator's label but none to wake, `lines` gets one line with their statuses (OWL-165)."""
         if key not in idle:
             if seen and lines is not None and seen.get(key) and "working" not in seen[key] and key not in self.todo_wake:
