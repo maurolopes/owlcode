@@ -28,7 +28,9 @@ says what it waits for.
         jobs, the dispatch and the rerun), OWNER, MAIN (the default branch), REVIEWER and, optional, GATES_WORKFLOW and GATES_CHECKS, and writes pulls.json in the
         working folder for `rerun-gates`. After these it makes the pass "A missing required check" below (it also reads the
         ruleset and the runs of `gates` and `leak`, with DISPATCH, and may put the label `recheck` on a pull request with
-        GH_TOKEN). Exit 0; gh's code when a read of the pull requests or of the runs fails
+        GH_TOKEN) and the pass "Auto-merge that did not fire" (it reads the ruleset with DISPATCH and a pull request's files with
+        GH_TOKEN, and runs `gh pr merge` with MERGER, the implementer app's token, optional). Exit 0; gh's code when a read of the
+        pull requests or of the runs fails
     python3 .github/review_watchdog.py rerun-gates
         the step "Rerun the gates that GitHub failed at startup": `stalled-gates` on pulls.json, then the rerun of each
         run that has no job. It reads GITHUB_REPOSITORY, GH_TOKEN (GitHub Actions' token) and GATES_WORKFLOW (optional: the
@@ -129,6 +131,25 @@ edits, as `redispatch` does, with the count and the time in its marker):
 3. RECHECK_WAIT later, a head that still misses a check gets the second try, and RECHECK_WAIT after that, one comment for the
    owner (`recheck-miss`), once per head, and no more tries.
 
+Auto-merge that did not fire (OWL-180). On 2026-12-09 an approved pull request with auto-merge on did not merge for an hour:
+its check `verdict` and its last required check had passed, GitHub reported no incident, and the owner merged it by hand.
+The pass above needs a missing or a not done check, and here none was. So `watch` makes one more pass, for each pull request
+that is not a draft, has neither `escalated` nor `decide`, whose head has a passed check `verdict` and auto-merge on, whose
+required checks (the rules API, as the pass above reads them) all passed, and that is not merged STUCK_WAIT (30 minutes) or more
+after the latest of the verdict, the turn on of auto-merge and the last required check. A pull request that changes a workflow
+file is left out: gh cannot merge it as the app (`review_report.py` writes its comment). For each such pull request the log
+holds one line with its number, its head and its `mergeStateStatus`. Then, once per head:
+
+1. In a state of MERGES_AT_ONCE (CLEAN, UNSTABLE, HAS_HOOKS), MERGER runs `gh pr merge --auto --merge` again: gh merges at once in
+   these states (`review_report.py`). The comment that records the try (`merge-try`) comes after it. A refusal that MERGE_RETRY
+   lists (`review_report.py` RETRY) writes no comment, so the next pass tries again; any other refusal counts as the try.
+2. Else (BLOCKED, BEHIND, DIRTY, UNKNOWN), or when the head was tried already and is still open WAIT (15 minutes) after the try's
+   comment, one comment for the owner (`merge-miss`) with the state, and no more. The same comment says that no token was there
+   when MERGER is not set (the pass then tries no merge).
+
+The pass writes no label, makes no merge of main and no commit, and never sleeps: it is no part of `review_wait`. It reads the
+pull request's state in the same GraphQL answer as the other passes.
+
 No merge of main and no empty commit: both change the rules of an approve (AGENTS.md "An approve is final"). Standard
 library only (DECISIONS.md "Tooling").
 """
@@ -179,7 +200,7 @@ QUERY = """query($owner: String!, $name: String!) {
             commit {
               oid
               statusCheckRollup {
-                contexts(first: 100) { nodes { ... on CheckRun { databaseId name status conclusion } ... on StatusContext { context state } } }
+                contexts(first: 100) { nodes { ... on CheckRun { databaseId name status conclusion completedAt } ... on StatusContext { context state createdAt } } }
               }
             }
           }
@@ -220,6 +241,13 @@ STATUS_DONE = {"SUCCESS", "FAILURE", "ERROR"}  # a commit status that is no long
 # one comment per head, edited at each try: its marker holds the count and the time of the last try, as REDISPATCH does
 RECHECK_MARKER = "<!-- review-watchdog:recheck:{head}:{count}:{time} -->"
 RECHECK_FIND = r"<!-- review-watchdog:recheck:{head}:(\d+):(\S+) -->"
+# auto-merge that did not fire (OWL-180): an approved head whose required checks all passed waits this long for GitHub's merge
+STUCK_WAIT = timedelta(minutes=30)
+MERGES_AT_ONCE = ("CLEAN", "UNSTABLE", "HAS_HOOKS")  # the states in which `gh pr merge --auto` merges at once (review_report.py)
+# gh's refusals that a new try can fix (review_report.py RETRY): the next pass tries again, and the try is not counted
+MERGE_RETRY = re.compile(r"Base branch was modified|is in (clean|unstable|has_hooks) status|status code: 50[234]|HTTP 50[234]",
+                         re.IGNORECASE)
+WORKFLOWS = ".github/workflows/"  # gh cannot merge a pull request that changes a file here as the implementer app
 
 
 def when(text: object) -> datetime | None:
@@ -631,6 +659,80 @@ def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str],
     return actions
 
 
+def passed_checks(pull: Mapping[str, Any]) -> dict[str, datetime | None]:
+    """The checks of the head's rollup that passed, with the time of the pass (None when the API gave none): a check whose newest
+    run (the highest `databaseId`) is completed with a passing conclusion, or a commit status in success. A newer run that waits
+    or failed hides an older pass. {} when the rollup is not the head's."""
+    newest: dict[str, tuple[int, bool, datetime | None]] = {}
+    found: dict[str, datetime | None] = {}
+    for item in nodes(pull.get("commits")):
+        commit = item.get("commit")
+        if not isinstance(commit, Mapping) or commit.get("oid") != pull.get("headRefOid"):
+            continue
+        rollup = commit.get("statusCheckRollup")
+        for context in nodes(rollup.get("contexts")) if isinstance(rollup, Mapping) else []:
+            if "name" in context:
+                passed = (str(context.get("status")).upper() == "COMPLETED"
+                          and str(context.get("conclusion")).lower() in RECHECK_PASSED)
+                order = int(context.get("databaseId") or 0)
+                if str(context["name"]) not in newest or order >= newest[str(context["name"])][0]:
+                    newest[str(context["name"])] = (order, passed, when(context.get("completedAt")))
+            elif str(context.get("state")).upper() == "SUCCESS":
+                found[str(context.get("context"))] = when(context.get("createdAt"))
+        break
+    return {**found, **{name: time for name, (_, passed, time) in newest.items() if passed}}
+
+
+def stuck_pull(pull: Mapping[str, Any], required: Iterable[str], now: datetime) -> bool:
+    """Whether a pull request is one that "Auto-merge that did not fire" in the docstring reads: ready, its head has a passed
+    check `verdict`, auto-merge is on, it waits on nobody, every required check passed, and STUCK_WAIT or more has gone by since
+    the latest of the verdict, the turn on of auto-merge and the last required check."""
+    required = set(required)
+    labels = {str(n.get("name")) for n in nodes(pull.get("labels"))}
+    since, passed = blocked_since(pull), passed_checks(pull)
+    times = [passed.get(check) for check in required]
+    if (pull.get("isDraft") or not pull.get("headRefOid") or not head_commit(pull) or "success" not in verdict_conclusions(pull)
+            or labels & set(OWNER_WAITS) or since is None or not required or any(t is None for t in times)):
+        return False
+    return now - max(since, *(t for t in times if t is not None)) >= STUCK_WAIT
+
+
+def merge_waiting(pull: Mapping[str, Any], now: datetime) -> bool:
+    """The cheap part of `stuck_pull`, from the pull request alone: a candidate costs a read of the ruleset, and a repository
+    with none costs no call."""
+    since = blocked_since(pull)
+    labels = {str(n.get("name")) for n in nodes(pull.get("labels"))}
+    return (not pull.get("isDraft") and bool(head_commit(pull)) and "success" in verdict_conclusions(pull)
+            and not labels & set(OWNER_WAITS) and since is not None and now - since >= STUCK_WAIT)
+
+
+def merge_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str], workflow: Mapping[int, bool], now: datetime, bot: str,
+                  merger: bool) -> list[dict[str, Any]]:
+    """The `merge-try` and `merge-miss` actions ("Auto-merge that did not fire" in the docstring). `workflow` maps a pull request's
+    number to whether it changes a workflow file: a pull request with no entry (its read failed) is left for the next pass, and
+    one that changes a workflow file is left out. `merger`: whether the implementer app's token is there."""
+    required = list(required)
+    actions: list[dict[str, Any]] = []
+    for pull in pulls:
+        number, head = int(pull.get("number") or 0), str(pull.get("headRefOid") or "")
+        if not stuck_pull(pull, required, now) or workflow.get(number, True):
+            continue
+        state = str(pull.get("mergeStateStatus") or "UNKNOWN")
+        tried = marked(pull, bot, "merge-try", head)
+        missed = marked(pull, bot, "merge-miss", head) is not None
+        base = {"pr": number, "head": head, "state": state, "run": 0, "try": 0, "comment": 0, "checks": [], "detail": ""}
+        if tried is None and state in MERGES_AT_ONCE and merger:
+            actions.append({**base, "action": "merge-try", "marker": MARKER.format(action="merge-try", head=head)})
+        elif missed or (tried is not None and now - tried < WAIT):
+            continue  # one comment per head; a try that is young may still merge
+        else:
+            detail = ("The review watchdog ran gh pr merge --auto --merge, and the pull request is still open. " if tried is not None
+                      else "" if state not in MERGES_AT_ONCE
+                      else "The review watchdog has no implementer app token, so it tried no merge. ")
+            actions.append({**base, "action": "merge-miss", "detail": detail, "marker": MARKER.format(action="merge-miss", head=head)})
+    return actions
+
+
 def review_wait(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime, owner: str,
                 bot: str, jobs: Mapping[str, Any] | None = None, limit: timedelta = WAIT,
                 retry_limit: timedelta = RETRY_EVERY) -> timedelta | None:
@@ -717,7 +819,14 @@ TEXTS = {
     "recheck-miss": "The required checks {checks} of this head ({short}) are still missing after 2 tries of the review watchdog, "
                     "and it starts no more. Look at the runs of 'gates' and 'leak' for this head, then start them by hand "
                     "(edit the pull request's text, or add the label recheck).",
+    "merge-miss": "This head ({short}) is approved, has auto-merge on and every required check passed, but it did not merge "
+                  "within 30 minutes. GitHub says its merge state is {state}. {detail}The review watchdog does no more for it: "
+                  "look at the pull request on GitHub, then merge it, or turn auto-merge off and on.",
 }
+# the comment of a `merge-try`, written after the try: the marker makes it the state of the head (it holds the try's outcome)
+MERGE_TRY_TEXT = ("This head ({short}) is approved, has auto-merge on and every required check passed, but GitHub did not merge it "
+                  "within 30 minutes (merge state {state}). The review watchdog ran gh pr merge --auto --merge with the implementer "
+                  "app's token, which merges at once in that state.{answer}")
 
 
 def read_jobs(repo: str, ids: Iterable[int], dispatch: str) -> dict[str, Any]:
@@ -739,12 +848,16 @@ def act(env: Mapping[str, str], action: Mapping[str, Any]) -> None:
     """One action of `choose`: the comment first (it is the head's state, so a failed dispatch is never repeated every 15
     minutes), then the review or the rerun that goes with it."""
     repo, pr, head, name = env["GITHUB_REPOSITORY"], str(action["pr"]), str(action["head"]), str(action["action"])
+    if name == "merge-try":
+        merge_try(env, action)
+        return
     if name not in TEXTS:
         say(f"::warning::unknown action {name}")
         return
     short = head[:7]
     text = TEXTS[name].format(short=short, run=action.get("run", 0), tries=action.get("try", 0),
-                              checks=", ".join(f"`{c}`" for c in action.get("checks", ())))
+                              checks=", ".join(f"`{c}`" for c in action.get("checks", ())),
+                              state=action.get("state", ""), detail=action.get("detail", ""))
     body = f"{text} {action['marker']}"
     if action.get("comment"):  # the one comment of `redispatch`, edited at each try: its marker holds the count
         written = gh("api", "-X", "PATCH", f"repos/{repo}/issues/comments/{action['comment']}", "-f", f"body={body}")
@@ -788,6 +901,65 @@ def recheck(env: Mapping[str, str], pr: str, action: Mapping[str, Any]) -> None:
         say(f"::warning::PR #{pr}: the label {RECHECK} stays on: take it off by hand, or the next try starts nothing")
 
 
+def merge_try(env: Mapping[str, str], action: Mapping[str, Any]) -> None:
+    """The try of a `merge-try` action: the implementer app's token (MERGER) runs `gh pr merge --auto --merge` again, which merges
+    at once in the states of MERGES_AT_ONCE. The comment comes after the try and holds the head's state, so a refusal that
+    MERGE_RETRY lists writes none and the next pass tries again; any other refusal counts as the try, and the next pass writes the
+    comment for the owner (`merge-miss`)."""
+    repo, pr, short = env["GITHUB_REPOSITORY"], str(action["pr"]), str(action["head"])[:7]
+    done = gh("pr", "merge", pr, "-R", repo, "--auto", "--merge", token=env.get("MERGER", ""))
+    answer = ((done.stdout or "") + (done.stderr or "")).strip()
+    if done.returncode and MERGE_RETRY.search(answer):
+        say(f"::warning::PR #{pr} ({short}): GitHub refused the merge in a way that a new try can fix: the next pass tries again")
+        return
+    reason = f' GitHub refused it: "{answer.splitlines()[-1][:200]}".' if done.returncode and answer else ""
+    body = MERGE_TRY_TEXT.format(short=short, state=action.get("state", ""), answer=reason) + f" {action['marker']}"
+    if gh("pr", "comment", pr, "-R", repo, "--body", body).returncode:
+        say(f"::warning::PR #{pr}: the watchdog's comment failed, so the next pass may try the merge again")
+    say(f"::notice::PR #{pr} ({short}): merge-try" + (" (refused)" if done.returncode else ""))
+
+
+def read_required(env: Mapping[str, str]) -> set[str] | None:
+    """The required checks of the default branch (the rules API, GitHub Actions' token), or None when the read failed."""
+    rules = gh("api", f"repos/{env['GITHUB_REPOSITORY']}/rules/branches/{env['MAIN']}", token=env.get("DISPATCH", ""))
+    try:
+        return required_checks(json.loads(rules.stdout)) if not rules.returncode else None
+    except ValueError:
+        return None
+
+
+def changes_workflow(repo: str, pr: str) -> bool | None:
+    """Whether a pull request changes a file under `.github/workflows/` (also by a rename), or None when the read failed. All the
+    pages: a pull request can have more than 100 files."""
+    read = gh("api", f"repos/{repo}/pulls/{pr}/files", "--paginate", "--jq", ".[] | .filename, (.previous_filename // empty)")
+    return None if read.returncode else any(line.startswith(WORKFLOWS) for line in read.stdout.splitlines())
+
+
+def merge_pass(env: Mapping[str, str], pulls: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """The actions of "Auto-merge that did not fire" in the docstring. It reads the ruleset and a pull request's files only for
+    a pull request that waits STUCK_WAIT or more after its verdict and its auto-merge, so a repository with none costs no call.
+    A read that fails leaves the pass for the next one. Each pull request that it reads as stuck is one line in the log."""
+    if not any(merge_waiting(p, now) for p in pulls):
+        return []
+    required = read_required(env)
+    if required is None:
+        say("::warning::the ruleset's required checks were not read: the pass for auto-merge that did not fire waits for the next one")
+        return []
+    workflow: dict[int, bool] = {}
+    for pull in pulls:
+        if not stuck_pull(pull, required, now):
+            continue
+        number = int(pull.get("number") or 0)
+        say(f"::notice::PR #{number} ({pull.get('headRefOid')}): approved, auto-merge on, every required check passed, not merged "
+            f"after {int(STUCK_WAIT.total_seconds() // 60)} minutes; mergeStateStatus {pull.get('mergeStateStatus')}")
+        changed = changes_workflow(env["GITHUB_REPOSITORY"], str(number))
+        if changed is None:
+            say(f"::warning::PR #{number}: its files were not read: the pass waits for the next one")
+        else:
+            workflow[number] = changed
+    return merge_actions(pulls, required, workflow, now, env["REVIEWER"], bool(env.get("MERGER")))
+
+
 def required_checks(reply: object) -> set[str] | None:
     """The contexts of the rule `required_status_checks` in the branch rules API's reply, or None when it is no list."""
     if not isinstance(reply, list):
@@ -820,11 +992,7 @@ def recheck_pass(env: Mapping[str, str], pulls: list[dict[str, Any]], now: datet
         return []
     repo, dispatch = env["GITHUB_REPOSITORY"], env.get("DISPATCH", "")
     workflows = recheck_workflows(env)
-    rules = gh("api", f"repos/{repo}/rules/branches/{env['MAIN']}", token=dispatch)
-    try:
-        required = required_checks(json.loads(rules.stdout)) if not rules.returncode else None
-    except ValueError:
-        required = None
+    required = read_required(env)
     if required is None:
         say("::warning::the ruleset's required checks were not read: the pass for missing checks waits for the next one")
         return []
@@ -850,7 +1018,7 @@ def watch_pass(env: Mapping[str, str], now: datetime, folder: Path) -> tuple[int
         return listed.returncode, None
     pulls, runs = pull_requests(json.loads(read.stdout)), workflow_runs(json.loads(listed.stdout))
     jobs = read_jobs(repo, failed_reviews(pulls, runs), dispatch)
-    actions = choose(pulls, runs, now, env["OWNER"], env["REVIEWER"], jobs) + recheck_pass(env, pulls, now)
+    actions = choose(pulls, runs, now, env["OWNER"], env["REVIEWER"], jobs) + recheck_pass(env, pulls, now) + merge_pass(env, pulls, now)
     say(f"{len(actions)} actions")
     for action in actions:
         act(env, action)
