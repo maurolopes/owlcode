@@ -270,7 +270,28 @@ hands-off --label AREA --priority P --assignee me --related KEY` (`me` is the ow
 product"). It differs from work found on the way ("While you work") in four points: its first line is `From: KEY`,
 it carries `hands-off` beside its Area label, it is assigned to the owner, and it has no size (the owner's own work
 has no diff: agents/planner.md "The issue"). Like that work, it is in Triage with a priority. The pull request then
-goes to review and merges as usual; the owner does the live steps before the deploy.
+goes to review and merges as usual; the owner does the live steps before the deploy, except those that "A step that
+compares before and after" below puts after it.
+
+Before you file, read the open `hands-off` issues of the same Area (`python3 .github/linear.py list TEAM`): the live
+steps of one deploy are one issue, also when several runs find them on one night. A step whose sitting is later (the
+case below) is its own issue.
+
+### A step that compares before and after
+
+A step that compares a number before and after a change reads the window before the change from data that the
+server keeps (a log or a journal with its retention, a store's history), in the same sitting as the window after it,
+when the data is kept long enough. The issue then has no step before the deploy, and the owner has nothing to remember
+at deploy time.
+
+- A step before the deploy stays only for a state that the deploy or the next run overwrites (a row's last status, a
+  value with no history). The issue says why in one line.
+- Such an issue is one sitting. When that sitting is later than the day after the deploy, the issue goes to Backlog,
+  not to Todo or Triage, with the line `Take it when: N days after the deploy that holds pull request #N` right after
+  its origin line, and a last day when the kept data runs out (`no later than D days after it`, D: the retention
+  less the window before).
+- Check the issue's script on the real data shape where the run can: a sample of the log lines that the product's docs
+  or tests give. The issue says what the script was checked on.
 
 ## The orchestrator's messages
 
