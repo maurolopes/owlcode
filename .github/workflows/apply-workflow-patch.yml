@@ -68,6 +68,7 @@ jobs:
           client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
           private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
           permission-pull-requests: write
+          permission-contents: read  # OWL-172: a private repository's ready mark failed without a contents permission
           permission-actions: read  # the ready step reads the runs of the push and of the review
           permission-checks: read  # the guard test_ci.py asks every app token for: no token of this job may write a check
 

@@ -819,6 +819,23 @@ def test_an_approved_head_blocked_with_python_only_from_a_dispatch_run_gets_the_
     assert action["comment"] == 0 and action["stale"] is False
 
 
+def test_each_check_of_gates_checks_has_the_gates_workflow_for_the_recheck_pass():
+    """OWL-174: a product's `web` job beside `python` in one gates workflow is rechecked, and a red `web` is red."""
+    assert watchdog.recheck_workflows({}) == {"python": GATES, "web": GATES, "leak": LEAK}
+    assert watchdog.recheck_workflows({"GATES_CHECKS": "unit lint", "GATES_WORKFLOW": "c.yml"}) == \
+        {"python": "c.yml", "unit": "c.yml", "lint": "c.yml", "leak": LEAK}
+    workflows = watchdog.recheck_workflows({})
+    required = {"python", "web", "leak", "verdict"}
+    queued = [{"name": "python", "status": "COMPLETED", "conclusion": "SUCCESS"}, {"name": "leak", "status": "COMPLETED", "conclusion": "SUCCESS"},
+              {"name": "web", "status": "QUEUED"}]
+    heads = {f"{7:040d}": {GATES: [wf(5, status="queued", conclusion=None)]}}
+    [action] = watchdog.recheck_actions([gated(7, rollup=queued)], required, heads, NOW, BOT, workflows)
+    assert action["action"] == "recheck" and action["checks"] == ["web"]
+    red = gated(7, rollup=[{"databaseId": 9, "name": "web", "status": "COMPLETED", "conclusion": "FAILURE"}])
+    assert watchdog.red_checks(red) & set(workflows) & required == {"web"}
+    assert watchdog.recheck_actions([red], required, heads, NOW, BOT, workflows) == [], "a red web: no label that runs it again"
+
+
 def test_a_missing_check_whose_run_failed_in_attempt_1_is_rerun_and_gets_no_label():
     [action] = recheck(gated(7), runs={GATES: [wf(5, conclusion="startup_failure"), wf(4, conclusion="success")]})
     assert action["runs"] == [5], "the newest pull_request run"
@@ -830,6 +847,15 @@ def test_a_missing_check_whose_run_failed_in_attempt_1_is_rerun_and_gets_no_labe
     assert again["runs"] == [], "a rerun already failed: GitHub cannot rerun it, so the label"
     [running] = recheck(gated(7), runs={GATES: [wf(5, status="queued", conclusion=None)]})
     assert running["runs"] == [], "a run that never left the queue holds its group: the label starts a new one"
+
+
+def test_two_missing_checks_of_one_workflow_rerun_its_run_once():
+    """R1-1 of PR #97: `python` and `web` share gates.yml, so its failed run is one run to rerun, not two."""
+    workflows = watchdog.recheck_workflows({})
+    both = [{"name": "leak", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    heads = {f"{7:040d}": {GATES: [wf(5, conclusion="startup_failure")]}}
+    [action] = watchdog.recheck_actions([gated(7, rollup=both)], {"python", "web", "leak", "verdict"}, heads, NOW, BOT, workflows)
+    assert action["checks"] == ["python", "web"] and action["runs"] == [5]
 
 
 def test_a_run_in_progress_that_began_lately_is_not_cancelled_by_the_label():
@@ -1064,3 +1090,28 @@ def test_gates_and_leak_start_on_a_label_and_their_jobs_always_run():
         assert gate in flow["jobs"], name
         for job_id, job in flow["jobs"].items():
             assert "labeled" not in str(job.get("if", "")) and "label" not in str(job.get("name", "")), (name, job_id)
+
+
+def test_a_skipped_run_is_no_newest_run():
+    """R1-4 of PR #90: a newer `pull_request` run whose jobs all skipped holds no check, and must not hide the real run."""
+    head = f"{7:040d}"
+    pulls = (pull(7),)
+    assert stalled(pulls, gates_run(1, head), gates_run(2, head, conclusion="skipped")) == [1], "the real run that failed at startup"
+    assert stalled(pulls, gates_run(2, head, conclusion="skipped")) == []
+    real, skipped = wf(5), wf(6, conclusion="skipped")
+    assert watchdog.newest_run([real, skipped], f"{7:040d}") is real
+    [action] = recheck(gated(7), runs={GATES: [real, skipped]})
+    assert action["runs"] == [5], "the failed run is rerun: the skipped run did not hide it"
+
+
+def test_a_rerun_in_progress_of_a_red_gate_is_not_cancelled_whatever_its_age():
+    """R2-2 of PR #90: the owner's rerun of a red `python` is neither red nor, once old, a young run."""
+    def run_of(name: str, status: str, conclusion: str | None, number: int) -> dict:
+        return {"databaseId": number, "name": name, "status": status, "conclusion": conclusion}
+
+    leak = run_of("leak", "COMPLETED", "SUCCESS", 9)
+    old = wf(5, status="in_progress", conclusion=None, started="2026-11-05T10:00:00Z")
+    rerun = [leak, run_of("python", "COMPLETED", "FAILURE", 10), run_of("python", "IN_PROGRESS", None, 11)]
+    assert recheck(gated(7, rollup=rerun), runs={GATES: [old]}) == []
+    plain = [leak, run_of("python", "IN_PROGRESS", None, 11)]
+    assert [a["action"] for a in recheck(gated(7, rollup=plain), runs={GATES: [old]})] == ["recheck"], "no red run before it"
