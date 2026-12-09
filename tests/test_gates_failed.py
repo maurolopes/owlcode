@@ -274,7 +274,8 @@ def test_the_workflow_runs_mains_code_on_the_end_of_a_gates_run_or_a_review_one_
     """The workflow starts on the end of a gates run that did not pass (never a cancelled one: a newer run of the same group is
     not on the head yet) and on the end of a review that ran a job (an approve that came after the failed gate), and by hand.
     One concurrency group, with no cancel: each run reads every pull request, so the second finds the first's comment. The
-    job checks out main only and holds the implementer app's token with no write to code (agents/README.md "The guards")."""
+    job checks out main only and holds the implementer app's token with contents write, so that it can turn auto-merge off
+    (OWL-184, the owner's call of 2026-12-09)."""
     flow = yaml.safe_load(WORKFLOW.read_text())
     on = flow[True] if True in flow else flow["on"]
     assert on["workflow_run"] == {"workflows": ["gates", "Claude Code Review"], "types": ["completed"]}
