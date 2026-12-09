@@ -330,6 +330,17 @@ def test_a_current_heads_gates_run_that_failed_in_attempt_1_is_checked_once_gate
     assert stalled((pull(7), pull(8)), gates_run(1, head), gates_run(2, f"{8:040d}")) == [1, 2]
 
 
+def test_a_label_run_never_hides_a_full_gates_run_that_failed_at_startup():
+    """OWL-179: a label run has jobs, so `rerun-gates` skips it; its newer id must not hide the failed full run."""
+    head = f"{7:040d}"
+    label = {**gates_run(2, head, conclusion="success"), "display_title": f"{watchdog.LABEL_RUN}docs"}
+    assert stalled((pull(7),), gates_run(1, head), label) == [1]
+    mirror = importlib.util.spec_from_file_location("gates_mirror_for_test", REAL_REPO / ".github" / "gates_mirror.py")
+    module = importlib.util.module_from_spec(mirror)
+    mirror.loader.exec_module(module)
+    assert watchdog.LABEL_RUN == module.LABEL_RUN
+
+
 def run_step(tmp_path: Path, pulls: list[dict], runs: list[dict] | None = None, fail: str | None = None,
              name: str = STEP, more: list | None = None,
              extra: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], list[str]]:

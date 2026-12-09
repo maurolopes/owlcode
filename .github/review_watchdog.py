@@ -191,6 +191,7 @@ QUERY = """query($owner: String!, $name: String!) {
 
 WAIT = timedelta(minutes=15)
 REPORT_WAIT = timedelta(minutes=10)  # the job `report` ends within a few minutes of the review's verdict
+LABEL_RUN = "gates label run: "  # gates_mirror.py's LABEL_RUN (a test holds them equal): the title of a label run
 RETRY_WAIT = timedelta(minutes=5)  # gates-retry starts within a minute of the failure
 FAILED = {"failure", "startup_failure"}
 PASSED = {"success", "skipped"}  # the other jobs of a review run whose failed `report` alone may run again
@@ -454,7 +455,10 @@ def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[st
 def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]], now: datetime) -> list[int]:
     """The ids of the `gates` runs to check for a failure at startup ("Gates that never started" in the docstring)."""
     heads = {str(p.get("headRefOid")) for p in pulls if p.get("headRefOid")}
-    runs = [r for r in runs if r.get("event") == "pull_request" and r.get("conclusion") != "skipped"]  # a skipped run holds no check
+    # a skipped run holds no check; a label run (OWL-176) has jobs, so `rerun-gates` skips it, and its newer id would hide a
+    # full run that failed at startup: only full runs count here
+    runs = [r for r in runs if r.get("event") == "pull_request" and r.get("conclusion") != "skipped"
+            and not str(r.get("display_title") or "").startswith(LABEL_RUN)]
 
     def numbers(run: Mapping[str, Any]) -> set[int]:  # the run's own list: its display_title is the pull request's title
         return {int(p["number"]) for p in run.get("pull_requests") or [] if isinstance(p, Mapping) and "number" in p}
