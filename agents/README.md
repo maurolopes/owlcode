@@ -689,7 +689,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   For each required check of the ruleset (`leak`, `python` and each check of `GATES_CHECKS`) that the pull request's own check rollup lacks or has not
   done, it reruns the latest `pull_request` run of that check's workflow for the head when it failed in attempt 1, with
   GitHub Actions' token. When none can be rerun, or GitHub refuses, it puts the label `recheck` on the pull request with
-  the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled`. Only `recheck` starts a full run of the gates. A run for any other label (the Area
+  the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled`. In a product's gates workflow (the loop's own `gates.yml` runs every label in full until OWL-177), only `recheck` starts a full run of the gates. A run for any other label (the Area
   label at the opening, `escalated`, `decide`, `owner-approved`, `apply-workflow-patch`) runs each gate job on GitHub's runner and
   copies the result of the head's last full run with `.github/gates_mirror.py`, in place of a full run on a paid runner (the owner's
   call, 2026-12-09, OWL-176: one pull request's head had three full runs, and each label added one). The job still always runs and
@@ -727,7 +727,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   pays for GitHub minutes sets `LOOP_WATCH_RUNNER`. tests/test_ci.py names each job's runner, so a new job chooses one
   on purpose. The product's own jobs and their containers are in the files that its AGENTS.md points to.
   The short jobs run main's `.github/*.py` scripts with the runner's `python3` (3.12), not the project's 3.14:
-  a test parses `verdict.py`, `linear.py`, `branch_update.py`, `gates_retry.py`, `gates_failed.py`, `review_steps.py`, `review_report.py`,
+  a test parses `verdict.py`, `linear.py`, `branch_update.py`, `gates_retry.py`, `gates_failed.py`, `gates_mirror.py`, `review_steps.py`, `review_report.py`,
   `review_jobs.py`, `verdict_rerun.py` and `review_watchdog.py` as 3.12 syntax, so a 3.13 syntax fails the gates. It
   holds the syntax only, not a library call new in 3.13; the other choice, `actions/setup-python`, costs seconds in every short job.
 
