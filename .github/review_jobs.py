@@ -30,7 +30,9 @@
         for the owner's label, as `review_report.py check` wrote it (OWL-168), whoever posted the approve: a label stands for one head
     python3 -I .github/review_jobs.py again
         `carry`: a real commit after the approve gets a new review as round 1 (env PR, HEAD, REVIEWER, MAIN,
-        DISPATCH, GITHUB_REPOSITORY, GH_TOKEN; it reads reviews.jsonl, which `carry` wrote)
+        DISPATCH, GITHUB_REPOSITORY, GH_TOKEN; it reads reviews.jsonl, which `carry` wrote). A push to a ready pull request
+        whose head before the push has no check `verdict` at all gets a review too, with no comment (OWL-163; the
+        payload's `before` and labels, GITHUB_EVENT_PATH): the label `decide` gets none
 
 The logic moved here from the workflow's `run:` blocks with no change of behaviour, so that a change of it is a pull request
 that the owner reviews and merges, never a patch of a workflow file that the owner applies by hand. The commands
@@ -381,24 +383,57 @@ def carry() -> int:
     return 0
 
 
+def never_reviewed(repo: str) -> str:
+    """The head before this push, when that head has no check `verdict` at all, or "". No review ran or runs for it: a ready
+    mark that started no workflow (a conflict with main), or a review that never started. `carry` only copies an earlier
+    verdict, so without this the new head waited with nobody told (OWL-163, seen on 2026-12-07). A head before the push
+    that has a check, in progress or completed, keeps the rules of `carry`, `rereview` and the job `report`: a review
+    runs, or gave its verdict. The label `decide` waits on the owner (a round past the third gets it and no review). The
+    payload of the `synchronize` event gives the head before the push (`before`) and the labels; a payload without them, or
+    a read of the checks that fails, starts nothing."""
+    path = os.environ.get("GITHUB_EVENT_PATH", "")
+    if not path or not Path(path).is_file():
+        return ""
+    event = json.loads(Path(path).read_text())
+    before, pull = str(event.get("before") or ""), event.get("pull_request")
+    if not re.fullmatch(r"[0-9a-f]{40}", before) or not isinstance(pull, dict):
+        return ""
+    if "decide" in {str(label.get("name")) for label in pull.get("labels") or [] if isinstance(label, dict)}:
+        return ""
+    read = gh("api", f"repos/{repo}/commits/{before}/check-runs?check_name=verdict&per_page=1", "--jq", ".total_count",
+              check=False, stderr=subprocess.PIPE)
+    if read.returncode != 0 or read.stdout.strip() != "0":
+        return ""
+    return before
+
+
 def again() -> int:
     """A real commit after the approve leaves the head with no check `verdict`, and no implementer has anything to
     fix: before this step the pull request waited with nobody told. So the review runs again, as round 1 (the owner's call,
     2026-10-28): first a comment whose first words are verdict.py's PUSHED, from which the review counts its rounds again,
     then a review started by hand. GitHub Actions' token may start a workflow_dispatch run. An older main's verdict.py
-    has no command `rereview`: nothing then."""
+    has no command `rereview`: no comment and no new round 1 then. A push to a ready pull request whose head before the
+    push has no check `verdict` at all (`never_reviewed`) starts a review too, also a merge of main and also with an older
+    verdict.py, with no comment: the review counts its round from the earlier verdicts, as for a ready mark. A head that the
+    step `carry` gave the approve's check (its check.json is not empty) gets no review: a branch update after an approve
+    whose earlier `carry` run was cancelled or failed."""
     pr, repo = env("PR"), env("GITHUB_REPOSITORY")
     run = python(VERDICT, "rereview", "reviews.jsonl", "--reviewer", env("REVIEWER"), "--head", env("HEAD"), check=False)
     word = run.stdout.rstrip("\n") if run.returncode == 0 else "false"
-    if word != "pushed":
+    if word == "pushed":
+        comment = gh("pr", "comment", pr, "-R", repo, "--body",
+                     f'{PUSHED_TEXT} The review runs again as round 1 (agents/reviewer.md "Rounds").',
+                     stdout=subprocess.DEVNULL, check=False)
+        if comment.returncode != 0:
+            say(f"::warning::PR #{pr}: the comment failed, so the review may count an extra round: answer on the issue")
+        why = "the approve does not cover the new head"
+    elif not (Path("check.json").is_file() and Path("check.json").stat().st_size) and (before := never_reviewed(repo)):
+        # the step `carry` wrote no check on the new head: a branch update that it gave the approve's check gets no review
+        why = f"the head before this push ({before[:7]}) has no check verdict"
+    else:
         return 0
-    comment = gh("pr", "comment", pr, "-R", repo, "--body",
-                 f'{PUSHED_TEXT} The review runs again as round 1 (agents/reviewer.md "Rounds").',
-                 stdout=subprocess.DEVNULL, check=False)
-    if comment.returncode != 0:
-        say(f"::warning::PR #{pr}: the comment failed, so the review may count an extra round: answer on the issue")
     gh("workflow", "run", "claude-code-review.yml", "-R", repo, "--ref", env("MAIN"), "-f", f"pr={pr}", token=env("DISPATCH"))
-    say(f"::notice::PR #{pr}: the approve does not cover the new head, so a new review runs")
+    say(f"::notice::PR #{pr}: {why}, so a new review runs")
     return 0
 
 
