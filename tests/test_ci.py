@@ -366,7 +366,7 @@ REVIEWER_KEY, IMPLEMENTER_KEY = "REVIEWER_APP_PRIVATE_KEY", "IMPLEMENTER_APP_PRI
 # the steps that may name each app's private key, as (workflow file, job, step id): for the reviewer app the key-shape check
 # of `start`, the four token steps, the review watchdog's (comments only, pull requests write) and the rerun's
 # check; for the implementer app the token that turns on auto-merge, the review watchdog's merge try (OWL-180), the branch update's, the token of the workflow
-# `gates-failed` (it comments on an approved head whose gates did not pass: pull requests write), the rerun's auto-merge and
+# `gates-failed` (it comments on an approved head whose gates did not pass, and turns off its auto-merge: pull requests write and contents write, OWL-184), the rerun's auto-merge and
 # the token of the workflow `attribution`, which removes an attribution line from a pull request's text (pull requests write)
 KEY_STEPS = {
     REVIEWER_KEY: {(REVIEW.name, "start", "access"), (REVIEW.name, "start", "token"), (REVIEW.name, "review", "token"),
