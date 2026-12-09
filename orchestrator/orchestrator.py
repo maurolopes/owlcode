@@ -2492,6 +2492,7 @@ class HerdrHost:
     of the orchestrator does not end it. Checked by hand as the agents' user, 2026-11-10."""
 
     done_is_idle = True  # a pane at rest after a turn shows `done`: the slots count it as an idle session (OWL-146)
+    done_wakes_todo = True  # the same pane asked the owner and waits: an issue back in Todo wakes it, as `wake` accepts `done` (OWL-158)
 
     def __init__(self, run: Run = run_quiet) -> None:
         self.run = run
@@ -4424,7 +4425,7 @@ class Runner:
             self.rest.read(spaces, now, getattr(self.host, "done_is_idle", False))
             busy = {k for k, status in spaces if status in BUSY}
             # On Paseo a first session that a daemon restart closed shows `done`, not `idle`: the Todo wake reaches it too (OWL-165).
-            # On herdr `done` is a finished run, so only `idle` counts there, as before.
+            # On herdr `done` is a pane at rest after its turn (a pi pane that asked the owner), so it counts there too (OWL-158).
             idle_now = {k for k, status in spaces if status == "idle"} - busy
             wakes_from = ("idle", "done") if getattr(self.host, "done_wakes_todo", False) else ("idle",)
             rest_of = {k for k, status in spaces if status in wakes_from} - busy
@@ -4532,7 +4533,7 @@ class Runner:
                              else Wait(key, waits))
                 continue
             # A key whose own start ended (a retry, `ended`, `unclaimed`) is no Todo-again case: the retry start comes, with no wake and no line.
-            own = key in ended or key in self.unclaimed or key in self.live
+            own = key in ended or key in self.unclaimed or key in self.live or self.own_unclaimed(by_key[key])
             woke = self.wake_todo(key, set() if own else rest_of, dry, {} if own else seen, lines, idle_now)
             if woke is not None:
                 lines += woke
@@ -4728,6 +4729,14 @@ class Runner:
         mine = [s for s in listed if s.get("workspace_id") == started.session]
         mine = mine or ([s for s in listed if s.get("label") == started.label] if started.label else [])
         return len(mine) == 1 and mine[0].get("agent_status") in FINISHED
+
+    def own_unclaimed(self, issue: Mapping[str, Any]) -> bool:
+        """The issue's newest run line is a start of this host (`own_token`) that no session claimed: a session writes its own line, with
+        no token, right after its claim. The issue's lines tell it, so a restart, which empties `unclaimed` and `live`, keeps it (OWL-158)."""
+        runs = [(made, body) for c in issue.get("comments") or []
+                if (body := str(c.get("body") or "")).startswith("Run: ") and (made := _seconds(c.get("created"))) is not None]
+        found = RUN_TOKEN.match(max(runs, key=lambda run: run[0])[1]) if runs else None
+        return bool(found and self.own_token(found.group(1)))
 
     def own_token(self, token: str) -> bool:
         """A start token that this process made, or that an earlier process of this host made (it ends with `-HOST`: `start_token`,

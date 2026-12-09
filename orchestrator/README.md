@@ -19,7 +19,7 @@ after two `claim_wait_seconds`. If `gh` cannot read the draft marks, the round p
 An issue that goes back to Todo while its first session waits idle (it asked the owner) gets one wake
 for that session, not a second session beside it; the start goes on when the host finds no session to wake. The wake
 accepts a session at rest: on Paseo the statuses `idle`, `closed` (a daemon restart closes an idle agent) and `error`; on herdr
-only `idle`. The decider's session of the key is never the one to wake. A woken key holds its slot while its session shows `idle`, or
+`idle` and `done` (a pane at rest after its turn, OWL-158). The decider's session of the key is never the one to wake. A woken key holds its slot while its session shows `idle`, or
 for `claim_grace_seconds` after the wake; then a key whose sessions show only `done` gets its start. When the key has sessions but none to wake, the log
 prints `KEY: Todo again, no idle session to wake (STATUSES)` and the start goes on (OWL-165). A setup
 failure does not count as a try. It halts all teams' starts and fix escalations. Wakes, closes and queue updates continue.
