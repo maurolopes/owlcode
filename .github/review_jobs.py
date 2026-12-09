@@ -412,9 +412,9 @@ def again() -> int:
     fix: before this step the pull request waited with nobody told. So the review runs again, as round 1 (the owner's call,
     2026-10-28): first a comment whose first words are verdict.py's PUSHED, from which the review counts its rounds again,
     then a review started by hand. GitHub Actions' token may start a workflow_dispatch run. An older main's verdict.py
-    has no command `rereview`: nothing then. A push to a ready pull request whose head before the push has no check
-    `verdict` at all (`never_reviewed`) starts a review too, with no comment: the review counts its round from the
-    earlier verdicts, as for a ready mark."""
+    has no command `rereview`: no comment and no new round 1 then. A push to a ready pull request whose head before the
+    push has no check `verdict` at all (`never_reviewed`) starts a review too, also a merge of main and also with an older
+    verdict.py, with no comment: the review counts its round from the earlier verdicts, as for a ready mark."""
     pr, repo = env("PR"), env("GITHUB_REPOSITORY")
     run = python(VERDICT, "rereview", "reviews.jsonl", "--reviewer", env("REVIEWER"), "--head", env("HEAD"), check=False)
     word = run.stdout.rstrip("\n") if run.returncode == 0 else "false"

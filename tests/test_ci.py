@@ -1051,8 +1051,9 @@ def test_a_real_commit_after_the_approve_gets_a_new_review(tmp_path):
     """(narrowed by the owner's call, 2026-11-02): `carry` gives no check to a real commit, and no implementer
     has anything to fix, so the job comments (verdict.py's PUSHED first: the review counts its rounds again from it) and
     starts a review of main's workflow with GitHub Actions' token, which may start a workflow_dispatch run. An automatic
-    merge of main starts none, also when main changed the pull request's lines: `carry` gives it the approve's check. A
-    dismissal, a carried check and an older main's verdict.py start nothing."""
+    merge of main after the approve starts none, also when main changed the pull request's lines: `carry` gives it the
+    approve's check. A dismissal, a carried check and an older main's verdict.py start nothing here, where the head before
+    the push has a check (a head with none: test_a_push_to_a_ready_pull_request_with_no_verdict_starts_its_review)."""
     from tests.test_verdict import verdict
 
     job = yaml.safe_load(REVIEW.read_text())["jobs"]["carry"]
