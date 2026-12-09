@@ -113,6 +113,12 @@ def test_a_passed_run_gives_nothing(monkeypatch, capsys):
     assert "no approved pull request has a gate of python web that did not pass" in capsys.readouterr().out
 
 
+def test_the_comment_says_to_rerun_the_full_run_when_the_failed_run_is_a_label_run():
+    """OWL-178: a label run only copies the head's newest full run, so its rerun fails again."""
+    text = gates.comment({"headRefOid": HEAD}, [run("python", "FAILURE", 10)])
+    assert "gates label run" in text and "rerun that full run" in text
+
+
 def test_a_second_run_on_the_same_head_gives_no_second_comment(monkeypatch, capsys):
     """Each head has its comment once: a rerun of the gates that fails again, or the end of a review after the end of the
     gates, finds the words of the head in the pull request's comments and says nothing, and the issue stays as it is."""
