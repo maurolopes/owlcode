@@ -4533,7 +4533,7 @@ class Runner:
                              else Wait(key, waits))
                 continue
             # A key whose own start ended (a retry, `ended`, `unclaimed`) is no Todo-again case: the retry start comes, with no wake and no line.
-            own = key in ended or key in self.unclaimed or key in self.live or self.own_unclaimed(by_key[key])
+            own = key in ended or key in self.unclaimed or key in self.live or self.own_unclaimed(by_key[key], entered)
             woke = self.wake_todo(key, set() if own else rest_of, dry, {} if own else seen, lines, idle_now)
             if woke is not None:
                 lines += woke
@@ -4730,13 +4730,20 @@ class Runner:
         mine = mine or ([s for s in listed if s.get("label") == started.label] if started.label else [])
         return len(mine) == 1 and mine[0].get("agent_status") in FINISHED
 
-    def own_unclaimed(self, issue: Mapping[str, Any]) -> bool:
-        """The issue's newest run line is a start of this host (`own_token`) that no session claimed: a session writes its own line, with
-        no token, right after its claim. The issue's lines tell it, so a restart, which empties `unclaimed` and `live`, keeps it (OWL-158)."""
+    def own_unclaimed(self, issue: Mapping[str, Any], entered: Callable[[str, str], float | None] | None = None) -> bool:
+        """The issue's newest run line is a start of this host (`own_token`), written since the issue's last move to Todo
+        (`todo_since`), that no session claimed: a session writes its own line, with no token, right after its claim. The issue's
+        lines tell it, so a restart, which empties `unclaimed` and `live`, keeps it. A line older than the move to Todo is of an earlier
+        stay: a session that asked the owner before its claim writes no line of its own, and it gets the Todo wake. When the time of the
+        move is unknown (no reader, a failed read, an issue made in Todo) the start is not own: the wake goes first (OWL-158)."""
         runs = [(made, body) for c in issue.get("comments") or []
                 if (body := str(c.get("body") or "")).startswith("Run: ") and (made := _seconds(c.get("created"))) is not None]
-        found = RUN_TOKEN.match(max(runs, key=lambda run: run[0])[1]) if runs else None
-        return bool(found and self.own_token(found.group(1)))
+        if not runs:
+            return False
+        made, body = max(runs, key=lambda run: run[0])
+        found = RUN_TOKEN.match(body)
+        since = self.todo_since(str(issue["identifier"]), entered)
+        return bool(found and self.own_token(found.group(1)) and since is not None and made > since)
 
     def own_token(self, token: str) -> bool:
         """A start token that this process made, or that an earlier process of this host made (it ends with `-HOST`: `start_token`,
