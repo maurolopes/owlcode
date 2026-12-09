@@ -25,7 +25,9 @@ says what it waits for.
         moved here from the workflow, so a change of the rules needs no workflow patch): read the pull requests and the
         review runs, `choose`, then comment and start each review or rerun each report. It reads GITHUB_REPOSITORY,
         GH_TOKEN (the reviewer app's: the comments and the pull requests), DISPATCH (GitHub Actions' token: the runs, the
-        jobs, the dispatch and the rerun), OWNER, MAIN (the default branch) and REVIEWER, and writes pulls.json in the
+        jobs, the dispatch and the rerun), OWNER, MAIN (the default branch) and REVIEWER, and
+        for the pass below, GATES_CHECKS (optional: the gates' checks, separated by spaces, default `python web`) and
+        GATES_WORKFLOW (optional, default `gates.yml`). It writes pulls.json in the
         working folder for `rerun-gates`. After these it makes the pass "A missing required check" below (it also reads the
         ruleset and the runs of `gates` and `leak`, with DISPATCH, and may put the label `recheck` on a pull request with
         GH_TOKEN). Exit 0; gh's code when a read of the pull requests or of the runs fails
