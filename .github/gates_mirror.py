@@ -7,6 +7,7 @@
         cancelled or skipped, the run has no such job, no full run exists, or the run did not end within --timeout seconds
         (default 1100: under the 20 minutes of a gate job). With no full run yet, it looks again for --appear seconds (default
         60) before it fails: a pull request that opens with a label starts the full run and the label run in the same second.
+        A read of `gh` that fails is tried again at the next poll and fails the job only at --timeout (a transient error is no verdict).
         It reads GITHUB_REPOSITORY (when --repo is not given) and GH_TOKEN, and calls `gh`. Standard library only
         (DECISIONS.md "Tooling"); the runner's python3 is 3.12.
 
@@ -78,27 +79,41 @@ def job_result(jobs: Mapping[str, Any], name: str) -> str | None:
     return f"the job {name} of the full run ended with {bad[0]}" if bad else None
 
 
+def read_runs(read: Result) -> list[Mapping[str, Any]] | None:
+    """The full runs of a read of the runs endpoint (none: an empty list), or None when the read failed or is no JSON."""
+    try:
+        return full_runs(json.loads(read.out)) if not read.code else None
+    except json.JSONDecodeError:
+        return None
+
+
 def mirror(repo: str, job: str, sha: str, workflow: str, timeout: float, appear: float, poll: float) -> int:
     """0 when the newest full run of the head passed in its job `job`, else 1 (the module's docstring)."""
     start = time.monotonic()
     looking = f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={sha}&event=pull_request&per_page=100"
     while True:
         read = gh("api", looking)
-        run = newest(full_runs(json.loads(read.out))) if not read.code and read.out.strip() else None
+        runs = read_runs(read)  # None for a read that failed: it is tried again at the next poll, never a verdict
+        run = newest(runs) if runs else None
         waited = time.monotonic() - start
-        if run is None and waited >= appear:
-            say(f"::error::no full run of {workflow} exists for the head {sha}" + (" (the read failed)" if read.code else ""))
+        if runs is None and waited >= timeout:
+            say(f"::error::the runs of {workflow} for the head {sha} could not be read within {int(timeout)} seconds")
+            return 1
+        if runs is not None and run is None and waited >= appear:
+            say(f"::error::no full run of {workflow} exists for the head {sha}")
             return 1
         if run is not None and run.get("status") == DONE:
             jobs = gh("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
-            why = f"the jobs of the run {run['id']} could not be read" if jobs.code else job_result(json.loads(jobs.out), job)
-            if why:
-                say(f"::error::{why}: {run.get('html_url') or run['id']}")
-                return 1
-            say(f"the job {job} of the full run {run['id']} passed for the head {sha}: {run.get('html_url') or ''}")
-            return 0
+            if not jobs.code:  # a failed read of the jobs is tried again too
+                why = job_result(json.loads(jobs.out), job)
+                if why:
+                    say(f"::error::{why}: {run.get('html_url') or run['id']}")
+                    return 1
+                say(f"the job {job} of the full run {run['id']} passed for the head {sha}: {run.get('html_url') or ''}")
+                return 0
         if run is not None and waited >= timeout:
-            say(f"::error::the full run {run['id']} did not end within {int(timeout)} seconds: {run.get('html_url') or ''}")
+            say(f"::error::the full run {run['id']} did not end, or its jobs could not be read, within {int(timeout)} seconds: "
+                f"{run.get('html_url') or ''}")
             return 1
         time.sleep(poll)
 

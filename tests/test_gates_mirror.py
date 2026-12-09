@@ -46,10 +46,11 @@ class Tools:
     each run by its id. The clock moves by the poll time at each sleep, so a wait ends without a real one."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, runs: list[list[dict[str, Any]]], by_run: dict[int, dict[str, Any]] | None = None,
-                 fail_reads: int = 0):
+                 fail_reads: int = 0, fail_at: tuple[int, ...] = ()):
         self.calls: list[str] = []
         self.now = 0.0
         self.runs, self.by_run, self.fail_reads = list(runs), by_run or {}, fail_reads
+        self.reads, self.fail_at = 0, fail_at  # the reads of the runs that fail, by their number
         monkeypatch.setattr(mirror, "gh", self.gh)
         monkeypatch.setattr(mirror.time, "sleep", self.sleep)
         monkeypatch.setattr(mirror.time, "monotonic", lambda: self.now)
@@ -63,6 +64,9 @@ class Tools:
         if "/jobs" in path:
             ident = int(path.split("/runs/")[1].split("/")[0])
             return mirror.Result(0, json.dumps(self.by_run[ident])) if ident in self.by_run else mirror.Result(1, "")
+        self.reads += 1
+        if self.reads in self.fail_at:
+            return mirror.Result(1, "")
         if self.fail_reads:
             self.fail_reads -= 1
             return mirror.Result(1, "")
@@ -97,7 +101,7 @@ def test_a_full_run_in_progress_is_waited_for_and_then_passes(monkeypatch: pytes
 def test_a_full_run_that_does_not_end_in_time_gives_a_failure(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     Tools(monkeypatch, [[wf(5, "queued")]])
     code, out = copy(capsys, timeout=60)
-    assert code == 1 and "did not end within 60 seconds" in out
+    assert code == 1 and "did not end, or its jobs could not be read, within 60 seconds" in out
 
 
 def test_a_cancelled_full_run_gives_a_failure(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -153,15 +157,30 @@ def test_the_newest_full_run_decides_and_a_rerun_is_newer_than_a_later_run(
     assert copy(capsys)[0] == 1
 
 
-def test_a_failed_read_is_tried_again_and_a_read_that_keeps_failing_gives_a_failure(
+def test_a_failed_read_is_tried_again_and_fails_only_at_the_timeout(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """R1-1: a read that fails (a 5xx, a rate limit) is no verdict, also after the `appear` time, while the run is in progress."""
     Tools(monkeypatch, [[wf(5)]], {5: jobs(python="success")}, fail_reads=2)
     assert copy(capsys)[0] == 0
-    Tools(monkeypatch, [[wf(5)]], {5: jobs(python="success")}, fail_reads=99)
-    code, out = copy(capsys)
-    assert code == 1 and "the read failed" in out
+    # the run is in progress, the reads 4 to 7 fail after the `appear` time (30 s), then the run passes
+    tools = Tools(monkeypatch, [[wf(5, "in_progress")]] * 8 + [[wf(5)]],
+                  {5: jobs(python="success")}, fail_at=(4, 5, 6, 7))
+    code, out = copy(capsys, appear=30, timeout=600)
+    assert code == 0 and tools.now == 120, "13 reads (4 failed), a poll of 10 seconds between them, past the 30 seconds of `appear`"
+    Tools(monkeypatch, [[wf(5)]], {5: jobs(python="success")}, fail_reads=999)
+    code, out = copy(capsys, timeout=60)
+    assert code == 1 and "could not be read within 60 seconds" in out
     Tools(monkeypatch, [[wf(5)]], {})  # the jobs of the run cannot be read
-    code, out = copy(capsys)
+    code, out = copy(capsys, timeout=60)
+    assert code == 1 and "jobs could not be read" in out
+
+
+def test_a_reply_that_is_no_json_is_a_failed_read(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(mirror, "gh", lambda *args: mirror.Result(0, "<html>bad gateway</html>"))
+    monkeypatch.setattr(mirror.time, "sleep", lambda seconds: None)
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr(mirror.time, "monotonic", lambda: float(next(clock)))
+    code, out = copy(capsys, timeout=60)
     assert code == 1 and "could not be read" in out
 
 
