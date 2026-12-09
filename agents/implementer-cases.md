@@ -10,7 +10,7 @@ owner", "When a review asks for changes").
 
 An issue already In Progress that carries `restart` is yours: remove the label before anything else (`unlabel KEY
 restart`). That is your claim (when the command fails, another run removed it first: stop). Write the run line ("Before you change a file"
-step 2), then go on from that section's step 5, with the issue as it is now.
+step 2), then go on from that section's step 3, with the issue as it is now.
 
 The draft of a fix round's claim and the label `restart` meet here. A run that stops in its round leaves the draft: the owner
 then adds `restart`. The claim has a window (agents/README.md "Until an orchestrator exists"): a second run that
@@ -41,7 +41,7 @@ you now. The next review is round 1 again, and the review workflow also removes 
 ## An open Decision
 
 An issue in Todo with a section "Decision" and no answer (no line that starts with `The owner's call` or `Decider's
-answer`, in that section or in a comment: agents/planner.md "The issue", State) is a choice not made. Before the claim
+answer`, in that section or in a comment: agents/planner.md "The issue", State) is a choice not made. When you read the issue (step 1), before the claim
 and before a worktree, move it back to Decide (`state KEY Decide`) with one comment, `No answer to the section
 Decision: back to Decide.`, and stop. The orchestrator does the same before it starts a run (orchestrator/README.md "An
 open choice gets no run"), so this case is for a start by hand.
@@ -116,7 +116,7 @@ refuses a patch that holds a path outside `.github/workflows/`.
 A run that the start sends as a draft stack (agents/README.md "What can start now": the issue's only open blocker is in
 In Review, or in Approved with its pull request open) works ahead of that blocker's merge (also the new issue of a split pull request: "A split over 400 lines", whose text names the branch that holds its commits: start the worktree from that branch). In order:
 
-1. Claim the issue as "Before you change a file" step 2 says, write the run line (that step), and write one more comment on it: `Draft stack on KEY
+1. Claim the issue as "Before you change a file" step 2 says, write the run line (that step), do steps 3 and 4 of that section, and write one more comment on it: `Draft stack on KEY
    (branch BLOCKER-BRANCH)`. That comment is the mark that a later run reads ("The resume" below). A
    later run that resumes the stack writes its own run line. Start the worktree from the
    blocker's branch: `mise run start abc-12-short-name --from BLOCKER-BRANCH` (the blocker's pull request names its
