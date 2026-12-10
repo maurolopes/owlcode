@@ -1,0 +1,16 @@
+{
+  "owl-guards": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I .agents/guards/agy.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
