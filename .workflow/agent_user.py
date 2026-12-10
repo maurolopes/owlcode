@@ -116,6 +116,7 @@ import fcntl
 import fnmatch
 import getpass
 import hashlib
+import http.client
 import io
 import ipaddress
 import json
@@ -476,7 +477,7 @@ def install_agy(home: Path, version: str) -> None:
     url = AGY_URL.format(version=version, build=build, folder=folder, arch=arch)
     try:
         data = download(url)
-    except OSError as e:  # URLError (no network, DNS, a 404 when Google moves the file), HTTPError and a timeout are OSErrors
+    except (OSError, http.client.HTTPException) as e:  # URLError (no network, DNS, a 404 when Google moves the file), HTTPError and a timeout are OSErrors; a download cut short (IncompleteRead) is an HTTPException only
         raise Refused(f"cannot download {url} ({type(e).__name__}): nothing is installed, run `user` again") from None
     got = hashlib.sha256(data).hexdigest()
     if got != sums[arch]:
