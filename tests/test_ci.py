@@ -1681,8 +1681,8 @@ def test_a_pure_bump_may_change_agents_md_only_between_the_markers(tmp_path):
 
 
 def test_the_loops_own_repository_takes_no_bump_without_an_issue(tmp_path):
-    """OWL-194 (R1-1 of PR #122): main has no pin here, so a branch `loop-bump-SHORT` is no bump: the check fails with the
-    reason, and no review starts."""
+    """OWL-194 (R1-1 of PR #122): main has no pin here, so a branch `loop-bump-SHORT` is no bump: the check fails as for
+    any branch with no key, and no review starts."""
     loop_sync = (REPO / ".workflow" / "loop_sync.py").read_text()
     out = tmp_path / "out"
     pr = json.dumps({"headRefOid": "abc123", "headRefName": "loop-bump-123abcdef012", "title": "Bump the loop"})
@@ -1690,7 +1690,7 @@ def test_the_loops_own_repository_takes_no_bump_without_an_issue(tmp_path):
              ("check_name=verdict", "[]", 0), ("check-runs", "99", 0)]
     _, calls = run_step(tmp_path / "nopin", "start", OPEN_STEP, rules, {".workflow/loop_sync.py": loop_sync},
                         {"GITHUB_OUTPUT": str(out), "LABELED_HEAD": ""})
-    assert "check=" not in out.read_text() and any("has no pin" in c and "conclusion=failure" in c for c in calls)
+    assert "check=" not in out.read_text() and any("No issue: put its key in the title" in c and "conclusion=failure" in c for c in calls)
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="no jq")

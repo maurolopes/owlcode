@@ -293,7 +293,7 @@ def open_check() -> int:
             output(head=head)
             return 0
         key = python(LINEAR, "key-from", branch, title).stdout.rstrip("\n")
-        if not key and BUMP_BRANCH.fullmatch(branch):
+        if not key and BUMP_BRANCH.fullmatch(branch) and (HERE.parent / ".workflow" / "loop.toml").is_file():  # no pin on main: the generic no-key check below
             extra = bump_extras(repo, pr, head, data.get("baseRefName") or "main")
             if not extra:
                 say(f"::notice::{branch} is a pure bump of the loop's files (the pin and the listed files): it needs no issue")
