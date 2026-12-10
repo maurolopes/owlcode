@@ -9,8 +9,9 @@ An action of another kind, or an input that is not such an object, is allowed: a
 
 From a shell: the action on stdin, the answer on stdout, exit status 0 (`python3 .agents/guards/guard.py`). From Python:
 `decide(action)`. Each harness has a small adapter that turns its own tool call into the action and the answer into its own
-reply (Claude Code's: .claude/hooks/adapter.py; pi's: .agents/guards/pi.ts). The guards: edit_in_worktree.py (no
-change in the main checkout) and kill_by_pid.py (no kill by name or of a process group). Standard library only, and Python 3.9 (macOS's own python3).
+reply (Claude Code's: .claude/hooks/adapter.py; pi's: .agents/guards/pi.ts; agy's: .agents/guards/agy.py). The guards:
+edit_in_worktree.py (no change in the main checkout) and kill_by_pid.py (no kill by name or of a process group).
+Standard library only, and Python 3.9 (macOS's own python3).
 """
 
 from __future__ import annotations
