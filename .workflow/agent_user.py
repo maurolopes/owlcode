@@ -1836,7 +1836,8 @@ def session_env(sh: Sh, home: Path, environ: dict[str, str], profile: str = DEFA
     its harness signs in to itself has none), and its provider's variables, in that harness's terms
     (`claude`, the subscription's token and no API key, since Claude Code prefers ANTHROPIC_API_KEY to
     the token without a word; `pi-ollama`, Ollama Cloud's key, and no Claude token), the Linear key, and the measuring key when the Keychain holds one: under its own name, so no
-    command of the product and no test of the run calls a model by accident (the product reads OPENROUTER_API_KEY)."""
+    command of the product and no test of the run calls a model by accident (the product reads OPENROUTER_API_KEY). The harness's
+    fixed variables (`Harness.env`: agy's update stays off) come with them."""
     chosen = PROFILES[profile]
     own = ((chosen.key, chosen.variable),) if chosen.key else ()  # a sign-in profile's harness holds its own
     env = keys_env(sh, home, environ, (*own, *SESSION_KEYS), SESSION_OPTIONAL_KEYS, profile, review_profile)
@@ -1846,8 +1847,8 @@ def session_env(sh: Sh, home: Path, environ: dict[str, str], profile: str = DEFA
 
 
 def own_variables(sh: Sh, name: str) -> dict[str, str]:
-    """The variables that the profile `name` alone sets: its provider's variables and its key's (a profile on its harness's own
-    sign-in has no key)."""
+    """The variables that the profile `name` alone sets: its harness's fixed variables (`Harness.env`), its provider's
+    variables and its key's (a profile on its harness's own sign-in has no key)."""
     chosen = PROFILES[name]
     found = {**dict(HARNESSES[chosen.harness].env), **dict(provider_env(chosen))}
     if chosen.key:
