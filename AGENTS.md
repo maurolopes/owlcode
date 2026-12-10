@@ -63,8 +63,8 @@ rules are there). The skills read this table. A product's own AGENTS.md holds it
   commits when it exists: a restarted run's, agents/implementer.md; with `--from BRANCH`, from that branch: a draft
   stack, agents/implementer-cases.md "A draft stack"), installs its dependencies there (the product's task `start:deps`) and
   warms its caches in the background (the product's task `start:warm`, when it has one). Edits already made in the main
-  checkout move with `--carry` (add the new files' paths). In a harness that has the guards' adapter (Claude Code and
-  pi), the edit guard refuses the file tools in the main checkout (agents/README.md "The guards of a run"), and the
+  checkout move with `--carry` (add the new files' paths). In a harness that has the guards' adapter (Claude Code, pi and
+  agy), the edit guard refuses the file tools in the main checkout (agents/README.md "The guards of a run"), and the
   commit hook refuses a commit on main. One concern per branch: the next change runs `start` again, and the push hook
   refuses a branch whose pull request is merged. Never `git worktree remove --force` a worktree you did not make.
 - **The fast checks run on push, the gates on the pull request.** The commit hook runs lint and types on what is staged;
