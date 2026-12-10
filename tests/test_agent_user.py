@@ -6,6 +6,7 @@ script runs goes through a fake: no test touches the system's users or Keychain.
 import base64
 import calendar
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -2993,9 +2994,10 @@ def test_a_wrong_checksum_stops_the_install_and_installs_nothing(tmp_path, agy_d
 
 
 @pytest.mark.parametrize("fault", [urllib.error.URLError("no network"), TimeoutError("timed out"),
+                                   http.client.IncompleteRead(b"half", 100),
                                    urllib.error.HTTPError("https://example.invalid", 404, "Not Found", None, None)])
 def test_a_failed_download_is_a_refusal_with_the_step_to_run_and_writes_nothing(tmp_path, monkeypatch, fault):
-    """No network, a timeout, or a 404 when Google moves the tarball: `user` gives one line, never a traceback (`main` catches
+    """No network, a timeout, a download cut short (an HTTPException, no OSError), or a 404 when Google moves the tarball: `user` gives one line, never a traceback (`main` catches
     Refused only)."""
     def fail(url):
         raise fault
@@ -3126,3 +3128,8 @@ def test_check_gives_one_line_for_agy_s_install(tmp_path):
     (home / ".local" / "bin" / "agy").unlink()
     [agy] = [line for line in agent.check(FakeSh(ours), "owner", tmp_path / "owner", home) if line.name.startswith("agy")]
     assert agy.status == "FAIL" and "agy is missing: run `user` again" in agy.detail
+
+
+def test_the_version_agy_1_5_27_prints_is_read_as_the_pin():
+    """Measured 2026-12-10 on the pinned arm64 tarball: `antigravity --version` prints `1.5.27` and nothing else."""
+    assert agent.version("1.5.27\n") == agent.HARNESSES["agy"].version == "1.5.27"
