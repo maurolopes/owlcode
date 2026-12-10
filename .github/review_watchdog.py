@@ -98,7 +98,8 @@ and the time of the last try. After the 10th try that failed too, one comment fo
 and no more starts. Without the jobs of the latest run (their read failed), the watchdog waits for the next pass.
 The same holds for a review that ended with no review (OWL-191): on 2026-12-09 the run and its job `review` passed, the
 model posted nothing, and the job `report` wrote a failed check `verdict` with the title "No verdict". A head whose latest
-review run completed, with the conclusion `success` too, and whose failed check has that title, is a failed try: the job
+review run completed, with the conclusion `success` too, and whose failed check has that title and the summary of a model that ended its turn (not the summary of a round past the third,
+which GitHub skips), is a failed try: the job
 `review` passing does not matter. The limits stay (RETRY_EVERY, MAX_TRIES, the one `review-miss`, no new round).
 
 Gates that never started. GitHub can fail a run at startup: conclusion `failure`, zero jobs. The workflow
@@ -198,7 +199,7 @@ QUERY = """query($owner: String!, $name: String!) {
               oid
               committedDate
               checkSuites(first: 50) {
-                nodes { createdAt checkRuns(first: 10, filterBy: {checkName: "verdict"}) { nodes { name status conclusion title completedAt } } }
+                nodes { createdAt checkRuns(first: 10, filterBy: {checkName: "verdict"}) { nodes { name status conclusion title summary completedAt } } }
               }
             }
           }
@@ -304,11 +305,16 @@ def verdict_conclusions(pull: Mapping[str, Any]) -> set[str]:
 
 
 NO_VERDICT_TITLE = "No verdict"  # the title that `verdict.py check_body` gives a check when the review posted no review
+# The start of the summary that `verdict.py` gives that check when the model step ran and ended with no review
+# (`NO_VERDICT["success"]`). The title is the same for a skipped model step (a round past the third), which is no try.
+NO_VERDICT_MODEL_ENDED = "The model ended its turn with no review."
 
 
 def ended_without_verdict(pull: Mapping[str, Any]) -> bool:
-    """Whether a completed check `verdict` of the head has the title "No verdict": the review ended and posted no review."""
+    """Whether a completed check `verdict` of the head has the title "No verdict" and the summary of a model that ended its
+    turn with no review. A skipped model step (a round past the third) has the same title and another summary: it is no try."""
     return any(str(run.get("status")).upper() == "COMPLETED" and run.get("title") == NO_VERDICT_TITLE
+               and str(run.get("summary") or "").startswith(NO_VERDICT_MODEL_ENDED)
                for suite in nodes(head_commit(pull).get("checkSuites")) for run in nodes(suite.get("checkRuns")))
 
 
