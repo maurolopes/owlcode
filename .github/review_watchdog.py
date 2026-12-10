@@ -9,7 +9,7 @@ says what it waits for.
     python3 .github/review_watchdog.py failed-reviews PULLS RUNS
         the id of each review run whose jobs `choose` reads, one a line: the latest run of each open pull request, when it
         failed in attempt 1 (see "A report that failed" below), or in any attempt when the head has a failed check `verdict` and
-        no passed one (see "A review that failed"); also a run that passed, when that check's title is "No verdict" (OWL-191)
+        no passed one (see "A review that failed"); also a run that passed, when that check says that the model ended its turn with no review (OWL-191, OWL-192)
     python3 .github/review_watchdog.py choose PULLS RUNS --now TIME --owner LOGIN --bot LOGIN [--jobs JOBS]
         what to do, one JSON object a line, from the query's reply in the file PULLS and the review workflow's latest runs
         in RUNS (the runs API's reply): {"pr": N, "head": SHA, "action": ACTION, "marker": TEXT, "run": ID}, ACTION one of
@@ -98,7 +98,8 @@ and the time of the last try. After the 10th try that failed too, one comment fo
 and no more starts. Without the jobs of the latest run (their read failed), the watchdog waits for the next pass.
 The same holds for a review that ended with no review (OWL-191): on 2026-12-09 the run and its job `review` passed, the
 model posted nothing, and the job `report` wrote a failed check `verdict` with the title "No verdict". A head whose latest
-review run completed, with the conclusion `success` too, and whose failed check has that title, is a failed try: the job
+review run completed, with the conclusion `success` too, and whose failed check has that title and the summary of a model that ended its turn (not the summary of a round past the third,
+which GitHub skips), is a failed try: the job
 `review` passing does not matter. The limits stay (RETRY_EVERY, MAX_TRIES, the one `review-miss`, no new round).
 
 Gates that never started. GitHub can fail a run at startup: conclusion `failure`, zero jobs. The workflow
@@ -198,7 +199,7 @@ QUERY = """query($owner: String!, $name: String!) {
               oid
               committedDate
               checkSuites(first: 50) {
-                nodes { createdAt checkRuns(first: 10, filterBy: {checkName: "verdict"}) { nodes { name status conclusion title completedAt } } }
+                nodes { createdAt checkRuns(first: 10, filterBy: {checkName: "verdict"}) { nodes { name status conclusion title summary completedAt } } }
               }
             }
           }
@@ -304,11 +305,16 @@ def verdict_conclusions(pull: Mapping[str, Any]) -> set[str]:
 
 
 NO_VERDICT_TITLE = "No verdict"  # the title that `verdict.py check_body` gives a check when the review posted no review
+# The start of the summary that `verdict.py` gives that check when the model step ran and ended with no review
+# (`NO_VERDICT["success"]`). The title is the same for a skipped model step (a round past the third), which is no try.
+NO_VERDICT_MODEL_ENDED = "The model ended its turn with no review."
 
 
 def ended_without_verdict(pull: Mapping[str, Any]) -> bool:
-    """Whether a completed check `verdict` of the head has the title "No verdict": the review ended and posted no review."""
+    """Whether a completed check `verdict` of the head has the title "No verdict" and the summary of a model that ended its
+    turn with no review. A skipped model step (a round past the third) has the same title and another summary: it is no try."""
     return any(str(run.get("status")).upper() == "COMPLETED" and run.get("title") == NO_VERDICT_TITLE
+               and str(run.get("summary") or "").startswith(NO_VERDICT_MODEL_ENDED)
                for suite in nodes(head_commit(pull).get("checkSuites")) for run in nodes(suite.get("checkRuns")))
 
 
@@ -409,11 +415,11 @@ def retries(pull: Mapping[str, Any], bot: str, head: str, pattern: str = REDISPA
 def retry_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: Mapping[str, Any], now: datetime, bot: str,
                  unknown: bool) -> str | None:
     """`redispatch`, `review-miss` or None for a head whose latest review run failed with its job `review` not passed, or ended with
-    the check "No verdict", and no verdict ("A review that failed" in the module's docstring). The caller checked that the pull request is ready and no review run is busy."""
+    the check "No verdict" of a model that ended its turn (OWL-192), and no verdict ("A review that failed" in the module's docstring). The caller checked that the pull request is ready and no review run is busy."""
     head = str(pull.get("headRefOid") or "")
     done = verdict_conclusions(pull)
     labels = {str(n.get("name")) for n in nodes(pull.get("labels"))}
-    # a run that passed is a try too when its check says "No verdict" (OWL-191): the model ended with no review
+    # a run that passed is a try too when its check says "No verdict" and that the model ended its turn (OWL-191, OWL-192): the model ended with no review
     silent = ended_without_verdict(pull)
     if (unknown or "failure" not in done or "success" in done or labels & set(OWNER_WAITS) or run is None
             or run.get("status") != DONE or (run.get("conclusion") not in FAILED and not (silent and run.get("conclusion") == "success"))):
@@ -494,7 +500,7 @@ def choose(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]]
 def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]]) -> list[int]:
     """The ids of the review runs whose jobs `choose` reads: each open, ready pull request's latest run, when it failed in
     attempt 1, or in any attempt when the head has a failed check `verdict` and no passed one; also a run that passed, when that
-    check's title is "No verdict" (OWL-191)."""
+    check says that the model ended its turn with no review (OWL-191, OWL-192)."""
     runs = list(runs)
     found: set[int] = set()
     for pull in pulls:

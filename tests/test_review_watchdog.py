@@ -43,11 +43,13 @@ watchdog = load()
 
 def pull(number: int, *, draft: bool = False, verdict: bool | str = False, pushed: str = OLD, ready: tuple[str, ...] = (),
          labels: tuple[str, ...] = (), reviews: tuple[dict, ...] = (), comments: tuple[dict, ...] = (),
-         opened: str = "2026-11-05T09:00:00Z", conclusion: str | None = None, mergeable: str = "MERGEABLE", title: str | None = None) -> dict:
+         opened: str = "2026-11-05T09:00:00Z", conclusion: str | None = None, mergeable: str = "MERGEABLE", title: str | None = None,
+         summary: str | None = None) -> dict:
     """One pull request as the query reads it; its head is `{number:040d}`, pushed when its first check suite began.
     `verdict`: True for a check `verdict`, or its status (IN_PROGRESS, COMPLETED)."""
     check = {"name": "verdict"} | ({"status": verdict} if isinstance(verdict, str) else {}) \
-        | ({"conclusion": conclusion.upper()} if conclusion else {}) | ({"title": title} if title else {})
+        | ({"conclusion": conclusion.upper()} if conclusion else {}) | ({"title": title} if title else {}) \
+        | ({"summary": summary} if summary else {})
     suites = [{"createdAt": pushed, "checkRuns": {"nodes": [check] if verdict else []}}]
     return {"number": number, "isDraft": draft, "createdAt": opened, "headRefOid": f"{number:040d}", "mergeable": mergeable,
             "labels": {"nodes": [{"name": n} for n in labels]}, "reviews": {"nodes": list(reviews)},
@@ -1429,7 +1431,7 @@ def test_a_review_run_that_passed_but_posted_no_verdict_is_a_failed_try():
     read = {"1": jobs()}
 
     def silent(**kwargs: object) -> dict:
-        return failed_head(title="No verdict", **kwargs)  # type: ignore[arg-type]
+        return failed_head(title="No verdict", summary=verdict.NO_VERDICT["success"], **kwargs)  # type: ignore[arg-type]
     assert choose(silent(), runs=(passed,), jobs=read) == [(7, "redispatch")]
     assert watchdog.failed_reviews([silent()], [passed]) == [1]
     assert choose(silent(reviews=(verdict_review(7),)), runs=(passed,), jobs=read) == [], "a verdict review of the head"
@@ -1444,3 +1446,13 @@ def test_a_review_run_that_passed_but_posted_no_verdict_is_a_failed_try():
 def test_the_watchdogs_no_verdict_title_is_the_title_that_verdict_py_writes():
     """R1-1: a change of the title in verdict.py would stop the OWL-191 retry with no error."""
     assert watchdog.NO_VERDICT_TITLE == verdict.check_body(None, "a" * 40, "success")["output"]["title"]
+
+
+def test_a_no_verdict_check_of_a_skipped_model_step_is_no_try():
+    """OWL-192: a round past the third has the title "No verdict" too; its run passes, and the retry must not start it."""
+    passed = run(7, status="completed", conclusion="success")
+    read = {"1": jobs()}
+    skipped = failed_head(title="No verdict", summary=verdict.NO_VERDICT["skipped"])
+    assert choose(skipped, runs=(passed,), jobs=read) == []
+    assert watchdog.failed_reviews([skipped], [passed]) == []
+    assert verdict.NO_VERDICT["success"].startswith(watchdog.NO_VERDICT_MODEL_ENDED), "a change in verdict.py would stop the retry"
