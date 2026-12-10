@@ -500,7 +500,7 @@ def choose(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]]
 def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]]) -> list[int]:
     """The ids of the review runs whose jobs `choose` reads: each open, ready pull request's latest run, when it failed in
     attempt 1, or in any attempt when the head has a failed check `verdict` and no passed one; also a run that passed, when that
-    check's title is "No verdict" (OWL-191)."""
+    check says that the model ended its turn with no review (OWL-191, OWL-192)."""
     runs = list(runs)
     found: set[int] = set()
     for pull in pulls:
