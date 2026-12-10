@@ -641,7 +641,11 @@ What keeps an agent from merging its own work, or from changing the rules that w
   hook of `.claude/settings.json` for Edit, Write, NotebookEdit and Bash. pi's is `.agents/guards/pi.ts`, an
   extension that `.pi/settings.json` names, on pi's `tool_call` event for `edit`, `write` and `bash`; pi loads it only in
   a project that it trusts, and `agent_user.py user` trusts the agents' clones. Its tests run with a
-  product's Node unit tests, the job that has Node. A harness with no adapter runs without the guards:
+  product's Node unit tests, the job that has Node. agy's is `.agents/guards/agy.py`, a `PreToolUse` hook of
+  `.agents/hooks.json` (the hook `owl-guards`) for `write_file`, `edit_file` and `run_command`: it reads agy's JSON on
+  stdin (`toolCall.name`, `toolCall.args`, `cwd`) and answers `{"decision": "allow"}` or `{"decision": "deny",
+  "reason": TEXT}`. An agy run asks for no permission (the owner's call, 2026-12-10), so this hook is the only stop
+  before its tool call. A harness with no adapter runs without the guards:
   the issue that adds a harness adds its adapter.
 - **The review watchdog** (`.github/workflows/review-watchdog.yml`, `.github/review_watchdog.py`). The ruleset
   requires the check `verdict`, and only the review workflow writes it, so a ready mark that starts no review leaves the
