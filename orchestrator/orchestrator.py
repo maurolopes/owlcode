@@ -2040,21 +2040,10 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     return lines
 
 
-# A halt whose cause an unlock clears: after a restart of the Mac the step is `owlcode up`. The cause that the orchestrator
-# writes for a start that failed on a keychain error is `credential failure` (`Halt.stop`; it also covers a key that the host
-# refuses, which `owlcode up` does not clear: a known imprecision). `Paseo daemon not started on NAME: exit N` is no such cause:
-# `daemon_step` drives the service's own daemon, which `owlcode up` does not start. `Tailscale is not connected` is none (`up`
-# does not connect Tailscale), and a key missing from the keychain is none either (OWL-145).
-HALT_AFTER_RESTART = re.compile(r"credential failure", re.IGNORECASE)
-
-
 def halt_banner(plan: Mapping[str, Any]) -> list[str]:
-    """The banner line of a halt. A cause that a restart of the Mac leaves (a start that failed on a locked keychain) names
-    `owlcode up` as the step (OWL-139)."""
-    if not plan.get("halted"):
-        return []
-    cause = str(plan["halted"])
-    return [f"halted: {cause}" + (": run owlcode up" if HALT_AFTER_RESTART.search(cause) else "")]
+    """The banner line of a halt: its cause only. A restart of the Mac gives no halt: the service runs no round until it can
+    read its keys, and its `waiting:` line names `owlcode up` (measured 2026-12-10, OWL-183)."""
+    return [f"halted: {plan['halted']}"] if plan.get("halted") else []
 
 
 def event_json(plan: Mapping[str, Any]) -> list[str]:
