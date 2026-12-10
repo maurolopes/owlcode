@@ -21,16 +21,21 @@ for branch in $(printf '%s\n' "$refs" | awk -v z="$zero" '$2 != z && $3 ~ /^refs
     continue
   fi
   # The one branch with no key: a pure bump of the loop's files, `mise run loop:bump` (.workflow/loop_sync.py). Its diff against
-  # origin/main changes only the pin and the files that the loop's list names; a bump that changes a product file needs its issue.
+  # origin/main changes only the pin, the files that the loop's list names and AGENTS.md between the blocks' markers; a bump that changes a product file needs its issue.
   if printf '%s\n' "$branch" | grep -Eq '^loop-bump-[0-9a-f]{12}$' && [ -f .workflow/loop_sync.py ]; then
     sha=$(git rev-parse -q --verify "refs/heads/$branch") || sha=
     list=$(mktemp) || list=
     old=$(mktemp) || old=
-    if [ -n "$sha" ] && [ -n "$list" ] && [ -n "$old" ] && git show "$sha:.workflow/loop-files.txt" >"$list" 2>/dev/null; then
+    base_md=$(mktemp) || base_md=
+    head_md=$(mktemp) || head_md=
+    if [ -n "$sha" ] && [ -n "$list" ] && [ -n "$old" ] && [ -n "$base_md" ] && [ -n "$head_md" ] && git show "$sha:.workflow/loop-files.txt" >"$list" 2>/dev/null; then
       git show "origin/main:.workflow/loop-files.txt" >"$old" 2>/dev/null  # the old list names the files that the bump removes
-      extra=$(git diff --name-status --no-renames "origin/main...$sha" 2>/dev/null | python3 -I .workflow/loop_sync.py pure "$list" "$old")
+      # AGENTS.md is no extra when its text outside the blocks' markers is the same (a file that is missing counts as empty).
+      git show "origin/main:AGENTS.md" >"$base_md" 2>/dev/null
+      git show "$sha:AGENTS.md" >"$head_md" 2>/dev/null
+      extra=$(git diff --name-status --no-renames "origin/main...$sha" 2>/dev/null | python3 -I .workflow/loop_sync.py pure "$list" "$old" "$base_md" "$head_md")
       status=$?
-      rm -f "$list" "$old"
+      rm -f "$list" "$old" "$base_md" "$head_md"
       if [ "$status" -eq 0 ]; then
         continue
       fi
@@ -38,7 +43,7 @@ for branch in $(printf '%s\n' "$refs" | awk -v z="$zero" '$2 != z && $3 ~ /^refs
       printf '%s\n' "$extra" | sed 's/^/  /'
       exit 1
     fi
-    rm -f "$list" "$old"
+    rm -f "$list" "$old" "$base_md" "$head_md"
   fi
   echo "pre-push: $branch has no issue key: file the issue first, then start its branch (mise run start abc-123-short-name)"
   exit 1

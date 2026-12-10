@@ -386,6 +386,23 @@ def test_the_push_hook_takes_a_pure_bump_and_refuses_a_bump_that_changes_a_produ
     assert refused.returncode == 1 and "changes more than a pure bump" in refused.stdout and "src/app.py" in refused.stdout, refused.stdout
 
 
+def test_the_push_hook_takes_agents_md_only_when_its_text_outside_the_markers_is_the_same(env: dict[str, str], main: Path) -> None:
+    """OWL-193: a bump writes the blocks of AGENTS.md; the product's own text there makes the bump a product change."""
+    base = "# P\n\nown rule\n<!-- workflow:begin x -->\nold\n<!-- workflow:end -->\n"
+    (main / "AGENTS.md").write_text(base)
+    git(main, env, "add", "AGENTS.md")
+    git(main, env, "commit", "-q", "-m", "AGENTS.md")
+    git(main, env, "update-ref", "refs/remotes/origin/main", "HEAD")
+    sha = bump_branch(env, main, {"AGENTS.md": base.replace("old", "new")})
+    done = push_branch(main, env, BUMP, sha)
+    assert done.returncode == 0, done.stdout + done.stderr
+    (main / "AGENTS.md").write_text(base.replace("old", "new").replace("own rule", "own rule, changed"))
+    git(main, env, "add", "AGENTS.md")
+    git(main, env, "commit", "-q", "-m", "a product text")
+    refused = push_branch(main, env, BUMP, git(main, env, "rev-parse", "HEAD"))
+    assert refused.returncode == 1 and "changes more than a pure bump" in refused.stdout and "AGENTS.md" in refused.stdout, refused.stdout
+
+
 @pytest.mark.parametrize("deletes", [True, False])
 def test_the_push_hook_takes_a_file_of_the_old_list_only_when_the_bump_deletes_it(env: dict[str, str], main: Path, deletes: bool) -> None:
     """R1-2 of PR #17: main's list names `gone/`, the bump's list does not. Deleting `gone/x.md` is a bump; editing it is not."""

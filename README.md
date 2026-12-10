@@ -78,8 +78,12 @@ Two parts of the product's AGENTS.md are loop files too: the rules block (`agent
 "Rules") and the rules of an autonomous run (`agents/AUTONOMOUS-block.md`, in its section "Autonomous runs"). Each sits
 between two marker lines, `<!-- workflow:begin -->` and `<!-- workflow:end -->`, and `<!-- autonomous:begin -->` and
 `<!-- autonomous:end -->`. The check compares the text between them with the pin, and `loop:bump COMMIT` writes it there.
-A bump that changes a block changes AGENTS.md, a product file: it is not pure, so `loop:bump` on main stops and names the
-keyed worktree to run it in. `loop:bump` on main stops the same way when the product has no `.github/guarded` and the new
+A bump that changes a block changes AGENTS.md, but only between the markers: the bump is still pure (no issue), because
+`loop:bump` writes exactly the loop's text there and `loop:check` refuses any other text between the markers. AGENTS.md
+counts as a loop file in a pure bump only while its text outside the markers is the same at the base and at the head
+(the push hook and the review's start compare them); a change outside the markers makes it a product file, and the bump
+needs its keyed branch. `loop:bump` on main stops before the worktree when AGENTS.md has no markers for a block, and it
+stops the same way when the product has no `.github/guarded` and the new
 copy's tests read it: the product makes that list and trims its CODEOWNERS in the bump's keyed pull request (agents/README.md
 "Setting up a product"). The product writes its own values outside the markers: its required checks and its deploy
 in "Rules", the rules of its own runs after the autonomous block.
