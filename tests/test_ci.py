@@ -1507,7 +1507,7 @@ def test_a_review_with_no_verdict_says_whether_it_ended_failed_or_did_not_run(tm
     assert holds(the_step("report", step)["env"]["MODEL"], "needs.review.outputs.model")
     assert holds(yaml.safe_load(REVIEW.read_text())["jobs"]["review"]["outputs"]["model"], "steps.review.outcome")
     head = "a" * 40
-    for outcome, words in (("success", "The review ended and posted no review."), ("failure", "The review run failed"),
+    for outcome, words in (("success", "The model ended its turn with no review."), ("failure", "The review run failed"),
                            ("skipped", "a step before it failed, or the round is past the third")):
         output = tmp_path / f"{outcome}.out"
         output.write_text("")
