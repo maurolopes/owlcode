@@ -232,13 +232,16 @@ def skip_start(repo: str, pr: str, head: str, draft: bool, since: datetime | Non
 RENAME_JQ = '.[] | (.status + "\\t" + .filename), (select(.status == "renamed") | "removed\\t" + .previous_filename)'
 
 
-def bump_extras(repo: str, pr: str, head: str) -> list[str]:
+def bump_extras(repo: str, pr: str, head: str, base: str = "main") -> list[str]:
     """The files of a `loop-bump-SHORT` pull request that make it more than a pure bump (`loop_sync.py pure`: the pin, and the
-    files that the loop's list names at the head, AGENTS.md when only its blocks change (read at the head, compared with main's copy), or main's list named and the pull request deletes (status `removed`): an edit of such a file is an extra). A read that fails counts as a file that is not a bump's: the check fails, and
-    a new ready mark runs the step again. Main's copy of `loop_sync.py` decides."""
+    files that the loop's list names at the head, AGENTS.md when only its blocks change (read at the head, compared with the copy at the merge base of the pull request and BASE, the base the diff uses), or main's list named and the pull request deletes (status `removed`): an edit of such a file is an extra). A read that fails counts as a file that is not a bump's: the check fails, and
+    a new ready mark runs the step again. Main's copy of `loop_sync.py` decides. Only a repository whose main holds the pin
+    (`.workflow/loop.toml`) takes bumps: the loop's own repository has none, so there a `loop-bump-SHORT` branch needs its issue."""
     spec = importlib.util.spec_from_file_location("loop_sync", HERE.parent / ".workflow" / "loop_sync.py")
     if spec is None or spec.loader is None or not (HERE.parent / ".workflow" / "loop_sync.py").is_file():
         return ["(this repository has no .workflow/loop_sync.py)"]
+    if not (HERE.parent / ".workflow" / "loop.toml").is_file():
+        return ["(this repository has no pin, .workflow/loop.toml: it takes no bump)"]
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     files = gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100", "--paginate", "--jq", RENAME_JQ, check=False, stderr=subprocess.PIPE)
@@ -260,11 +263,17 @@ def bump_extras(repo: str, pr: str, head: str) -> list[str]:
         if agents.returncode != 0:
             error = (agents.stderr or "").strip().splitlines()
             return [f"(AGENTS.md could not be read: {error[0] if error else 'gh failed with no message'})"]
-        try:
-            base_md = (HERE.parent / "AGENTS.md").read_text()
-        except OSError:
-            base_md = ""
-        texts = (base_md, agents.stdout)
+        merge_base = gh("api", f"repos/{repo}/compare/{base}...{head}", "--jq", ".merge_base_commit.sha", check=False, stderr=subprocess.PIPE)
+        sha = merge_base.stdout.strip()
+        if merge_base.returncode != 0 or not sha:
+            error = (merge_base.stderr or "").strip().splitlines()
+            return [f"(the merge base could not be read: {error[0] if error else 'gh gave no commit'})"]
+        base_md = gh("api", f"repos/{repo}/contents/AGENTS.md?ref={sha}", "-H", "Accept: application/vnd.github.raw", check=False,
+                     stderr=subprocess.PIPE)
+        if base_md.returncode != 0:
+            error = (base_md.stderr or "").strip().splitlines()
+            return [f"(AGENTS.md at the merge base could not be read: {error[0] if error else 'gh failed with no message'})"]
+        texts = (base_md.stdout, agents.stdout)
     return list(module.pure(paths, listing.stdout, old, removed, agents=texts))
 
 
@@ -275,7 +284,7 @@ def open_check() -> int:
     head."""
     pr, repo, labeled = env("PR"), env("GITHUB_REPOSITORY"), env("LABELED_HEAD")
     if not labeled:
-        view = gh("pr", "view", pr, "-R", repo, "--json", "headRefOid,headRefName,title,isDraft,isCrossRepository").stdout
+        view = gh("pr", "view", pr, "-R", repo, "--json", "headRefOid,headRefName,baseRefName,title,isDraft,isCrossRepository").stdout
         Path("pr.json").write_text(view)
         data = json.loads(view)
         head, branch, title = data["headRefOid"], data["headRefName"], data["title"]
@@ -284,8 +293,8 @@ def open_check() -> int:
             output(head=head)
             return 0
         key = python(LINEAR, "key-from", branch, title).stdout.rstrip("\n")
-        if not key and BUMP_BRANCH.fullmatch(branch):
-            extra = bump_extras(repo, pr, head)
+        if not key and BUMP_BRANCH.fullmatch(branch) and (HERE.parent / ".workflow" / "loop.toml").is_file():  # no pin on main: the generic no-key check below
+            extra = bump_extras(repo, pr, head, data.get("baseRefName") or "main")
             if not extra:
                 say(f"::notice::{branch} is a pure bump of the loop's files (the pin and the listed files): it needs no issue")
                 key = branch  # no issue key, and the review runs; the report moves no issue

@@ -1598,6 +1598,9 @@ def test_the_owners_approve_runs_no_model():
     assert "github.event.action == 'synchronize'" in flow["jobs"]["carry"]["if"] and "labeled" not in flow["jobs"]["carry"]["if"]
 
 
+PIN = 'repository = "o/l"\n'
+
+
 def test_a_pure_bump_needs_no_issue_and_a_bump_with_a_product_file_gets_a_failed_check(tmp_path):
     """OWL-56: a branch `loop-bump-SHORT` whose diff is the pin and files that the loop's list names at the head gets its review
     with no issue key. The same branch with a product file gets the failed check `verdict` titled "A bump that changes a product
@@ -1610,7 +1613,7 @@ def test_a_pure_bump_needs_no_issue_and_a_bump_with_a_product_file_gets_a_failed
         pr = json.dumps({"headRefOid": "abc123", "headRefName": name, "title": "Bump the loop to 0123456789ab"})
         rules = [("pr view 7", pr, 0), ("pulls/7/files", changed, 0), ("contents/.workflow/loop-files.txt?ref=abc123", listing, 0),
                  ("check_name=verdict", "[]", 0), ("check-runs", "99", 0)]
-        run, calls = run_step(tmp_path / case, "start", OPEN_STEP, rules, {".workflow/loop_sync.py": loop_sync},
+        run, calls = run_step(tmp_path / case, "start", OPEN_STEP, rules, {".workflow/loop_sync.py": loop_sync, ".workflow/loop.toml": PIN},
                               {"GITHUB_OUTPUT": str(out), "LABELED_HEAD": ""})
         return run, calls, out.read_text() if out.exists() else ""
 
@@ -1625,7 +1628,7 @@ def test_a_pure_bump_needs_no_issue_and_a_bump_with_a_product_file_gets_a_failed
     [written] = [c for c in calls if "check-runs" in c and "check_name" not in c]
     assert "conclusion=failure" in written and "output[title]=A bump that changes a product file needs its issue" in written
     assert "src/app.py" in written and "::error::" in run.stdout
-    run_step_files = {".workflow/loop_sync.py": loop_sync, ".workflow/loop-files.txt": "agents/\ngone/\n"}
+    run_step_files = {".workflow/loop_sync.py": loop_sync, ".workflow/loop.toml": PIN, ".workflow/loop-files.txt": "agents/\ngone/\n"}
     out_gone = tmp_path / "gone.out"
     rules = [("pr view 7", json.dumps({"headRefOid": "abc123", "headRefName": branch, "title": "t"}), 0),
              ("pulls/7/files", "modified\t.workflow/loop.toml\nremoved\tgone/x.md\n", 0), ("contents/.workflow/loop-files.txt", "agents/\n", 0),
@@ -1639,7 +1642,7 @@ def test_a_pure_bump_needs_no_issue_and_a_bump_with_a_product_file_gets_a_failed
     out_file = tmp_path / "unreadable.out"
     rules = [("pr view 7", json.dumps({"headRefOid": "abc123", "headRefName": branch, "title": "t"}), 0), ("pulls/7/files", "", 1),
              ("check-runs", "99", 0)]
-    run, calls = run_step(tmp_path / "unreadable", "start", OPEN_STEP, rules, {".workflow/loop_sync.py": loop_sync},
+    run, calls = run_step(tmp_path / "unreadable", "start", OPEN_STEP, rules, {".workflow/loop_sync.py": loop_sync, ".workflow/loop.toml": PIN},
                           {"GITHUB_OUTPUT": str(out_file), "LABELED_HEAD": ""})
     assert run.returncode == 0 and "check=" not in out_file.read_text(), "a read that fails is no bump: the check fails"
     assert any("A bump that changes a product file needs its issue" in c for c in calls)
@@ -1655,22 +1658,39 @@ def test_a_pure_bump_may_change_agents_md_only_between_the_markers(tmp_path):
     block_only = base.replace("old\n", "new\n")
     outside = block_only.replace("own rule", "own rule, changed")
 
-    def start(case: str, head_md: str, rc: int = 0) -> tuple[list[str], str]:
+    def start(case: str, head_md: str, rc: int = 0, merge_base: str = "b" * 40) -> tuple[list[str], str]:
         out = tmp_path / f"{case}.out"
         pr = json.dumps({"headRefOid": "abc123", "headRefName": branch, "title": "Bump the loop"})
         rules = [("pr view 7", pr, 0), ("pulls/7/files", "modified\t.workflow/loop.toml\nmodified\tAGENTS.md\n", 0),
                  ("contents/.workflow/loop-files.txt", ".workflow/\n", 0), ("contents/AGENTS.md?ref=abc123", head_md, rc),
+                 ("compare/main...abc123", merge_base, 0), (f"contents/AGENTS.md?ref={'b' * 40}", base, 0),
                  ("check_name=verdict", "[]", 0), ("check-runs", "99", 0)]
-        _, calls = run_step(tmp_path / case, "start", OPEN_STEP, rules, {".workflow/loop_sync.py": loop_sync, "AGENTS.md": base},
+        _, calls = run_step(tmp_path / case, "start", OPEN_STEP, rules, {".workflow/loop_sync.py": loop_sync, ".workflow/loop.toml": PIN, "AGENTS.md": base + "main moved on\n"},
                             {"GITHUB_OUTPUT": str(out), "LABELED_HEAD": ""})
         return calls, out.read_text() if out.exists() else ""
 
     calls, out = start("blocks", block_only)
     assert "check=99" in out and not any("conclusion=failure" in c for c in calls), "a change between the markers is pure"
+    assert any("compare/main...abc123" in c for c in calls), "the base is the merge base, not main's tip (R1-2 of PR #122)"
     calls, out = start("outside", outside)
     assert "check=" not in out and any("AGENTS.md" in c and "conclusion=failure" in c for c in calls), "a change outside is a product file"
     calls, out = start("unreadable", block_only, rc=1)
     assert "check=" not in out and any("AGENTS.md could not be read" in c for c in calls)
+    calls, out = start("nobase", block_only, merge_base="")
+    assert "check=" not in out and any("the merge base could not be read" in c for c in calls)
+
+
+def test_the_loops_own_repository_takes_no_bump_without_an_issue(tmp_path):
+    """OWL-194 (R1-1 of PR #122): main has no pin here, so a branch `loop-bump-SHORT` is no bump: the check fails as for
+    any branch with no key, and no review starts."""
+    loop_sync = (REPO / ".workflow" / "loop_sync.py").read_text()
+    out = tmp_path / "out"
+    pr = json.dumps({"headRefOid": "abc123", "headRefName": "loop-bump-123abcdef012", "title": "Bump the loop"})
+    rules = [("pr view 7", pr, 0), ("pulls/7/files", "modified\tagents/a.md\n", 0), ("contents/.workflow/loop-files.txt", "agents/\n", 0),
+             ("check_name=verdict", "[]", 0), ("check-runs", "99", 0)]
+    _, calls = run_step(tmp_path / "nopin", "start", OPEN_STEP, rules, {".workflow/loop_sync.py": loop_sync},
+                        {"GITHUB_OUTPUT": str(out), "LABELED_HEAD": ""})
+    assert "check=" not in out.read_text() and any("No issue: put its key in the title" in c and "conclusion=failure" in c for c in calls)
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="no jq")
@@ -1708,7 +1728,7 @@ def test_the_start_token_has_contents_read_because_bump_extras_reads_the_list():
     assert token["with"]["permission-contents"] == "read" and token["with"]["permission-checks"] == "write"
 
 
-def test_a_bump_read_that_fails_names_the_read_and_gh_error(monkeypatch):
+def test_a_bump_read_that_fails_names_the_read_and_gh_error(monkeypatch, tmp_path):
     """OWL-101: the failure text says which read failed (the files or the list), with the first line of gh's error."""
     import importlib.util
     import types
@@ -1724,6 +1744,11 @@ def test_a_bump_read_that_fails_names_the_read_and_gh_error(monkeypatch):
             return types.SimpleNamespace(returncode=files_rc, stdout="", stderr="gh: HTTP 500\n")
         return gh
 
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".workflow").mkdir()
+    (tmp_path / ".workflow" / "loop_sync.py").write_text((REPO / ".workflow" / "loop_sync.py").read_text())
+    (tmp_path / ".workflow" / "loop.toml").write_text(PIN)  # a repository that has a pin
+    monkeypatch.setattr(jobs, "HERE", tmp_path / ".github")
     monkeypatch.setattr(jobs, "gh", fake(0, 1))
     [text] = jobs.bump_extras("acme/product", "7", "abc123")
     assert "the loop's list" in text and "HTTP 403" in text and "more" not in text

@@ -352,9 +352,16 @@ def test_start_takes_only_the_branch_of_a_pure_bump_without_a_key(env: dict[str,
         assert "has no issue key" in made.stderr and "loop:bump" in made.stderr
 
 
-def bump_branch(env: dict[str, str], main: Path, extra: dict[str, str]) -> str:
+def bump_branch(env: dict[str, str], main: Path, extra: dict[str, str], pinned: bool = True) -> str:
     """A branch `loop-bump-...` from main: the pin, the loop's list and the files it names, plus `extra` files; the classifier of
-    the hook is left untracked, as a tool leaves it. Returns the commit."""
+    the hook is left untracked, as a tool leaves it. Main holds the pin first when `pinned`: only such a repository takes a bump
+    with no issue (OWL-194). Returns the commit."""
+    if pinned:
+        (main / ".workflow").mkdir(exist_ok=True)
+        (main / ".workflow" / "loop.toml").write_text('repository = "o/l"\ncommit = "' + "0" * 40 + '"\n')
+        git(main, env, "add", ".workflow/loop.toml")
+        git(main, env, "commit", "-q", "-m", "the pin")
+        git(main, env, "push", "-q", "origin", "main")
     git(main, env, "switch", "-q", "-c", BUMP)
     (main / ".github").mkdir()
     (main / ".github" / "code-changed.sh").write_text("grep -qv '[.]md\"\\{0,1\\}$' && echo true || echo false\n")
@@ -384,6 +391,13 @@ def test_the_push_hook_takes_a_pure_bump_and_refuses_a_bump_that_changes_a_produ
     git(main, env, "commit", "-q", "-m", "a product change")
     refused = push_branch(main, env, BUMP, git(main, env, "rev-parse", "HEAD"))
     assert refused.returncode == 1 and "changes more than a pure bump" in refused.stdout and "src/app.py" in refused.stdout, refused.stdout
+
+
+def test_the_push_hook_refuses_a_bump_where_main_has_no_pin(env: dict[str, str], main: Path) -> None:
+    """OWL-194 (R1-1 of PR #122): the loop's own repository has no `.workflow/loop.toml`, so a bump branch needs its issue."""
+    sha = bump_branch(env, main, {}, pinned=False)
+    refused = push_branch(main, env, BUMP, sha)
+    assert refused.returncode == 1 and "has no issue key" in refused.stdout, refused.stdout
 
 
 def test_the_push_hook_takes_agents_md_only_when_its_text_outside_the_markers_is_the_same(env: dict[str, str], main: Path) -> None:
