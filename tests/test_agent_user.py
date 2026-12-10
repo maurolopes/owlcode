@@ -20,6 +20,7 @@ import tarfile
 import threading
 import time
 import tomllib
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -2989,6 +2990,21 @@ def test_a_wrong_checksum_stops_the_install_and_installs_nothing(tmp_path, agy_d
     with pytest.raises(agent.Refused, match=r"sha256 of .* is .*, expected .*: nothing is installed"):
         agent.install_agy(home, "1.5.27")
     assert not (home / ".local").exists(), "the tarball was not unpacked and nothing was written"
+
+
+@pytest.mark.parametrize("fault", [urllib.error.URLError("no network"), TimeoutError("timed out"),
+                                   urllib.error.HTTPError("https://example.invalid", 404, "Not Found", None, None)])
+def test_a_failed_download_is_a_refusal_with_the_step_to_run_and_writes_nothing(tmp_path, monkeypatch, fault):
+    """No network, a timeout, or a 404 when Google moves the tarball: `user` gives one line, never a traceback (`main` catches
+    Refused only)."""
+    def fail(url):
+        raise fault
+
+    monkeypatch.setattr(agent, "download", fail)
+    home = folder(tmp_path / "acme-agent", 0o700)
+    with pytest.raises(agent.Refused, match=rf"cannot download https://.*\.tar\.gz \({type(fault).__name__}\): nothing is installed, run `user` again"):
+        agent.install_agy(home, "1.5.27")
+    assert not (home / ".local").exists()
 
 
 @pytest.mark.parametrize("case", ["no pin", "other machine", "no file", "not a tarball"])

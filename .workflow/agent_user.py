@@ -462,7 +462,7 @@ def download(url: str) -> bytes:
 
 def install_agy(home: Path, version: str) -> None:
     """Install agy `version`: download the tarball, test its sha256 BEFORE it is unpacked, and put its file `antigravity`
-    under the home folder with ~/.local/bin/agy as a link to it. A wrong checksum, a version with no pin, a machine that
+    under the home folder with ~/.local/bin/agy as a link to it. A wrong checksum, a failed download, a version with no pin, a machine that
     has no build or a tarball with no such file stops `user` with nothing installed. Never a shell pipe from the network."""
     pin = AGY_RELEASES.get(version)
     if pin is None:
@@ -474,7 +474,10 @@ def install_agy(home: Path, version: str) -> None:
     build, sums = pin
     arch = "arm64" if folder == "arm" else "x64"
     url = AGY_URL.format(version=version, build=build, folder=folder, arch=arch)
-    data = download(url)
+    try:
+        data = download(url)
+    except OSError as e:  # URLError (no network, DNS, a 404 when Google moves the file), HTTPError and a timeout are OSErrors
+        raise Refused(f"cannot download {url} ({type(e).__name__}): nothing is installed, run `user` again") from None
     got = hashlib.sha256(data).hexdigest()
     if got != sums[arch]:
         raise Refused(f"the sha256 of {url} is {got}, expected {sums[arch]}: nothing is installed")
