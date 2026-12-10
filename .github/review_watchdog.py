@@ -9,7 +9,7 @@ says what it waits for.
     python3 .github/review_watchdog.py failed-reviews PULLS RUNS
         the id of each review run whose jobs `choose` reads, one a line: the latest run of each open pull request, when it
         failed in attempt 1 (see "A report that failed" below), or in any attempt when the head has a failed check `verdict` and
-        no passed one (see "A review that failed")
+        no passed one (see "A review that failed"); also a run that passed, when that check's title is "No verdict" (OWL-191)
     python3 .github/review_watchdog.py choose PULLS RUNS --now TIME --owner LOGIN --bot LOGIN [--jobs JOBS]
         what to do, one JSON object a line, from the query's reply in the file PULLS and the review workflow's latest runs
         in RUNS (the runs API's reply): {"pr": N, "head": SHA, "action": ACTION, "marker": TEXT, "run": ID}, ACTION one of
@@ -493,7 +493,8 @@ def choose(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]]
 
 def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str, Any]]) -> list[int]:
     """The ids of the review runs whose jobs `choose` reads: each open, ready pull request's latest run, when it failed in
-    attempt 1, or in any attempt when the head has a failed check `verdict` and no passed one."""
+    attempt 1, or in any attempt when the head has a failed check `verdict` and no passed one; also a run that passed, when that
+    check's title is "No verdict" (OWL-191)."""
     runs = list(runs)
     found: set[int] = set()
     for pull in pulls:
