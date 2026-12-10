@@ -18,7 +18,7 @@ what "In a worktree" says, commits (the message holds the commit range, the comm
 prints `the pin stands at SHORT: nothing to do` and changes nothing. A failure after the branch exists (the install, the push, the pull
 request) prints what was done and the next step (for the install and the push, the last lines of the command's output), and leaves the worktree as it is. A pull request of this kind needs no
 issue (the owner's call, 2026-11-26): the guards (`.workflow/start.py`, the push hook, the review's start) accept a branch
-`loop-bump-SHORT` whose diff changes only the pin and the listed files (`pure`, below).
+`loop-bump-SHORT` whose diff changes only the pin, the listed files and the blocks of AGENTS.md (`pure`, below).
 
 In a worktree. `bump COMMIT` refuses main and a commit that is not on the loop's main. It prints the commits and the
 diff of the listed files from the old pin to COMMIT: the owner reads them in the bump's pull request. Then it copies each

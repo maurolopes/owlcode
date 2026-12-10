@@ -14,7 +14,7 @@
         `start`: the head to review and the check `verdict` in progress on it (env PR, LABELED_HEAD, REVIEWER, GITHUB_REPOSITORY,
         GITHUB_OUTPUT, and GH_TOKEN for gh); it writes `head`, `started` and `check`. A pull request with no issue key
         gets a failed check and no `check` output, except a pure bump of the loop's files: a branch `loop-bump-SHORT` whose diff
-        is only the pin and the files that the loop's list names gets its review with no issue (such a branch that changes another
+        is only the pin, the files that the loop's list names and AGENTS.md between the blocks' markers gets its review with no issue (such a branch that changes another
         file gets the failed check "A bump that changes a product file needs its issue"). A pull request whose head is in another repository (a fork) gets no check, no `check`
         output and a notice, also on a run by hand (the owner's label never reaches a fork: `access` refuses it). A pull request that is in draft now, or a head whose review completed after the mark that started this run
         (env GITHUB_EVENT_NAME and GITHUB_EVENT_PATH: a mark's time is in its payload), or a head whose review the reviewer app posted after that mark, gets no check and no `check`
@@ -234,7 +234,7 @@ RENAME_JQ = '.[] | (.status + "\\t" + .filename), (select(.status == "renamed") 
 
 def bump_extras(repo: str, pr: str, head: str) -> list[str]:
     """The files of a `loop-bump-SHORT` pull request that make it more than a pure bump (`loop_sync.py pure`: the pin, and the
-    files that the loop's list names at the head, or main's list named and the pull request deletes (status `removed`): an edit of such a file is an extra). A read that fails counts as a file that is not a bump's: the check fails, and
+    files that the loop's list names at the head, AGENTS.md when only its blocks change (read at the head, compared with main's copy), or main's list named and the pull request deletes (status `removed`): an edit of such a file is an extra). A read that fails counts as a file that is not a bump's: the check fails, and
     a new ready mark runs the step again. Main's copy of `loop_sync.py` decides."""
     spec = importlib.util.spec_from_file_location("loop_sync", HERE.parent / ".workflow" / "loop_sync.py")
     if spec is None or spec.loader is None or not (HERE.parent / ".workflow" / "loop_sync.py").is_file():
@@ -244,9 +244,7 @@ def bump_extras(repo: str, pr: str, head: str) -> list[str]:
     files = gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100", "--paginate", "--jq", RENAME_JQ, check=False, stderr=subprocess.PIPE)
     listing = gh("api", f"repos/{repo}/contents/.workflow/loop-files.txt?ref={head}", "-H", "Accept: application/vnd.github.raw", check=False,
               stderr=subprocess.PIPE)
-    agents = gh("api", f"repos/{repo}/contents/AGENTS.md?ref={head}", "-H", "Accept: application/vnd.github.raw", check=False,
-                stderr=subprocess.PIPE)
-    for what, read in (("the pull request's files", files), ("the loop's list", listing), ("AGENTS.md", agents)):
+    for what, read in (("the pull request's files", files), ("the loop's list", listing)):
         if read.returncode != 0:  # name the read that failed, with gh's own error line
             error = (read.stderr or "").strip().splitlines()
             return [f"({what} could not be read: {error[0] if error else 'gh failed with no message'})"]
@@ -255,11 +253,19 @@ def bump_extras(repo: str, pr: str, head: str) -> list[str]:
     except OSError:
         old = ""
     paths, removed = module.read_status(files.stdout.splitlines())  # a file that only main's list names passes when the bump deletes it
-    try:  # AGENTS.md passes when its text outside the blocks' markers is the same on main and at the head
-        base_md = (HERE.parent / "AGENTS.md").read_text()
-    except OSError:
-        base_md = ""
-    return list(module.pure(paths, listing.stdout, old, removed, agents=(base_md, agents.stdout)))
+    texts = None
+    if "AGENTS.md" in paths:  # it passes when its text outside the blocks' markers is the same on main and at the head
+        agents = gh("api", f"repos/{repo}/contents/AGENTS.md?ref={head}", "-H", "Accept: application/vnd.github.raw", check=False,
+                    stderr=subprocess.PIPE)
+        if agents.returncode != 0:
+            error = (agents.stderr or "").strip().splitlines()
+            return [f"(AGENTS.md could not be read: {error[0] if error else 'gh failed with no message'})"]
+        try:
+            base_md = (HERE.parent / "AGENTS.md").read_text()
+        except OSError:
+            base_md = ""
+        texts = (base_md, agents.stdout)
+    return list(module.pure(paths, listing.stdout, old, removed, agents=texts))
 
 
 def open_check() -> int:
