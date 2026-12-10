@@ -5,7 +5,9 @@ script runs goes through a fake: no test touches the system's users or Keychain.
 
 import base64
 import calendar
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import plistlib
@@ -14,9 +16,11 @@ import re
 import select
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import tomllib
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -69,6 +73,39 @@ def in_force(monkeypatch):
 def no_paseo_app(tmp_path_factory, monkeypatch):
     """The Mac's own Paseo app never reaches a test: a test that wants one makes it."""
     monkeypatch.setattr(agent, "PASEO_APP", tmp_path_factory.mktemp("no-app") / "paseo")
+
+
+AGY_BODY = b"#!/bin/sh\necho agy\n"
+
+
+def agy_tarball(body: bytes = AGY_BODY, name: str = "antigravity") -> bytes:
+    """A tarball as Google's holds one: the one file `antigravity` at its root."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        info = tarfile.TarInfo(name)
+        info.size = len(body)
+        info.mode = 0o755
+        tar.addfile(info, io.BytesIO(body))
+    return out.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def agy_download(monkeypatch):
+    """No test reaches the network: `download` gives a tarball of the test's own (AGY_BODY), and AGY_RELEASES holds its checksum
+    for both machines, so a `user` that installs agy writes into the test's home only. The box lists the addresses and
+    holds the tarball; a test sets its own `tarball`, or the machine."""
+    box = {"urls": [], "tarball": agy_tarball()}
+
+    def download(url):
+        box["urls"].append(url)
+        return box["tarball"]
+
+    monkeypatch.setattr(agent, "download", download)
+    monkeypatch.setattr(agent.platform, "machine", lambda: "arm64")
+    build = agent.AGY_RELEASES["1.5.27"][0]
+    sums = {"arm64": hashlib.sha256(box["tarball"]).hexdigest(), "x64": hashlib.sha256(box["tarball"]).hexdigest()}
+    monkeypatch.setitem(agent.AGY_RELEASES, "1.5.27", (build, sums))
+    return box
 
 
 LINEAR_TEAMS = {"data": {"teams": {"nodes": [{"key": "ABC"}, {"key": "DEF"}]}, "issues": {"nodes": [{"id": "i1"}]}}}
@@ -364,6 +401,7 @@ def herdr_machine(home: Path) -> None:
         folder(home / ".local" / "bin", 0o700)
         (home / ".local" / "bin" / "herdr").write_text("#!/bin/sh\n")
         (home / ".local" / "bin" / "herdr").chmod(0o755)
+        (home / ".local" / "bin" / "agy").write_text("")  # agy at its pin: AGY_VERSION_REPLY
 
 
 # the agents' clone's AGENTS.md: its table "The teams" names the loop's repositories; a table of another section does not
@@ -392,20 +430,26 @@ def test_the_loop_s_repositories_are_the_agents_repository_and_the_rows_of_the_t
     assert agent.team_repos("## The teams\n\n| Team | Repository |\n|---|---|\n") == [], "the header names no repository"
 
 
+def agy_version(home: Path) -> tuple[str, ...]:
+    """The command that `check` runs as the agent to read agy's version."""
+    return ("sudo", "-u", "acme-agent", "-H", "/usr/bin/env", "AGY_CLI_DISABLE_AUTO_UPDATE=true",
+            str(home / ".local" / "bin" / "agy"), "--version")
+
+
 def guards_ok(home: Path) -> dict[tuple[str, ...], tuple[int, str]]:
     gh = (*GH, str(home / "agent_user.py"), "gh", "api")
     herdr_machine(home)
     return {**membership(agents=True), ("id", "-gn", "acme-agent"): (0, "agents\n"),
             ("sudo", "-u", "acme-agent", "ls"): (1, ""),
             (*gh, "/installation/repositories"): (0, json.dumps(LOOP)), (*gh, "/user"): (1, ""), CAT: (0, TEAMS_MD),
-            SSHD_T: (0, SSHD_OK), SSH_G: (0, SSH_G_OK)}
+            SSHD_T: (0, SSHD_OK), SSH_G: (0, SSH_G_OK), agy_version(home): (0, "1.5.27\n")}
 
 
 def test_check_passes_when_every_guard_holds(tmp_path):
     home = folder(tmp_path / "acme-agent", 0o700)
     sh = FakeSh(guards_ok(home))
     lines = agent.check(sh, "owner", folder(tmp_path / "owner", 0o700), home)
-    assert [line.status for line in lines] == ["ok"] * len(lines) and len(lines) == 16, lines
+    assert [line.status for line in lines] == ["ok"] * len(lines) and len(lines) == 17, lines
     as_the_app = {cwd for cmd, cwd in sh.out_cwds.items() if "gh" in cmd}
     assert as_the_app == {home}, "The agent's gh runs in a folder the agent can read, not in the owner's checkout"
 
@@ -726,7 +770,7 @@ def test_git_gets_the_token_for_github_only(monkeypatch):
 
 def test_user_sets_up_the_clone_with_the_keys_already_there(tmp_path):
     home = folder(tmp_path / "acme-agent", 0o700)
-    for tool in ("mise", "claude", "pi"):
+    for tool in ("mise", "claude", "pi", "agy"):
         folder(home / ".local" / "bin", 0o700)
         (home / ".local" / "bin" / tool).write_text("")
     folder(home / "Library" / "Keychains", 0o700)
@@ -744,7 +788,8 @@ def test_user_sets_up_the_clone_with_the_keys_already_there(tmp_path):
     assert steps[:9] == [[mise, "trust"], [mise, "install"], [mise, "use", "-g", "github-cli@2.96.0"],
                          [mise, "unuse", "-g", "herdr"], [mise, "prune", "-y", "herdr"], [mise, "use", "-g", f"node@{agent.NODE_VERSION}"], [mise, "reshim"], [mise, "run", "hooks"],
                          [mise, "run", "start:deps"]], "The agent's own gh, no herdr in mise, its own shims"
-    assert (home / ".zshenv").read_text() == 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/bin:/bin:/usr/sbin:/sbin"\n'
+    assert (home / ".zshenv").read_text() == ('export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/bin:/bin:/usr/sbin:/sbin"\n'
+                                              "export AGY_CLI_DISABLE_AUTO_UPDATE=true\n")
     assert (home / ".zshrc").read_text().splitlines().count('alias claude="/usr/bin/python3 -I $HOME/agent_user.py session"') == 1
     assert (home / ".zshrc").read_text().splitlines().count('alias agent="/usr/bin/python3 -I $HOME/agent_user.py session"') == 1
     assert (home / ".zshrc").read_text().splitlines().count('alias pi="/usr/bin/python3 -I $HOME/agent_user.py pi"') == 1
@@ -1515,7 +1560,7 @@ def test_each_profile_starts_its_harness_with_its_provider_and_key(tmp_path, nam
 
 
 def test_the_shipped_profiles_keep_their_harness_and_provider():
-    assert set(agent.HARNESSES) == {"claude-code", "pi"} and agent.DEFAULT_PROFILE == "claude"
+    assert set(agent.HARNESSES) == {"claude-code", "pi", "agy"} and agent.DEFAULT_PROFILE == "claude"
     claude = agent.PROFILES["claude"]
     assert (claude.harness, claude.api, claude.base_url, claude.variable) == ("claude-code", "anthropic", "", "CLAUDE_CODE_OAUTH_TOKEN")
     assert agent.provider_env(claude) == ()
@@ -1788,14 +1833,15 @@ def paseo_app(tmp_path: Path) -> Path:
 
 
 def pins(home: Path) -> dict[tuple[str, ...], tuple[int, str]]:
-    """The version replies of the CLIs that stay at their pin (pi), each at its pin: `user` installs none."""
-    return {(str(home / ".local" / "bin" / h.binary), "--version"): (0, h.version + "\n")
+    """The version replies of the CLIs that stay at their pin (pi, agy), each at its pin: `user` installs none. agy's
+    check runs with its fixed variables."""
+    return {tuple(agent.with_env(h.env, [str(home / ".local" / "bin" / h.binary), "--version"])): (0, h.version + "\n")
             for h in agent.HARNESSES.values() if not h.updates_itself}
 
 
 def agent_with_keys(tmp_path: Path) -> Path:
     home = folder(tmp_path / "acme-agent", 0o700)
-    for tool in ("mise", "claude", "pi"):
+    for tool in ("mise", "claude", "pi", "agy"):
         folder(home / ".local" / "bin", 0o700)
         (home / ".local" / "bin" / tool).write_text("")
     folder(home / "Library" / "Keychains", 0o700)
@@ -1894,7 +1940,7 @@ def test_check_without_the_paseo_app_compares_nothing(tmp_path):
     sh = FakeSh(guards_ok(home))
     lines = agent.check(sh, "owner", folder(tmp_path / "owner", 0o700), home)
     assert [l.status for l in lines if l.name.startswith("paseo")] == ["ok"]
-    assert not any("--version" in c or "daemon" in c for c in sh.calls)
+    assert not any(("--version" in c and not any("agy" in word for word in c)) or "daemon" in c for c in sh.calls)
 
 
 def _repos_line(tmp_path, repos):
@@ -2892,3 +2938,191 @@ def test_admin_takes_the_orchestrator_s_items_from_its_options(tmp_path, monkeyp
     assert got == [(Path("/Users/acme-agent"), ["ABC_LINEAR_API_KEY"], ["x.abc-paseo-password"])]
     assert agent.main(["admin", "--orchestrator", "--team", "ABC", "--repo", "acme/product"]) == 1
     assert "takes no project" in capsys.readouterr().err and len(got) == 1
+
+
+# ---- agy, the third harness (OWL-195) ----
+
+AGY_BUILD = "6126849739325440"
+AGY_SETTINGS_OF_A_FRESH_HOME = {
+    "useG1Credits": False, "artifactReviewPolicy": "always-proceed", "showFeedbackSurvey": False, "showTips": False,
+    "notifications": False, "agentMode": "accept-edits", "enableTerminalSandbox": False, "toolPermission": "always-proceed",
+}
+
+
+def agy_home(tmp_path: Path) -> Path:
+    """An agents' home that has everything but agy."""
+    home = agent_with_keys(tmp_path)
+    (home / ".local" / "bin" / "agy").unlink()
+    return home
+
+
+def test_the_agy_entry_holds_the_pin_the_cask_and_the_settings_the_issue_names():
+    """The pin of the issue: version 1.5.27 at build 6126849739325440, and the two checksums of Homebrew's cask `antigravity-cli`."""
+    agy = agent.HARNESSES["agy"]
+    assert (agy.binary, agy.version, agy.updates_itself) == ("agy", "1.5.27", False)
+    source = (REPO / ".workflow" / "agent_user.py").read_text()  # the autouse fixture swaps the sums: read the source's
+    assert f'"{AGY_BUILD}"' in source
+    for sha in ("911dbc2c047cda9bf7fd70e383fe4d6f6ca57d051d17104a1b357ed70ba4ac18", "b6f9534b1cf31b9c9bb9c342c6171fecbf319c789ef21ae8518325cfaf29e3f9"):
+        assert f'"{sha}"' in source
+    assert dict(agy.settings) == AGY_SETTINGS_OF_A_FRESH_HOME and "modelProvider" not in dict(agy.settings)
+    assert agy.settings_file == ".gemini/antigravity-cli/settings.json"
+    assert dict(agy.env) == {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+
+
+@pytest.mark.parametrize(("machine", "folder_name", "arch"), [("arm64", "darwin-arm", "cli_mac_arm64"), ("x86_64", "darwin-x64", "cli_mac_x64")])
+def test_agy_is_installed_after_its_checksum_from_the_download_of_the_machine(tmp_path, agy_download, monkeypatch, machine, folder_name, arch):
+    monkeypatch.setattr(agent.platform, "machine", lambda: machine)
+    home = folder(tmp_path / "acme-agent", 0o700)
+    agent.install_agy(home, "1.5.27")
+    assert agy_download["urls"] == [
+        f"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.27-6126849739325440/{folder_name}/{arch}.tar.gz"]
+    binary = home / ".local" / "share" / "antigravity-cli" / "1.5.27" / "antigravity"
+    assert binary.read_bytes() == AGY_BODY and binary.stat().st_mode & 0o777 == 0o755
+    link = home / ".local" / "bin" / "agy"
+    assert link.is_symlink() and os.readlink(link) == str(binary), "~/.local/bin/agy is the command"
+    agent.install_agy(home, "1.5.27")  # again: the link and the file are replaced in one step each
+    assert os.readlink(link) == str(binary) and not list(link.parent.glob(".agy.new")) and not list(binary.parent.glob(".*.new"))
+
+
+def test_a_wrong_checksum_stops_the_install_and_installs_nothing(tmp_path, agy_download):
+    agy_download["tarball"] = agy_tarball(b"another file")  # the pin holds the checksum of the first tarball
+    home = folder(tmp_path / "acme-agent", 0o700)
+    with pytest.raises(agent.Refused, match=r"sha256 of .* is .*, expected .*: nothing is installed"):
+        agent.install_agy(home, "1.5.27")
+    assert not (home / ".local").exists(), "the tarball was not unpacked and nothing was written"
+
+
+@pytest.mark.parametrize("fault", [urllib.error.URLError("no network"), TimeoutError("timed out"),
+                                   urllib.error.HTTPError("https://example.invalid", 404, "Not Found", None, None)])
+def test_a_failed_download_is_a_refusal_with_the_step_to_run_and_writes_nothing(tmp_path, monkeypatch, fault):
+    """No network, a timeout, or a 404 when Google moves the tarball: `user` gives one line, never a traceback (`main` catches
+    Refused only)."""
+    def fail(url):
+        raise fault
+
+    monkeypatch.setattr(agent, "download", fail)
+    home = folder(tmp_path / "acme-agent", 0o700)
+    with pytest.raises(agent.Refused, match=rf"cannot download https://.*\.tar\.gz \({type(fault).__name__}\): nothing is installed, run `user` again"):
+        agent.install_agy(home, "1.5.27")
+    assert not (home / ".local").exists()
+
+
+@pytest.mark.parametrize("case", ["no pin", "other machine", "no file", "not a tarball"])
+def test_agy_install_refuses_what_it_cannot_install_and_writes_nothing(tmp_path, agy_download, monkeypatch, case):
+    home = folder(tmp_path / "acme-agent", 0o700)
+    version, match = "1.5.27", ""
+    if case == "no pin":
+        version, match = "9.9.9", "agy 9.9.9 has no pin"
+    elif case == "other machine":
+        monkeypatch.setattr(agent.platform, "machine", lambda: "i386")
+        match = "no macOS build for i386"
+    elif case == "no file":
+        agy_download["tarball"] = agy_tarball(name="other")
+        monkeypatch.setitem(agent.AGY_RELEASES, "1.5.27", ("6126849739325440", dict.fromkeys(("arm64", "x64"), hashlib.sha256(agy_download["tarball"]).hexdigest())))
+        match = "holds no file antigravity"
+    else:
+        agy_download["tarball"] = b"plain text, no tar"
+        monkeypatch.setitem(agent.AGY_RELEASES, "1.5.27", ("6126849739325440", dict.fromkeys(("arm64", "x64"), hashlib.sha256(agy_download["tarball"]).hexdigest())))
+        match = "cannot read .* as a tarball"
+    with pytest.raises(agent.Refused, match=match):
+        agent.install_agy(home, version)
+    assert not (home / ".local").exists()
+
+
+def test_user_installs_agy_when_it_is_missing_or_not_at_its_pin_and_asks_its_version_with_its_variable(tmp_path, agy_download):
+    """agy never updates itself (`AGY_CLI_DISABLE_AUTO_UPDATE`), so a binary at another version is installed again; the
+    version check itself runs with that variable, so that it never starts an update."""
+    home = agy_home(tmp_path)
+    replies = {**keychain({name: "x" for name, *_ in agent.KEYS}), **pins(home)}
+    agent.user(FakeSh(replies), NoAsk(), home, "acme-agent", replace=False)
+    assert len(agy_download["urls"]) == 1 and (home / ".local" / "bin" / "agy").is_symlink(), "missing: installed once"
+    asked = ["/usr/bin/env", "AGY_CLI_DISABLE_AUTO_UPDATE=true", str(home / ".local" / "bin" / "agy"), "--version"]
+    stale = FakeSh({**replies, tuple(asked): (0, "agy 1.5.1\n")})
+    agent.user(stale, NoAsk(), home, "acme-agent", replace=False)
+    assert asked in stale.calls and len(agy_download["urls"]) == 2, "another version: installed again"
+    at_pin = FakeSh(replies)
+    agent.user(at_pin, NoAsk(), home, "acme-agent", replace=False)
+    assert len(agy_download["urls"]) == 2, "at its pin: nothing is installed"
+
+
+def test_a_wrong_checksum_stops_user_before_its_other_steps(tmp_path, agy_download):
+    agy_download["tarball"] = agy_tarball(b"tampered")
+    home = agy_home(tmp_path)
+    sh = FakeSh({**keychain({name: "x" for name, *_ in agent.KEYS}), **pins(home)})
+    with pytest.raises(agent.Refused, match="nothing is installed"):
+        agent.user(sh, NoAsk(), home, "acme-agent", replace=False)
+    assert not (home / ".local" / "bin" / "agy").exists() and not [c for c in sh.calls if c[:1] == ["git"]], "no clone, no key step"
+
+
+def test_user_writes_agy_s_settings_for_a_fresh_home_and_trusts_the_clones(tmp_path, capsys):
+    """The pull request pastes this file: what `user` writes for a fresh home."""
+    home = agy_home(tmp_path)
+    agent.user(CloningSh(keychain({name: "x" for name, *_ in agent.KEYS})), NoAsk(), home, "acme-agent", replace=False)
+    written = (home / ".gemini" / "antigravity-cli" / "settings.json").read_text()
+    print(written)
+    clones = [str(home / "acme-agent"), str(home / "acme-loop"), str(home / "acme-tools")]
+    assert json.loads(written) == {**AGY_SETTINGS_OF_A_FRESH_HOME, "trustedWorkspaces": clones}
+
+
+def test_user_keeps_every_other_setting_of_agy_and_each_trusted_workspace(tmp_path):
+    """A key that the owner or agy set stays; the keys of the entry are set; a clone that is trusted already is not added
+    again; a second run writes nothing."""
+    home = agy_home(tmp_path)
+    path = home / ".gemini" / "antigravity-cli" / "settings.json"
+    path.parent.mkdir(parents=True)
+    clone = str(home / "acme-agent")
+    path.write_text(json.dumps({"theme": "dark", "agentMode": "auto", "useG1Credits": True, "trustedWorkspaces": ["/elsewhere", clone]}))
+    agent.user(CloningSh(keychain({name: "x" for name, *_ in agent.KEYS})), NoAsk(), home, "acme-agent", replace=False)
+    assert json.loads(path.read_text()) == {
+        **AGY_SETTINGS_OF_A_FRESH_HOME, "theme": "dark", "trustedWorkspaces": ["/elsewhere", clone, str(home / "acme-loop"), str(home / "acme-tools")]}
+    before = path.stat().st_mtime_ns
+    agent.user(FakeSh(keychain({name: "x" for name, *_ in agent.KEYS})), NoAsk(), home, "acme-agent", replace=False)
+    assert path.stat().st_mtime_ns == before, "nothing to change: the file is not written again"
+
+
+@pytest.mark.parametrize("content", ["not json", "[1]", '{"trustedWorkspaces": "a string"}'])
+def test_user_refuses_an_agy_settings_file_it_cannot_merge_and_never_overwrites_it(tmp_path, content):
+    home = agy_home(tmp_path)
+    path = home / ".gemini" / "antigravity-cli" / "settings.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(content)
+    with pytest.raises(agent.Refused, match="fix or move it"):
+        agent.user(CloningSh(keychain({name: "x" for name, *_ in agent.KEYS})), NoAsk(), home, "acme-agent", replace=False)
+    if content.startswith("{"):
+        assert json.loads(path.read_text())["trustedWorkspaces"] == "a string", "the entry is no list: it stays, and `user` stops"
+    else:
+        assert path.read_text() == content, "a file that is no JSON object is never overwritten"
+
+
+AGY_CALLER = {"GEMINI_API_KEY": "g", "GOOGLE_API_KEY": "g", "GOOGLE_GEMINI_BASE_URL": "https://caller.example", "AGY_ADC_AUTH": "1",
+              "GOOGLE_CLOUD_PROJECT": "p", "GOOGLE_CLOUD_QUOTA_PROJECT": "p", "GOOGLE_CLOUD_LOCATION": "l",
+              "GOOGLE_APPLICATION_CREDENTIALS": "/caller.json"}
+
+
+def test_the_caller_s_agy_variables_leave_every_environment_and_agy_s_own_update_stays_off(tmp_path, monkeypatch, review_file):
+    """Each key, credential, address and provider variable of agy leaves the caller's environment, for a profile of any
+    harness; an environment for a profile on agy has its fixed variable, and one on another harness has none."""
+    assert set(AGY_CALLER) <= set(agent.CALLER_KEYS)
+    sh = FakeSh(keychain({"claude-token": "sk-ant-oat01-" + "a" * 40, "linear-key": "lin_api_y"}))
+    env = agent.session_env(sh, tmp_path, {"PATH": "/usr/bin", **AGY_CALLER})
+    assert not set(AGY_CALLER) & set(env) and "AGY_CLI_DISABLE_AUTO_UPDATE" not in env, "a Claude Code profile"
+    own_profile(monkeypatch, review_file, "agy-test", agent.Profile("agy", "gemini", "", "", "", (), "", "agy -p {model}"))
+    env = agent.session_env(sh, tmp_path, {"PATH": "/usr/bin", **AGY_CALLER, "AGY_CLI_DISABLE_AUTO_UPDATE": "false"}, "agy-test")
+    assert not set(AGY_CALLER) & set(env) and env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true", "a profile on agy"
+    assert agent.own_variables(sh, "agy-test") == {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+    assert agent.session_command(tmp_path, "agy-test", ["-p"]) == (str(tmp_path / ".local" / "bin" / "agy"), ["agy", "-p"])
+
+
+def test_check_gives_one_line_for_agy_s_install(tmp_path):
+    home = folder(tmp_path / "acme-agent", 0o700)
+    ours = {**guards_ok(home)}
+    lines = agent.check(FakeSh(ours), "owner", folder(tmp_path / "owner", 0o700), home)
+    [agy] = [line for line in lines if line.name.startswith("agy")]
+    print(f"{agy.status:<4} {agy.name}")
+    assert (agy.status, agy.name) == ("ok", "agy 1.5.27 is installed")
+    other = FakeSh({**ours, agy_version(home): (0, "agy 1.5.1\n")})
+    [agy] = [line for line in agent.check(other, "owner", tmp_path / "owner", home) if line.name.startswith("agy")]
+    assert (agy.status, agy.detail) == ("FAIL", "agy reports 1.5.1: run `user` again")
+    (home / ".local" / "bin" / "agy").unlink()
+    [agy] = [line for line in agent.check(FakeSh(ours), "owner", tmp_path / "owner", home) if line.name.startswith("agy")]
+    assert agy.status == "FAIL" and "agy is missing: run `user` again" in agy.detail

@@ -328,12 +328,29 @@ say so and ask the owner first.
   finds other faults; `install` and `restart` write them beside the installed script, which reads no TOML on Python
   3.9). `session --profile NAME` (a pane's `agent` or `claude`) starts the profile's harness. Every key, credential,
   address or provider-switch variable that a harness's entry lists (Claude Code's: from its env-vars page) leaves the
-  caller's environment first, so a caller's key never reaches a run. Claude Code and pi ship. A cell of a profile may
+  caller's environment first, so a caller's key never reaches a run. Claude Code, pi and agy ship (the entry below). A cell of a profile may
   name another `[profiles.NAME]` table as its third field: that table's provider, harness, permission mode and
   credential run the cell (the owner's idea of 2026-11-23: Claude Opus in Claude Code for the hard issues, a cheap paid
   key in pi for the easy ones). `inference_profile` stays the one switch, a preset of the whole mix. The local review
   uses one model for the whole mix: the review model of the profile in force, whatever profile runs the cell, so the
   reviews compare across the cells (the owner's call, 2026-11-23).
+- **agy is the third harness, for the Google AI subscription of any plan** (2026-12-10, the owner's call, OWL-195 and the
+  project "Runs on Google Antigravity (agy) with a Google AI subscription"). A Google AI subscription (Free, Plus, Pro or
+  Ultra) runs only through Google's own harness. Google's FAQ (antigravity.google/docs/faq, read 2026-12-10) says "you may not
+  use Antigravity entitlements or credentials (such as OAuth tokens) directly inside third-party software, tools, or services
+  outside the official Antigravity runtime", and "Running the unmodified Antigravity harness through its supported
+  interfaces is permitted". So a pi profile on a Google sign-in is not the route: the unmodified `agy` binary is. This meets
+  the condition of "OpenCode was dropped" (a measured gain that pi and Claude Code cannot give): the subscription runs on no
+  other harness. `agent_user.py user` installs agy at a pinned version from Google's own tarball, after it has tested the
+  tarball's sha256 (a wrong sum stops `user` and installs nothing), and keeps agy's own update off
+  (`AGY_CLI_DISABLE_AUTO_UPDATE=true`, in the agent's `.zshenv` and in each environment that the script builds for agy): a new
+  version is a new pin in the script. A run asks for no permission (`--dangerously-skip-permissions`, as a pi run does),
+  and the guards reach agy through its hook (a later issue); its settings say so for a start that passes no flag too
+  (`toolPermission: "always-proceed"`, `agentMode: "accept-edits"`, `enableTerminalSandbox: false`: agy's `auto` mode runs
+  commands in macOS's `sandbox-exec`, which has no network, so `git push`, `gh` and `mise` would fail). A run never
+  spends Google AI credits (`useG1Credits: false`): it stops at the plan's quota, as `pi-chatgpt` stops at the ChatGPT
+  limit. `user` writes no `modelProvider`: the subscription is agy's default sign-in. The sign-in is the owner's, as the
+  agents' user, in a later issue of the project.
 - **Ollama runs only on its OpenAI-compatible API: in pi, never in Claude Code** (2026-11-22, the owner's call). Ollama
   Cloud's Anthropic-compatible API ignores `cache_control`. The 2026-11-21 measurement found no cache hits in Claude Code
   and about 99% cache hits in pi on the OpenAI-compatible API. Use `pi-ollama` for runs and local reviews. The catalog
@@ -352,7 +369,8 @@ say so and ask the owner first.
   and only pi's read-only tools: `--no-approve` keeps out the files that need trust (`.pi/settings.json`, `.pi/mcp.json`,
   `.pi/` extensions, skills, prompts, themes and system prompts, and `.agents/skills`), while the context files
   (AGENTS.md, CLAUDE.md) still load (pi's docs, security.md).
-- **OpenCode was dropped** (2026-11-24). The loop runs on Claude Code and pi only. OpenCode was added for one reason: a
+- **OpenCode was dropped** (2026-11-24). The loop runs on Claude Code, pi and agy (the entry above; agy came on 2026-12-10).
+  OpenCode was added for one reason: a
   comparison with pi on Ollama Cloud, and nobody measured it. Each harness costs work on every workflow change
   (adapter, guards, speed lines, preflight, catalog, docs), and an OpenCode run had no guards. `agent_user.py user`
   removes an OpenCode that an earlier run installed. Do not add it back without a new reason, such as a measured gain
