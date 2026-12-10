@@ -9,7 +9,7 @@ says what it waits for.
     python3 .github/review_watchdog.py failed-reviews PULLS RUNS
         the id of each review run whose jobs `choose` reads, one a line: the latest run of each open pull request, when it
         failed in attempt 1 (see "A report that failed" below), or in any attempt when the head has a failed check `verdict` and
-        no passed one (see "A review that failed"); also a run that passed, when that check's title is "No verdict" (OWL-191)
+        no passed one (see "A review that failed"); also a run that passed, when that check says that the model ended its turn with no review (OWL-191, OWL-192)
     python3 .github/review_watchdog.py choose PULLS RUNS --now TIME --owner LOGIN --bot LOGIN [--jobs JOBS]
         what to do, one JSON object a line, from the query's reply in the file PULLS and the review workflow's latest runs
         in RUNS (the runs API's reply): {"pr": N, "head": SHA, "action": ACTION, "marker": TEXT, "run": ID}, ACTION one of
@@ -415,11 +415,11 @@ def retries(pull: Mapping[str, Any], bot: str, head: str, pattern: str = REDISPA
 def retry_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: Mapping[str, Any], now: datetime, bot: str,
                  unknown: bool) -> str | None:
     """`redispatch`, `review-miss` or None for a head whose latest review run failed with its job `review` not passed, or ended with
-    the check "No verdict", and no verdict ("A review that failed" in the module's docstring). The caller checked that the pull request is ready and no review run is busy."""
+    the check "No verdict" of a model that ended its turn (OWL-192), and no verdict ("A review that failed" in the module's docstring). The caller checked that the pull request is ready and no review run is busy."""
     head = str(pull.get("headRefOid") or "")
     done = verdict_conclusions(pull)
     labels = {str(n.get("name")) for n in nodes(pull.get("labels"))}
-    # a run that passed is a try too when its check says "No verdict" (OWL-191): the model ended with no review
+    # a run that passed is a try too when its check says "No verdict" and that the model ended its turn (OWL-191, OWL-192): the model ended with no review
     silent = ended_without_verdict(pull)
     if (unknown or "failure" not in done or "success" in done or labels & set(OWNER_WAITS) or run is None
             or run.get("status") != DONE or (run.get("conclusion") not in FAILED and not (silent and run.get("conclusion") == "success"))):
