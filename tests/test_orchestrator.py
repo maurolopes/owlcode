@@ -8363,14 +8363,9 @@ def test_the_key_is_optional_one_line_and_checked_and_tested(tmp_path: Path) -> 
     assert orch.notify_test(cfg, lines.append, lambda argv, text, env, limit: sent.append(text) or 0) == 0 and sent == [orch.NOTIFY_TEST_LINE + "\n"]
 
 
-def test_the_halt_banner_names_owlcode_up_for_a_cause_that_a_restart_of_the_mac_leaves() -> None:
-    """OWL-139: a locked keychain or a daemon that did not start is cleared by `owlcode up`; another cause is not."""
+def test_the_halt_banner_shows_the_cause_only() -> None:
+    """OWL-183: a restart of the Mac gives no halt, so no cause names `owlcode up`."""
     cause = "paseo start failed for ABC-1 (claude): credential failure"  # the text that the orchestrator writes
-    assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}: run owlcode up"]
-    for cause in ("Paseo daemon not started on claude: a key is not in the Keychain",  # an unlock does not add a key
-                  "Paseo daemon not started on pi: Tailscale is not connected",  # `up` does not connect Tailscale
-                  "Paseo daemon not started on pi: exit 1",  # the service's own daemon: `up` does not start it
-                  "cells on pi only: Paseo daemon not started on pi: exit 2"):
-        assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}"]
+    assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}"]
     assert orch.halt_banner({"halted": "model not found"}) == ["halted: model not found"]
     assert orch.halt_banner({}) == []
