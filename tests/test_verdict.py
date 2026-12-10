@@ -51,8 +51,8 @@ def test_no_verdict_says_whether_the_review_ended_failed_or_did_not_run(tmp_path
         body = verdict.check_body(None, "b" * 40, outcome)
         assert body["conclusion"] == "failure" and body["output"]["title"] == "No verdict", outcome
         return str(body["output"]["summary"])
-    assert summary("success").startswith("The review ended and posted no review.")
-    assert "Denied tool calls of the review" in summary("success")
+    assert summary("success").startswith("The model ended its turn with no review.")
+    assert "watchdog starts the review again" in summary("success")
     assert summary("failure").startswith("The review run failed")
     assert summary("cancelled").startswith("The review run was cancelled")
     # R1-1: GitHub skips the model step after any failed step before it too, so a round-1 run whose `facts` step failed

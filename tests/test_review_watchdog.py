@@ -42,11 +42,11 @@ watchdog = load()
 
 def pull(number: int, *, draft: bool = False, verdict: bool | str = False, pushed: str = OLD, ready: tuple[str, ...] = (),
          labels: tuple[str, ...] = (), reviews: tuple[dict, ...] = (), comments: tuple[dict, ...] = (),
-         opened: str = "2026-11-05T09:00:00Z", conclusion: str | None = None, mergeable: str = "MERGEABLE") -> dict:
+         opened: str = "2026-11-05T09:00:00Z", conclusion: str | None = None, mergeable: str = "MERGEABLE", title: str | None = None) -> dict:
     """One pull request as the query reads it; its head is `{number:040d}`, pushed when its first check suite began.
     `verdict`: True for a check `verdict`, or its status (IN_PROGRESS, COMPLETED)."""
     check = {"name": "verdict"} | ({"status": verdict} if isinstance(verdict, str) else {}) \
-        | ({"conclusion": conclusion.upper()} if conclusion else {})
+        | ({"conclusion": conclusion.upper()} if conclusion else {}) | ({"title": title} if title else {})
     suites = [{"createdAt": pushed, "checkRuns": {"nodes": [check] if verdict else []}}]
     return {"number": number, "isDraft": draft, "createdAt": opened, "headRefOid": f"{number:040d}", "mergeable": mergeable,
             "labels": {"nodes": [{"name": n} for n in labels]}, "reviews": {"nodes": list(reviews)},
@@ -1420,3 +1420,21 @@ def test_a_copied_test_skips_only_for_a_missing_tool_or_a_platform():
             if text is None or not (text.startswith(SKIP_OK) or text.startswith(SKIP_LOOP_ONLY)):
                 bad.append(f"{path.name}:{node.lineno}: {text!r}")
     assert not bad, "a skip in a copied test fails a product's CI; start the reason with `platform:` or `no TOOL`:\n" + "\n".join(bad)
+
+
+def test_a_review_run_that_passed_but_posted_no_verdict_is_a_failed_try():
+    """OWL-191, 2026-12-09: the run and its job `review` passed, the model posted nothing, the check said "No verdict"."""
+    passed = run(7, status="completed", conclusion="success")
+    read = {"1": jobs()}
+
+    def silent(**kwargs: object) -> dict:
+        return failed_head(title="No verdict", **kwargs)  # type: ignore[arg-type]
+    assert choose(silent(), runs=(passed,), jobs=read) == [(7, "redispatch")]
+    assert watchdog.failed_reviews([silent()], [passed]) == [1]
+    assert choose(silent(reviews=(verdict_review(7),)), runs=(passed,), jobs=read) == [], "a verdict review of the head"
+    assert choose(failed_head(), runs=(passed,), jobs=read) == [], "another failed check: the job review passed"
+    assert choose(silent(labels=("decide",)), runs=(passed,), jobs=read) == []
+    assert choose(silent(comments=(retry(3, "2026-11-05T11:40:00+00:00"),)), runs=(passed,), jobs=read) == [], "RETRY_EVERY"
+    spent = silent(comments=(retry(10, "2026-11-05T09:00:00+00:00"),))
+    assert choose(spent, runs=(passed,), jobs=read) == [(7, "review-miss")], "the 10th try gives review-miss"
+    assert choose(silent(comments=(retry(10, "2026-11-05T09:00:00+00:00"), said(7, "review-miss"))), runs=(passed,), jobs=read) == []

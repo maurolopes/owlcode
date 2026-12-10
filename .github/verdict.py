@@ -209,8 +209,8 @@ def escalates(verdict: Mapping[str, Any] | None) -> bool:
 # a review that ended and posted nothing is told apart from a failed run and from a model step that did not run. GitHub
 # skips the model step both after a failed step before it and in a round past the third, so `skipped` names both causes.
 NO_VERDICT = {
-    "success": "The review ended and posted no review. The run's step \"Denied tool calls of the review\" names the tools it"
-               " was refused. See the run.",
+    "success": "The model ended its turn with no review. The review watchdog starts the review again. When a tool call was"
+               " refused, the run's step \"Denied tool calls of the review\" names the tools. See the run.",
     "failure": "The review run failed, and posted no verdict. See the run.",
     "cancelled": "The review run was cancelled, and posted no verdict. See the run.",
     "skipped": "The review did not run: a step before it failed, or the round is past the third, which is not reviewed (then"

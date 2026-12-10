@@ -96,6 +96,10 @@ at most MAX_TRIES (10) times per head: 5 hours, one usage-limit window. The coun
 verdict was posted. The tries have one comment, which the watchdog edits at each try: its marker holds the head, the count
 and the time of the last try. After the 10th try that failed too, one comment for the owner (`review-miss`), once per head,
 and no more starts. Without the jobs of the latest run (their read failed), the watchdog waits for the next pass.
+The same holds for a review that ended with no review (OWL-191): on 2026-12-09 the run and its job `review` passed, the
+model posted nothing, and the job `report` wrote a failed check `verdict` with the title "No verdict". A head whose latest
+review run completed, with the conclusion `success` too, and whose failed check has that title, is a failed try: the job
+`review` passing does not matter. The limits stay (RETRY_EVERY, MAX_TRIES, the one `review-miss`, no new round).
 
 Gates that never started. GitHub can fail a run at startup: conclusion `failure`, zero jobs. The workflow
 gates-retry reruns such a run, but on 2026-11-09 it failed at startup in the same second, and the pull request waited two
@@ -194,7 +198,7 @@ QUERY = """query($owner: String!, $name: String!) {
               oid
               committedDate
               checkSuites(first: 50) {
-                nodes { createdAt checkRuns(first: 10, filterBy: {checkName: "verdict"}) { nodes { name status conclusion completedAt } } }
+                nodes { createdAt checkRuns(first: 10, filterBy: {checkName: "verdict"}) { nodes { name status conclusion title completedAt } } }
               }
             }
           }
@@ -299,6 +303,15 @@ def verdict_conclusions(pull: Mapping[str, Any]) -> set[str]:
             for run in nodes(suite.get("checkRuns")) if str(run.get("status")).upper() == "COMPLETED"}
 
 
+NO_VERDICT_TITLE = "No verdict"  # the title that `verdict.py check_body` gives a check when the review posted no review
+
+
+def ended_without_verdict(pull: Mapping[str, Any]) -> bool:
+    """Whether a completed check `verdict` of the head has the title "No verdict": the review ended and posted no review."""
+    return any(str(run.get("status")).upper() == "COMPLETED" and run.get("title") == NO_VERDICT_TITLE
+               for suite in nodes(head_commit(pull).get("checkSuites")) for run in nodes(suite.get("checkRuns")))
+
+
 def started(pull: Mapping[str, Any]) -> datetime | None:
     """The latest of the pull request's last ready mark (its opening when it opened ready) and the push of its head (the
     first check suite of the head, else the commit's own date)."""
@@ -395,13 +408,15 @@ def retries(pull: Mapping[str, Any], bot: str, head: str, pattern: str = REDISPA
 
 def retry_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: Mapping[str, Any], now: datetime, bot: str,
                  unknown: bool) -> str | None:
-    """`redispatch`, `review-miss` or None for a head whose latest review run failed with its job `review` not passed and no verdict ("A review
-    that failed" in the module's docstring). The caller checked that the pull request is ready and no review run is busy."""
+    """`redispatch`, `review-miss` or None for a head whose latest review run failed with its job `review` not passed, or ended with
+    the check "No verdict", and no verdict ("A review that failed" in the module's docstring). The caller checked that the pull request is ready and no review run is busy."""
     head = str(pull.get("headRefOid") or "")
     done = verdict_conclusions(pull)
     labels = {str(n.get("name")) for n in nodes(pull.get("labels"))}
+    # a run that passed is a try too when its check says "No verdict" (OWL-191): the model ended with no review
+    silent = ended_without_verdict(pull)
     if (unknown or "failure" not in done or "success" in done or labels & set(OWNER_WAITS) or run is None
-            or run.get("status") != DONE or run.get("conclusion") not in FAILED):
+            or run.get("status") != DONE or (run.get("conclusion") not in FAILED and not (silent and run.get("conclusion") == "success"))):
         return None
     if any(bare((r.get("author") or {}).get("login")) == bare(bot) and r.get("state") in VERDICTS
            and (r.get("commit") or {}).get("oid") == head for r in nodes(pull.get("reviews"))):
@@ -411,8 +426,8 @@ def retry_action(pull: Mapping[str, Any], run: Mapping[str, Any] | None, jobs: M
         return None  # its jobs were not read: the next pass decides
     # a failed run whose job `review` did not pass is a failed try: also when `start` failed (`review` skipped) or GitHub
     # failed the run at startup (no job)
-    if next((j.get("conclusion") for j in found.get("jobs") or [] if isinstance(j, Mapping) and j.get("name") == "review"),
-            None) == "success":
+    if not silent and next((j.get("conclusion") for j in found.get("jobs") or [] if isinstance(j, Mapping)
+                            and j.get("name") == "review"), None) == "success":
         return None
     count, last, _ = retries(pull, bot, head)
     if count >= MAX_TRIES:
@@ -484,8 +499,9 @@ def failed_reviews(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[st
     for pull in pulls:
         run = None if pull.get("isDraft") else latest_run(int(pull.get("number") or 0), runs)
         failed_check = "failure" in verdict_conclusions(pull) and "success" not in verdict_conclusions(pull)
-        if run is not None and (failed_first(run) or (failed_check and run.get("status") == DONE
-                                                       and run.get("conclusion") in FAILED)):
+        ended = run is not None and run.get("status") == DONE and (
+            run.get("conclusion") in FAILED or (run.get("conclusion") == "success" and ended_without_verdict(pull)))
+        if run is not None and (failed_first(run) or (failed_check and ended)):
             found.add(int(run.get("id") or 0))
     return sorted(found)
 
