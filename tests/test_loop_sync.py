@@ -490,17 +490,48 @@ def test_a_block_with_no_markers_fails_the_check_and_stops_the_bump_before_any_c
     assert run.returncode == 1 and "AGENTS.md: no block of agents/AUTONOMOUS-block.md" in run.stdout
 
 
-def test_bump_on_main_stops_before_the_worktree_when_the_blocks_change(on_main, tmp_path: Path) -> None:
+def test_bump_on_main_with_a_changed_block_makes_the_worktree_and_does_not_stop(on_main, tmp_path: Path) -> None:
+    """OWL-193: AGENTS.md changes only between the markers, so the bump is pure and needs no issue."""
     product, environ, _, log = on_main
     _, four = block_commits(tmp_path / "origin", environ)
     put(product, {"AGENTS.md": AGENTS_MD})
     commit(product, environ, "the markers")
     git(product, environ, "push", "-q")
     run = sync(product, environ, "bump")
-    assert run.returncode == 1
-    assert "the bump is not pure" in run.stderr and f"mise run loop:bump {four[:12]}" in run.stderr
-    assert "AGENTS.md: the block of agents/AGENTS-block.md differs" in run.stderr
+    assert run.returncode == 0, run.stderr
+    tree = product / ".claude" / "worktrees" / f"loop-bump-{four[:12]}"
+    assert "- rule two\n" in (tree / "AGENTS.md").read_text() and "- AGENTS.md" in git(tree, environ, "log", "-1", "--format=%B")
+    assert "gh pr create" in log.read_text()
+
+
+def test_bump_on_main_stops_before_the_worktree_when_a_block_has_no_markers(on_main, tmp_path: Path) -> None:
+    product, environ, _, log = on_main
+    block_commits(tmp_path / "origin", environ)
+    put(product, {"AGENTS.md": AGENTS_MD.replace("<!-- autonomous:end -->\n", "")})
+    commit(product, environ, "a lost marker")
+    git(product, environ, "push", "-q")
+    run = sync(product, environ, "bump")
+    assert run.returncode == 1 and "AGENTS.md: no block of agents/AUTONOMOUS-block.md" in run.stderr
     assert not (product / ".claude").exists() and "gh" not in log.read_text()
+
+
+def test_pure_takes_agents_md_when_only_the_blocks_change(tmp_path: Path) -> None:
+    listing = tmp_path / "list.txt"
+    listing.write_text(".workflow/\n")
+    base = tmp_path / "base.md"
+    head = tmp_path / "head.md"
+    base.write_text("# P\nown\n<!-- workflow:begin x -->\nold\n<!-- workflow:end -->\ntail\n")
+    run = lambda *files: subprocess.run([sys.executable, "-I", str(SCRIPT), "pure", str(listing), str(listing), *map(str, files)],  # noqa: E731
+                                        input=f"M\t{PIN}\nM\tAGENTS.md\n", capture_output=True, text=True, check=False)
+    head.write_text(base.read_text().replace("old", "new"))
+    assert run(base, head).returncode == 0, "a change between the markers"
+    head.write_text(base.read_text().replace("own", "own, changed"))
+    changed = run(base, head)
+    assert changed.returncode == 1 and changed.stdout == "AGENTS.md\n", "a change outside the markers"
+    head.write_text(base.read_text().replace("<!-- workflow:end -->\n", ""))
+    assert run(base, head).returncode == 1, "a lost end marker leaves the block's text outside the markers"
+    assert subprocess.run([sys.executable, "-I", str(SCRIPT), "pure", str(listing), str(listing)], input="M\tAGENTS.md\n",
+                          capture_output=True, text=True, check=False).returncode == 1, "no AGENTS.md texts: a product file"
 
 
 def guarded_commit(origin: Path, environ: dict[str, str]) -> str:

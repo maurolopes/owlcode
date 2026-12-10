@@ -1647,6 +1647,32 @@ def test_a_pure_bump_needs_no_issue_and_a_bump_with_a_product_file_gets_a_failed
     assert "check=" not in out and any("No issue: put its key in the title" in c for c in calls), "only the exact branch name is a bump"
 
 
+def test_a_pure_bump_may_change_agents_md_only_between_the_markers(tmp_path):
+    """OWL-193: AGENTS.md at the head is read, and compared with main's copy outside the markers of the two blocks."""
+    branch = "loop-bump-123abcdef012"
+    loop_sync = (REPO / ".workflow" / "loop_sync.py").read_text()
+    base = "# P\n\nown rule\n<!-- workflow:begin x -->\nold\n<!-- workflow:end -->\n\nown end\n"
+    block_only = base.replace("old\n", "new\n")
+    outside = block_only.replace("own rule", "own rule, changed")
+
+    def start(case: str, head_md: str, rc: int = 0) -> tuple[list[str], str]:
+        out = tmp_path / f"{case}.out"
+        pr = json.dumps({"headRefOid": "abc123", "headRefName": branch, "title": "Bump the loop"})
+        rules = [("pr view 7", pr, 0), ("pulls/7/files", "modified\t.workflow/loop.toml\nmodified\tAGENTS.md\n", 0),
+                 ("contents/.workflow/loop-files.txt", ".workflow/\n", 0), ("contents/AGENTS.md?ref=abc123", head_md, rc),
+                 ("check_name=verdict", "[]", 0), ("check-runs", "99", 0)]
+        _, calls = run_step(tmp_path / case, "start", OPEN_STEP, rules, {".workflow/loop_sync.py": loop_sync, "AGENTS.md": base},
+                            {"GITHUB_OUTPUT": str(out), "LABELED_HEAD": ""})
+        return calls, out.read_text() if out.exists() else ""
+
+    calls, out = start("blocks", block_only)
+    assert "check=99" in out and not any("conclusion=failure" in c for c in calls), "a change between the markers is pure"
+    calls, out = start("outside", outside)
+    assert "check=" not in out and any("AGENTS.md" in c and "conclusion=failure" in c for c in calls), "a change outside is a product file"
+    calls, out = start("unreadable", block_only, rc=1)
+    assert "check=" not in out and any("AGENTS.md could not be read" in c for c in calls)
+
+
 @pytest.mark.skipif(shutil.which("jq") is None, reason="no jq")
 def test_a_bump_that_renames_a_product_file_into_a_listed_folder_is_not_pure():
     """OWL-93 (R1-1 of PR #28): the files API names a renamed file by its new path only, and its old path in

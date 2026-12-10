@@ -244,7 +244,9 @@ def bump_extras(repo: str, pr: str, head: str) -> list[str]:
     files = gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100", "--paginate", "--jq", RENAME_JQ, check=False, stderr=subprocess.PIPE)
     listing = gh("api", f"repos/{repo}/contents/.workflow/loop-files.txt?ref={head}", "-H", "Accept: application/vnd.github.raw", check=False,
               stderr=subprocess.PIPE)
-    for what, read in (("the pull request's files", files), ("the loop's list", listing)):
+    agents = gh("api", f"repos/{repo}/contents/AGENTS.md?ref={head}", "-H", "Accept: application/vnd.github.raw", check=False,
+                stderr=subprocess.PIPE)
+    for what, read in (("the pull request's files", files), ("the loop's list", listing), ("AGENTS.md", agents)):
         if read.returncode != 0:  # name the read that failed, with gh's own error line
             error = (read.stderr or "").strip().splitlines()
             return [f"({what} could not be read: {error[0] if error else 'gh failed with no message'})"]
@@ -253,7 +255,11 @@ def bump_extras(repo: str, pr: str, head: str) -> list[str]:
     except OSError:
         old = ""
     paths, removed = module.read_status(files.stdout.splitlines())  # a file that only main's list names passes when the bump deletes it
-    return list(module.pure(paths, listing.stdout, old, removed))
+    try:  # AGENTS.md passes when its text outside the blocks' markers is the same on main and at the head
+        base_md = (HERE.parent / "AGENTS.md").read_text()
+    except OSError:
+        base_md = ""
+    return list(module.pure(paths, listing.stdout, old, removed, agents=(base_md, agents.stdout)))
 
 
 def open_check() -> int:
