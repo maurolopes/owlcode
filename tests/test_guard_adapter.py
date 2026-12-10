@@ -1,5 +1,6 @@
-"""Claude Code's adapter of the agents' guards (.claude/hooks/adapter.py): it turns a tool call into an action of
-the guards' contract (.agents/guards/guard.py), and a refusal into Claude Code's (the message on stderr, exit status 2)."""
+"""The adapters of the agents' guards: Claude Code's (.claude/hooks/adapter.py: a refusal is the message on stderr and exit
+status 2) and agy's (.agents/guards/agy.py: a refusal is `{"decision": "deny", ...}` on stdout). Each turns a tool call into
+an action of the guards' contract (.agents/guards/guard.py)."""
 
 import importlib.util
 import io
