@@ -15,6 +15,7 @@ import yaml
 
 from tests.conftest import REAL_REPO
 from tests.test_ci import LOGGING_GH
+from tests.test_verdict import verdict
 
 WATCHDOG = REAL_REPO / ".github" / "workflows" / "review-watchdog.yml"
 STEP = "Start a lost review again, or say what the pull request waits for"
@@ -1438,3 +1439,8 @@ def test_a_review_run_that_passed_but_posted_no_verdict_is_a_failed_try():
     spent = silent(comments=(retry(10, "2026-11-05T09:00:00+00:00"),))
     assert choose(spent, runs=(passed,), jobs=read) == [(7, "review-miss")], "the 10th try gives review-miss"
     assert choose(silent(comments=(retry(10, "2026-11-05T09:00:00+00:00"), said(7, "review-miss"))), runs=(passed,), jobs=read) == []
+
+
+def test_the_watchdogs_no_verdict_title_is_the_title_that_verdict_py_writes():
+    """R1-1: a change of the title in verdict.py would stop the OWL-191 retry with no error."""
+    assert watchdog.NO_VERDICT_TITLE == verdict.check_body(None, "a" * 40, "success")["output"]["title"]
