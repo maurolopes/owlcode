@@ -19,7 +19,7 @@ Commands, in order:
                                                            group, the user, its home (700), a copy of this script there,
                                                            the owner's git identity
   sudo -iu NAME /usr/bin/python3 -I agent_user.py user     as the agent: mise, each harness's CLI (HARNESSES: Claude
-                                                           Code, pi), the keys (typed at hidden prompts into the agent's
+                                                           Code, pi, agy), the keys (typed at hidden prompts into the agent's
                                                            Keychain), the clone and its setup
   sudo /usr/bin/python3 -I .workflow/approved_run.py .workflow/agent_user.py -- check   one line per guard, `ok` or
                                                            `FAIL`; exit 1 on a FAIL
@@ -116,9 +116,11 @@ import fcntl
 import fnmatch
 import getpass
 import hashlib
+import io
 import ipaddress
 import json
 import os
+import platform
 import plistlib
 import pwd
 import re
@@ -126,6 +128,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import termios
 import time
@@ -305,7 +308,9 @@ PASEO_NPM = "@getpaseo/cli"  # the npm copy that `user` removes
 VERSION = re.compile(r"[0-9]+(\.[0-9]+){1,3}([-+][0-9A-Za-z.-]+)?")
 NODE_VERSION = "24.16.0"  # Heeler's herdr plugin runs on Node 20 or newer; the project's mise.toml pin (a test keeps them equal)
 # Every line of the agent's .zshenv: an SSH command reads no other file, and a $PATH here took the owner's PATH
-ZSHENV = 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/bin:/bin:/usr/sbin:/sbin"\n'
+# agy's own update stays off in every shell of the agent (HARNESSES["agy"]: the owner's first `agy` too)
+ZSHENV = ('export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/bin:/bin:/usr/sbin:/sbin"\n'
+          "export AGY_CLI_DISABLE_AUTO_UPDATE=true\n")
 SCRIPT = "agent_user.py"  # the copy in the agent's home
 CLAUDE_ALIAS = f'alias claude="/usr/bin/python3 -I $HOME/{SCRIPT} session"'  # a herdr pane's `claude` gets the keys
 # The neutral name of a session: `agent --profile NAME` starts the profile's harness. `claude` stays, and with no
@@ -365,9 +370,15 @@ class Harness(NamedTuple):
     # and models from that file, not from a variable
     updates_itself: bool = False  # the CLI updates itself (Claude Code): `user` installs it only when it is missing; another
     # CLI stays at this entry's version, and `user` installs it again when the binary reports another one
+    env: tuple[tuple[str, str], ...] = ()  # fixed variables of every environment that this script builds for the harness
+    # (a session's, the daemon's) and of its version check: agy's own update stays off
+    installer: Callable[[Path, str], None] | None = None  # a function (the agent's home, the version) that installs the
+    # CLI in place of `install`, for one that needs more than a shell command (agy: a download whose checksum is tested)
+    trusted_key: str = ""  # a key of `settings_file` that holds a list of folders: `user` adds each clone of loop_repos()
+    # to it and keeps every other entry (agy's `trustedWorkspaces`)
 
 
-# The harnesses. Claude Code and pi ship. OpenCode was dropped (DECISIONS.md "OpenCode was dropped").
+# The harnesses. Claude Code, pi and agy ship. OpenCode was dropped (DECISIONS.md "OpenCode was dropped").
 # Claude Code's entry holds what `user` did before: claude.ai's installer into ~/.local/bin (`bash -s VERSION`
 # installs that version; the CLI then updates itself), `claude setup-token` for the subscription's token, and the one
 # setting that passes its one-time question about the bypass mode (measured 2026-11-20, Claude Code 2.1.328: its default
@@ -410,6 +421,86 @@ PI_PROVIDER_VARIABLES = (
     "HF_TOKEN", "RADIUS_API_KEY", "TYPESAFE_API_KEY", "AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
     "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION", "AWS_WEB_IDENTITY_TOKEN_FILE", "PI_CODING_AGENT_DIR",
 )
+# agy (Google Antigravity's CLI), the third harness (DECISIONS.md "A run is not tied to Claude Code"). Google's docs and the
+# binary's strings at 1.5.27, read 2026-12-10: the tarball holds one file, `antigravity`; Homebrew's cask `antigravity-cli`
+# gives the build and the checksums, and wraps the binary with AGY_CLI_DISABLE_AUTO_UPDATE=true. `user` installs it under
+# ~/.local/share with ~/.local/bin/agy as the command, after it has tested the tarball's sha256 (AGY_RELEASES).
+# A new version is a new entry there and a new pin in HARNESSES. Its key, credential, address and provider variables are from
+# agy's docs (install.md, "Using a Gemini API key" and "Application Default Credentials").
+AGY_RELEASES = {
+    "1.5.27": ("6126849739325440", {"arm64": "911dbc2c047cda9bf7fd70e383fe4d6f6ca57d051d17104a1b357ed70ba4ac18",
+                                    "x64": "b6f9534b1cf31b9c9bb9c342c6171fecbf319c789ef21ae8518325cfaf29e3f9"}),
+}
+AGY_URL = ("https://storage.googleapis.com/antigravity-public/antigravity-cli/{version}-{build}/"
+           "darwin-{folder}/cli_mac_{arch}.tar.gz")
+AGY_ARCHES = {"arm64": "arm", "x86_64": "x64"}  # platform.machine() -> the folder of the URL; its arch name is the checksum's key
+AGY_FOLDER = Path(".local") / "share" / "antigravity-cli"
+AGY_BINARY = "antigravity"  # the one file of the tarball
+AGY_ENV = (("AGY_CLI_DISABLE_AUTO_UPDATE", "true"),)
+AGY_PROVIDER_VARIABLES = (
+    "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_QUOTA_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_APPLICATION_CREDENTIALS",
+)
+AGY_SETTINGS_FILE = ".gemini/antigravity-cli/settings.json"
+# What a run needs (the owner's calls, 2026-12-10): no AI credits, no plan review, no prompt, no permission question. Since
+# 1.5.7 agy starts in `auto` where it can, and `auto` runs commands in macOS's `sandbox-exec`, which has no network and
+# blocks ~/.config: git push, gh, mise and uv would fail (`--dangerously-skip-permissions` changes the approval, not the
+# sandbox). `toolPermission` holds for a start that passes no flag too (Paseo's `agy acp`). No `modelProvider`: the
+# subscription is the default sign-in.
+AGY_SETTINGS = (
+    ("useG1Credits", False), ("artifactReviewPolicy", "always-proceed"), ("showFeedbackSurvey", False), ("showTips", False),
+    ("notifications", False), ("agentMode", "accept-edits"), ("enableTerminalSandbox", False),
+    ("toolPermission", "always-proceed"),
+)
+
+
+def download(url: str) -> bytes:
+    """The body of an https address (a test replaces this function)."""
+    with urllib.request.urlopen(url, timeout=300) as response:  # nosec: https only, and the caller tests the checksum
+        return response.read()
+
+
+def install_agy(home: Path, version: str) -> None:
+    """Install agy `version`: download the tarball, test its sha256 BEFORE it is unpacked, and put its file `antigravity`
+    under the home folder with ~/.local/bin/agy as a link to it. A wrong checksum, a version with no pin, a machine that
+    has no build or a tarball with no such file stops `user` with nothing installed. Never a shell pipe from the network."""
+    pin = AGY_RELEASES.get(version)
+    if pin is None:
+        raise Refused(f"agy {version} has no pin: add its build and checksums to AGY_RELEASES")
+    machine = platform.machine()
+    folder = AGY_ARCHES.get(machine)
+    if folder is None:
+        raise Refused(f"agy has no macOS build for {machine or 'this machine'}: arm64 and x86_64 only")
+    build, sums = pin
+    arch = "arm64" if folder == "arm" else "x64"
+    url = AGY_URL.format(version=version, build=build, folder=folder, arch=arch)
+    data = download(url)
+    got = hashlib.sha256(data).hexdigest()
+    if got != sums[arch]:
+        raise Refused(f"the sha256 of {url} is {got}, expected {sums[arch]}: nothing is installed")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            member = next((m for m in tar.getmembers() if m.isfile() and m.name.removeprefix("./") == AGY_BINARY), None)
+            handle = tar.extractfile(member) if member else None
+            body = handle.read() if handle else None
+    except (tarfile.TarError, OSError, EOFError) as e:
+        raise Refused(f"cannot read {url} as a tarball ({type(e).__name__}): nothing is installed") from None
+    if body is None:
+        raise Refused(f"{url} holds no file {AGY_BINARY}: nothing is installed")
+    target = home / AGY_FOLDER / version / AGY_BINARY
+    target.parent.mkdir(parents=True, exist_ok=True)
+    new = target.with_name(f".{AGY_BINARY}.new")
+    new.write_bytes(body)
+    new.chmod(0o755)
+    os.replace(new, target)  # one step: a start never finds half of the file
+    link = home / ".local" / "bin" / "agy"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    tmp_link = link.with_name(".agy.new")
+    tmp_link.unlink(missing_ok=True)
+    tmp_link.symlink_to(target)
+    os.replace(tmp_link, link)
+
+
 # The remains of an OpenCode that an earlier `user` installed: `user` removes them.
 OPENCODE_PACKAGE = "opencode-ai"
 OPENCODE_CONFIG_DIR = ".config/opencode"
@@ -431,6 +522,11 @@ HARNESSES = {
         f'"$HOME/.local/bin/mise" exec node@{NODE_VERSION} -- sh -c \'npm uninstall -g {PI_PACKAGE} && '
         f'npm install -g --prefix "$HOME/.local" {PI_PACKAGE}@{{version}}\'', ("openai", "anthropic"), "",
         PI_PROVIDER_VARIABLES, (), "", (), ".pi/agent/trust.json", ".pi/agent/models.json"),
+    # agy: its own update is off (AGY_ENV, and the .zshenv); `user` installs the pin with `install_agy` and writes AGY_SETTINGS
+    # and the agents' clones as its trusted workspaces. Its profile, sign-in and start commands are later issues.
+    "agy": Harness(
+        "agy", "1.5.27", "", (), "", AGY_PROVIDER_VARIABLES, (), AGY_SETTINGS_FILE, AGY_SETTINGS,
+        env=AGY_ENV, installer=install_agy, trusted_key="trustedWorkspaces"),
 }
 
 
@@ -1529,15 +1625,36 @@ def write_harness_settings(home: Path, harness: Harness) -> None:
         write_json(home / harness.settings_file, dict(harness.settings))
 
 
+def trusted_list(path: Path, key: str, folders: Sequence[str]) -> list[object]:
+    """The list under `key` in the JSON file `path` with each of `folders` added: an entry that is there stays, in its
+    place, and a folder that is there is not added again. A file that is no JSON object, or a `key` that holds no list, is
+    refused, never overwritten: the owner fixes it."""
+    try:
+        data = json.loads(path.read_text()) if path.exists() else {}
+    except (OSError, ValueError) as e:
+        raise Refused(f"cannot read {path} as JSON ({type(e).__name__}): fix or move it, then run `user` again") from None
+    if not isinstance(data, dict):
+        raise Refused(f"{path} is not a JSON object: fix or move it, then run `user` again")
+    found = data.get(key, [])
+    if not isinstance(found, list):
+        raise Refused(f"{key} in {path} is not a list: fix or move it, then run `user` again")
+    return [*found, *(folder for folder in folders if folder not in found)]
+
+
 def harness_files(home: Path, name: str) -> list[tuple[Path, str, dict[str, object]]]:
     """The other JSON files that `user` writes for the harness `name`: (the file, the object that the keys go
     under or "", the keys). Its trust file marks each clone of loop_repos() trusted; its provider file gets each profile of
     the harness as a provider, under the profile's name, except a profile on a provider that the harness already has
-    (`provider`): an entry under that name would replace the harness's own metadata for its models."""
+    (`provider`): an entry under that name would replace the harness's own metadata for its models. Its `trusted_key` is a
+    list in its settings file: each clone is added to it (`trusted_list`)."""
     harness = HARNESSES[name]
     files: list[tuple[Path, str, dict[str, object]]] = []
     if harness.trust_file:
         files.append((home / harness.trust_file, "", {str(home / project_name(repo)): True for repo in loop_repos(clone_agents_md(home))}))
+    if harness.trusted_key and harness.settings_file:
+        clones = [str(home / project_name(repo)) for repo in loop_repos(clone_agents_md(home))]
+        files.append((home / harness.settings_file, "",
+                      {harness.trusted_key: trusted_list(home / harness.settings_file, harness.trusted_key, clones)}))
     if harness.provider_file:
         # The catalog includes the review models. A built-in provider keeps its own entry.
         under, entry = PROVIDER_ENTRIES[name]
@@ -1596,8 +1713,11 @@ def user(sh: Sh, ask: Ask, home: Path, name: str, replace: bool) -> list[str]:
     shutil.rmtree(home / OPENCODE_CONFIG_DIR, ignore_errors=True)
     for harness in HARNESSES.values():  # each harness's CLI at its version, and its own settings
         binary = bin_ / harness.binary
-        if not binary.exists() or (not harness.updates_itself and installed_version(sh, binary) != harness.version):
-            sh.tty_must(["sh", "-c", harness.install.format(version=harness.version)])
+        if not binary.exists() or (not harness.updates_itself and installed_version(sh, binary, harness.env) != harness.version):
+            if harness.installer:
+                harness.installer(home, harness.version)
+            else:
+                sh.tty_must(["sh", "-c", harness.install.format(version=harness.version)])
         write_harness_settings(home, harness)
     notes = ensure_keychain(sh, home)
     if PROJECT:  # the project's own items only: this user's keychain holds no other project's key
@@ -1720,6 +1840,7 @@ def session_env(sh: Sh, home: Path, environ: dict[str, str], profile: str = DEFA
     chosen = PROFILES[profile]
     own = ((chosen.key, chosen.variable),) if chosen.key else ()  # a sign-in profile's harness holds its own
     env = keys_env(sh, home, environ, (*own, *SESSION_KEYS), SESSION_OPTIONAL_KEYS, profile, review_profile)
+    env.update(dict(HARNESSES[chosen.harness].env))
     env.update(provider_env(chosen))
     return env
 
@@ -1728,7 +1849,7 @@ def own_variables(sh: Sh, name: str) -> dict[str, str]:
     """The variables that the profile `name` alone sets: its provider's variables and its key's (a profile on its harness's own
     sign-in has no key)."""
     chosen = PROFILES[name]
-    found = dict(provider_env(chosen))
+    found = {**dict(HARNESSES[chosen.harness].env), **dict(provider_env(chosen))}
     if chosen.key:
         value = keychain_get(sh, chosen.key)
         if not value:
@@ -2010,6 +2131,8 @@ def check(sh: Sh, owner: str, owner_home: Path, home: Path, phones: Path = PHONE
         line(sh.out([*gh, "/user"], cwd=here).returncode != 0, "gh is the app, not a person", "gh acts as a user account")
     ssh_lines(sh, owner, owner_home, home, line, phones)
     paseo_lines(sh, home, here, line)
+    if home.is_dir():  # `admin` that stopped early left no home: no CLI to ask
+        harness_lines(sh, home, here, line)
     return lines
 
 
@@ -2028,10 +2151,32 @@ def version(text: str) -> str:
     return found.group(0) if found else "unknown"
 
 
-def installed_version(sh: Sh, binary: Path) -> str:
+def with_env(env: Sequence[tuple[str, str]], cmd: Sequence[str]) -> list[str]:
+    """The command with these fixed variables set, through env(1): the command of a version check that must not update the CLI."""
+    return ["/usr/bin/env", *(f"{var}={value}" for var, value in env), *cmd] if env else list(cmd)
+
+
+def installed_version(sh: Sh, binary: Path, env: Sequence[tuple[str, str]] = ()) -> str:
     """The version a CLI reports, or `unknown`: `user` installs the pinned one again when they differ, since a
-    CLI that does not update itself (pi, with `PI_OFFLINE=1`) never reaches a new pin by itself."""
-    return version(sh.out([str(binary), "--version"]).stdout)
+    CLI that does not update itself (pi, with `PI_OFFLINE=1`; agy, with its own update off) never reaches a new pin by itself.
+    `env`: the harness's fixed variables, so that the check itself never starts an update."""
+    return version(sh.out(with_env(env, [str(binary), "--version"])).stdout)
+
+
+def harness_lines(sh: Sh, home: Path, here: Path, line: Callable[[bool, str, str], None]) -> None:
+    """One line for the CLI of each harness that stays at its pin and that `user` installs from a download (agy): `ok` when the
+    agent's binary reports the pinned version, else a FAIL with the step to run. The binary runs as the agent, with the
+    harness's fixed variables, so that the check never starts an update."""
+    for harness in HARNESSES.values():
+        if not harness.installer:
+            continue
+        binary = home / ".local" / "bin" / harness.binary
+        name = f"{harness.binary} {harness.version} is installed"
+        if not os.path.lexists(binary):
+            line(False, name, f"{binary} is missing: run `user` again")
+            continue
+        found = version(sh.out(["sudo", "-u", USER, "-H", *with_env(harness.env, [str(binary), "--version"])], cwd=here).stdout)
+        line(found == harness.version, name, f"{harness.binary} reports {found}: run `user` again")
 
 
 def paseo_lines(sh: Sh, home: Path, here: Path, line: Callable[[bool, str, str], None], app: Path | None = None) -> None:
