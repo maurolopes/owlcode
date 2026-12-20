@@ -77,8 +77,11 @@ from __future__ import annotations
 import argparse
 import difflib
 import fnmatch
+import grp
 import json
+import os
 import plistlib
+import pwd
 import re
 import shlex
 import subprocess
@@ -369,6 +372,22 @@ def as_agent(svc: Service, folder: Path, *args: str, config: Path | None = None,
 # sudo keeps the caller's working folder, and the agents' user cannot read the owner's checkout: the shell would print
 # "getcwd: cannot access parent directories" for each command. Each command of that user starts in `/`.
 AGENT_CWD = Path("/")
+
+
+def account_groups() -> tuple[str, list[str]]:
+    """The name of the account that runs this process and the names of its groups: read in-process, so no `sudo` runs (OWL-218)."""
+    name = pwd.getpwuid(os.getuid()).pw_name
+    ids = {*os.getgroups(), pwd.getpwuid(os.getuid()).pw_gid}
+    return name, [grp.getgrgid(i).gr_name for i in ids if i in {g.gr_gid for g in grp.getgrall()}]
+
+
+def not_admin_line(account: Callable[[], tuple[str, list[str]]]) -> str:
+    """`owlcode up` needs sudo. For an account outside `admin` (the agents' account, which the phone reaches) this is
+    the line that stops it before any `sudo` call: the command would wait with no output. "" for an admin (OWL-218)."""
+    name, groups = account()
+    if "admin" in groups:
+        return ""
+    return f"owlcode up: {name} is not an admin, and owlcode up needs sudo: run it in your own account, at the Mac"
 
 
 def require_owner(svc: Service, run: Run) -> None:
@@ -1984,7 +2003,8 @@ def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callabl
 
 
 def main(argv: Sequence[str] | None = None, run: Run = run_cmd, ask: Callable[[str], str] = input,
-         out: Callable[[str], None] = print, tty: Callable[[Sequence[str]], int] = run_tty) -> int:
+         out: Callable[[str], None] = print, tty: Callable[[Sequence[str]], int] = run_tty,
+         account: Callable[[], tuple[str, list[str]]] = account_groups) -> int:
     parser = argparse.ArgumentParser(description="Install the orchestrator as a service: the commits, two dry rounds, a yes.")
     parser.add_argument("action", nargs="?", choices=("install", "check", "restart", "unlock", "up", "set", "profile", "pause", "resume"),
                         default="install",
@@ -2000,6 +2020,9 @@ def main(argv: Sequence[str] | None = None, run: Run = run_cmd, ask: Callable[[s
     parser.add_argument("--checkout", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args(argv)
     try:
+        if args.action == "up" and (line := not_admin_line(account)):
+            print(line, file=sys.stderr)
+            return 1
         svc = load_service(args.config)
         if args.action == "check":
             return check(svc, run, out)
