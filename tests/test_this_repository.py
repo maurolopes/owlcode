@@ -276,3 +276,26 @@ def test_this_repositorys_agents_md_holds_both_blocks_as_their_files_have_them()
     assert loop_sync.write_blocks(text, blocks) == text
     names = leak_guard.listed(REPO / ".workflow" / "loop-files.txt", REPO)[0]
     assert all(source in names for source, _, _ in blocks), "each block's file is a loop file"
+
+
+def test_the_header_of_gates_yml_names_the_steps_of_the_task_gates() -> None:
+    """OWL-215: the comment lists the steps of `mise run gates`: it names each tool of the task `gates` in mise.toml."""
+    import tomllib
+
+    task = tomllib.loads((REPO / "mise.toml").read_text())["tasks"]["gates"]["run"]
+    lines = (REPO / ".github" / "workflows" / "gates.yml").read_text().splitlines()
+    header = "\n".join(line for line in lines[: next(i for i, line in enumerate(lines) if not line.startswith("#"))])
+    names = {
+        "uv run ruff": "Ruff",
+        "uv run mypy": "mypy",
+        "uv run pytest": "pytest",
+        "uv run python .workflow/product_check.py": "product check",
+        "gitleaks": "gitleaks",
+    }
+    for command in task:
+        (name,) = [name for start, name in names.items() if command.startswith(start)]
+        assert name in header, f"the header of gates.yml does not name the step `{command}`"
+    for start, name in names.items():
+        assert (name in header) == any(command.startswith(start) for command in task), (
+            f"the header of gates.yml and the task gates disagree on `{name}`"
+        )
