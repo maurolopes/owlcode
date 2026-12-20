@@ -3,6 +3,7 @@ loop with fakes for the two reads. No network, no `gh`."""
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import importlib.util
 import json
@@ -2934,6 +2935,57 @@ def test_check_knows_the_files_that_the_install_copies() -> None:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     assert set(orch.INSTALLED_FILES) == set(module.FILES)
+    assert module.FILES["orchestrator/hosts.py"] == "hosts.py"  # beside the installed orchestrator.py, which loads it (OWL-226)
+
+
+def test_the_installed_copy_loads_hosts_py_from_its_own_folder_only(tmp_path: Path) -> None:
+    """The service runs `python -I` on the installed copy, and -I keeps the script's folder out of sys.path. `sibling` loads
+    hosts.py from the folder of the resolved `__file__`: never from the working folder, sys.path or the environment (OWL-226)."""
+    copy, work = tmp_path / "lib", tmp_path / "work"
+    copy.mkdir()
+    work.mkdir()
+    for name in ("orchestrator.py", "hosts.py"):
+        (copy / name).write_text((REAL_REPO / "orchestrator" / name).read_text())
+    (work / "hosts.py").write_text("raise SystemExit('the planted hosts.py loaded')\n")
+    probe = tmp_path / "probe.py"
+    probe.write_text("import importlib.util, sys\n"
+                     "sys.path.insert(0, '.')\n"  # the working folder first: the load reads no sys.path
+                     f"spec = importlib.util.spec_from_file_location('orchestrator_copy', {str(copy / 'orchestrator.py')!r})\n"
+                     "module = importlib.util.module_from_spec(spec)\n"
+                     "sys.modules[spec.name] = module\n"
+                     "spec.loader.exec_module(module)\n"
+                     "print(sys.modules['orchestrator_hosts'].__file__, module.ProcessHost.__module__)\n")
+    env = {**os.environ, "PYTHONPATH": str(work)}
+
+    def run(*argv: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, "-I", *argv], cwd=work, env=env, capture_output=True, text=True, check=False)
+
+    loaded = run(str(probe))
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.split() == [str((copy / "hosts.py").resolve()), "orchestrator_hosts"]
+    script = run("-u", str(copy / "orchestrator.py"), "--help")  # as the service starts it
+    assert script.returncode == 0 and script.stdout.startswith("usage: orchestrator.py"), script.stderr
+    (copy / "hosts.py").unlink()
+    alone = run("-u", str(copy / "orchestrator.py"), "--help")  # with no hosts.py beside it, the planted one does not stand in
+    assert alone.returncode != 0 and str(copy / "hosts.py") in alone.stderr and "planted" not in alone.stdout + alone.stderr
+
+
+def test_a_sibling_that_python_cannot_load_stops_the_start_with_its_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(orch.importlib.util, "spec_from_file_location", lambda name, path: None)
+    with pytest.raises(ImportError, match=r"cannot load .*/orchestrator/hosts\.py"):
+        orch.sibling("hosts")
+
+
+def test_orchestrator_py_takes_one_list_of_names_from_hosts_py_and_hosts_py_imports_nothing_of_it() -> None:
+    """mypy reads the names from the import under TYPE_CHECKING, and the run gets them from `HOST_NAMES`: one list."""
+    source = REAL_REPO / "orchestrator"
+    imports = [node for node in ast.walk(ast.parse((source / "orchestrator.py").read_text())) if isinstance(node, ast.ImportFrom)]
+    assert sorted(a.name for node in imports if node.module == "hosts" for a in node.names) == sorted(orch.HOST_NAMES)
+    assert all(getattr(orch, name) is getattr(orch._hosts, name) for name in orch.HOST_NAMES)
+    own = ast.parse((source / "hosts.py").read_text())
+    named = {a.name for node in ast.walk(own) if isinstance(node, ast.Import) for a in node.names}
+    named |= {node.module or "" for node in ast.walk(own) if isinstance(node, ast.ImportFrom)}
+    assert not {name for name in named if "orchestrator" in name}
 
 
 def test_read_log_tail_and_installed_commits(tmp_path: Path) -> None:
@@ -8369,3 +8421,48 @@ def test_the_halt_banner_shows_the_cause_only() -> None:
     assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}"]
     assert orch.halt_banner({"halted": "model not found"}) == ["halted: model not found"]
     assert orch.halt_banner({}) == []
+
+
+def hold_issue(findings: int, created: str = "2026-12-20T10:00:00Z", **kwargs: Any) -> dict[str, Any]:
+    lines = "".join(f"- [ ] R1-{n} a.py:{n} one\n" for n in range(findings))
+    found = issue("ABC-9", labels=("follow-up", "fast-lane"), area="docs", description=f"From: PR #5, round 1, abc, depth 1\n\n## From PR #5\n\n{lines}", **kwargs)
+    return found | {"created": created}
+
+
+def test_a_fast_lane_collecting_follow_up_waits_for_findings_or_age(tmp_path: Path) -> None:
+    runner, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=4, follow_up_hold_hours=24)
+    clock.now = datetime(2026, 12, 20, 11, 0, tzinfo=UTC).timestamp()  # one hour of age
+    waits = ["ABC-9 waits: collects findings (1 of 4) until 2026-12-21 10:00"]
+    assert runner.start_round([hold_issue(1)], [], dry=True) == waits
+    assert runner.start_round([hold_issue(4)], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"]
+    clock.now = datetime(2026, 12, 21, 10, 0, tzinfo=UTC).timestamp()  # 24 hours of age
+    assert runner.start_round([hold_issue(1)], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"]
+
+
+def test_the_follow_up_hold_has_exceptions_and_an_off_switch(tmp_path: Path) -> None:
+    runner, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=4, follow_up_hold_hours=24)
+    clock.now = datetime(2026, 12, 20, 11, 0, tzinfo=UTC).timestamp()
+    starts = ["would start ABC-9 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([hold_issue(1, priority="high")], [], dry=True) == starts
+    assert runner.start_round([hold_issue(1, priority="urgent")], [], dry=True) == starts
+    plain = hold_issue(1) | {"labels": ["docs", "follow-up"]}  # the owner moved it to Todo: no fast-lane
+    assert runner.start_round([plain], [], dry=True) == starts
+    run_line = hold_issue(1) | {"comments": [{"body": "Run: x, effort medium", "created": "2026-12-20T10:30:00Z"}]}
+    assert runner.start_round([run_line], [], dry=True) == starts
+    off, _, _, clock_off = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=0, follow_up_hold_hours=0)
+    clock_off.now = clock.now
+    assert off.start_round([hold_issue(1)], [], dry=True) == starts
+
+
+def test_the_follow_up_hold_works_with_one_key_and_counts_only_findings(tmp_path: Path) -> None:
+    clock_at = datetime(2026, 12, 20, 11, 0, tzinfo=UTC).timestamp()
+    only_count, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=4, follow_up_hold_hours=0)
+    clock.now = clock_at
+    assert only_count.start_round([hold_issue(1)], [], dry=True) == ["ABC-9 waits: collects findings (1 of 4)"]
+    only_age, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=0, follow_up_hold_hours=24)
+    clock.now = clock_at
+    assert only_age.start_round([hold_issue(1)], [], dry=True) == ["ABC-9 waits: collects findings until 2026-12-21 10:00"]
+    undated = {k: v for k, v in hold_issue(1).items() if k != "created"}
+    assert only_age.start_round([undated], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"], "no creation time: no hold"
+    text = "From: PR #5\n\n## From PR #5\n\n- [ ] R1-1 a\n  - [x] R1-2 b\n\n## Notes\n\n- [ ] not a finding\n"
+    assert orch.finding_count({"description": text}) == 2
