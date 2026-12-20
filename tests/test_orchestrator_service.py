@@ -285,6 +285,20 @@ def test_the_install_shows_the_commits_and_both_plans_then_swaps_on_a_yes(tmp_pa
     assert not any(line.startswith("WARN") for line in said)
 
 
+def test_the_install_stages_hosts_py_beside_orchestrator_py_as_root_s_file(tmp_path: Path) -> None:
+    """orchestrator.py loads hosts.py from its own folder only (OWL-226): the copy holds it, root's, before the dry rounds."""
+    fake, said = Fake(known=False), []
+    service_ = svc(tmp_path)
+    assert installer.install(service_, REAL_REPO, fake, lambda q: "y", said.append) == 0
+    stage = str(service_.stage)
+    order = [" ".join(c) for c in fake.calls]
+    staged = order.index(f"sudo install -o root -g wheel -m 644 {REAL_REPO}/orchestrator/hosts.py {stage}/hosts.py")
+    assert staged < order.index(f"sudo chown -R root:wheel {stage}") < next(i for i, c in enumerate(order) if "--dry-run" in c)
+    assert ran(fake, "git", "status", "--porcelain", "orchestrator/hosts.py")  # a change in the checkout's copy stops the install
+    text = "\n".join(said)
+    assert "--- installed/hosts.py" in text and "+++ checkout/orchestrator/hosts.py" in text
+
+
 def test_an_installed_commit_that_the_checkout_lacks_shows_the_files_diff_and_no_git_error(tmp_path: Path) -> None:
     fake, said = Fake(known=False), []
     assert installer.install(svc(tmp_path), REAL_REPO, fake, lambda q: "y", said.append) == 0
@@ -1198,6 +1212,36 @@ def test_a_key_added_before_a_product_table_lands_in_the_table_before_it_not_in_
     text = installer.add_keys(installed, installer.missing_keys(example, installed))
     assert text.index("read_states") < text.index("[[product]]")
     assert tomllib.loads(text)["linear"]["read_states"] == ["Todo"] and "read_states" not in tomllib.loads(text)["product"][0]
+
+
+def test_the_install_keeps_the_comment_lines_above_a_key_and_drops_those_after_a_blank_line() -> None:
+    """A comment at column 0 right above a key is that key's comment: the added key brings it. A comment that a blank
+    line parts from the key, or that a table header follows, is not the key's. A synced value keeps the comment that
+    the config has above it, with no second copy."""
+    example = ('# lone comment\n\n# about a\n# on two lines\na = 1   # same line\n  # below\n\n# about b\n\nb = 2\n[t]\n'
+               '# ends the table\n\n[u]\nc = 3\n')
+    assert installer.example_blocks(example)[""]["a"] == ["# about a", "# on two lines", "a = 1   # same line", "  # below"]
+    assert installer.example_blocks(example)[""]["b"] == ["b = 2"]
+    text = installer.add_keys("z = 0\n", installer.missing_keys(example, "z = 0\n"))
+    assert text.count("# about a\n# on two lines\na = 1") == 1 and "lone comment" not in text and "about b" not in text
+    assert tomllib.loads(text) == {"z": 0, "a": 1, "b": 2, "u": {"c": 3}}
+    assert installer.missing_keys(example, text) == {}
+
+
+def test_the_install_adds_a_key_with_its_comment_and_syncs_a_value_below_its_comment_once() -> None:
+    """An added key brings its comment. A synced `decide_prompt` keeps the
+    comment that the config has above it: the example's comment is no second copy in the text or in the diff."""
+    example = '[harnesses.x]\n# about the prompt\ndecide_prompt = "new"\n'
+    shown: list[str] = []
+    missing = installer.missing_keys(example, "[harnesses.x]\n")
+    svc_text = installer.add_keys("[harnesses.x]\n", missing)
+    assert svc_text == example
+    own = installer._own_lines(missing["harnesses.x"]["decide_prompt"])
+    assert own == ['decide_prompt = "new"']
+    installed = '[harnesses.x]\n# about the prompt\ndecide_prompt = "old"\n'
+    text, shown, count = installer.sync_example_values(example, installed)
+    assert count == 1 and text == example and text.count("# about the prompt") == 1
+    assert not any("about the prompt" in line for line in shown) and any('+decide_prompt = "new"' in line for line in shown)
 
 
 def test_the_install_adds_the_profile_tables_once_and_reads_a_dotted_table_as_a_table_in_a_table() -> None:
@@ -3055,3 +3099,85 @@ def test_main_sends_the_wait_notice_only_with_a_notify_option(monkeypatch: pytes
     monkeypatch.setattr(service, "execute", lambda cmd: None)
     assert service.main(["--check", "/bin/check", "--why", "why", *notify, "--", "orchestrator"]) == 0
     assert sent == lines
+
+
+# -- owlcode login-start (OWL-220) -----------------------------------------------------------------------------------------
+
+
+def _login(tmp_path: Path, action: str, fake: Fake | None = None, checkout: Path | None = None) -> tuple[int, list[str], Fake, Path]:
+    said: list[str] = []
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text())
+    fake = fake or Fake()
+    home = tmp_path / "home"
+    argv = ["login-start", *([action] if action else []), "--config", str(config), "--checkout", str(checkout or tmp_path / "owlcode")]
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        code = installer.main(argv, run=fake, out=said.append, home=home)
+    return code, said, fake, home
+
+
+LOGIN_PLIST = "Library/LaunchAgents/com.example.owlcode.login.plist"
+LOGIN_SCRIPT = "Library/Application Support/com.example.owlcode/login-start.command"
+
+
+def test_login_start_on_writes_the_owners_launch_agent_and_the_command_file(tmp_path: Path) -> None:
+    code, said, fake, home = _login(tmp_path, "on")
+    assert code == 0
+    assert said == ["ok   login-start: on: each login of owner opens a window that runs owlcode up"]
+    job = plistlib.loads((home / LOGIN_PLIST).read_bytes())
+    assert job == {"Label": "com.example.owlcode.login", "ProgramArguments": ["/usr/bin/open", str(home / LOGIN_SCRIPT)],
+                   "RunAtLoad": True}, "RunAtLoad, and no KeepAlive"
+    script = home / LOGIN_SCRIPT
+    checkout = tmp_path / "owlcode"
+    assert f"cd {checkout} || exit 1" in script.read_text() and f"{checkout}/bin/owlcode up\n" in script.read_text()
+    assert "read _" in script.read_text(), "the window waits for Enter after the last line"
+    assert script.stat().st_mode & 0o777 == 0o755
+    assert not [c for c in fake.calls if c[0] in ("sudo", "launchctl")], "no sudo, and the job is not loaded now"
+
+
+def test_a_second_login_start_on_changes_nothing(tmp_path: Path) -> None:
+    _, _, _, home = _login(tmp_path, "on")
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (home / LOGIN_PLIST, home / LOGIN_SCRIPT)}
+    code, said, _, _ = _login(tmp_path, "on")
+    assert code == 0 and said[0].startswith("ok   login-start: on:")
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in before} == before
+
+
+def test_login_start_off_unloads_the_job_and_removes_both_files(tmp_path: Path) -> None:
+    _, _, _, home = _login(tmp_path, "on")
+    code, said, fake, _ = _login(tmp_path, "off")
+    assert code == 0 and said == ["ok   login-start: off"]
+    assert not (home / LOGIN_PLIST).exists() and not (home / LOGIN_SCRIPT).exists()
+    assert ["launchctl", "bootout", "gui/501/com.example.owlcode.login"] in fake.calls
+    code, said, _, _ = _login(tmp_path, "off")  # already off: the same line
+    assert code == 0 and said == ["ok   login-start: off"]
+
+
+@pytest.mark.parametrize("action", ["", "maybe"])
+def test_login_start_needs_on_or_off(tmp_path: Path, action: str) -> None:
+    code, said, _fake, home = _login(tmp_path, action)
+    assert code == 1 and said == [] and not (home / LOGIN_PLIST).exists()
+
+
+@pytest.mark.parametrize("over", [{"me": "agents"}, {"groups": "staff"}])
+def test_login_start_refuses_the_agents_user_and_a_non_admin(tmp_path: Path, over: dict[str, Any]) -> None:
+    fake = Fake()
+    for name, value in over.items():
+        setattr(fake, name, value)
+    code, said, _, home = _login(tmp_path, "on", fake)
+    assert code == 1 and said == [] and not (home / LOGIN_PLIST).exists()
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_check_prints_the_login_start_line(tmp_path: Path, on: bool) -> None:
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text())
+    home = tmp_path / "home"
+    if on:
+        (home / LOGIN_PLIST).parent.mkdir(parents=True)
+        (home / LOGIN_PLIST).write_bytes(b"")
+    said: list[str] = []
+    code = installer.main(["check", "--config", str(config)], run=CheckFake(), out=said.append, home=home)
+    assert f"ok   login-start: {'on' if on else 'off'}" in said
+    assert code == 0, "a login-start line is never a FAIL"

@@ -217,16 +217,27 @@ def test_the_owners_approve_files_the_follow_up_lines_of_the_last_review(tmp_pat
 
 
 def test_the_owners_approve_follow_up_depth_and_failure(tmp_path):
-    """A pull request of a follow-up issue files at its depth plus 1. A failure to file, or no Area, writes one comment with
-    the lines, and the approve still goes on."""
+    """A pull request of a follow-up issue files no line (the depth rule, OWL-225): its `follow_up` lines need the owner's
+    choice, so one comment holds them (OWL-230). With no such line it writes nothing. A failure to file, or no Area, writes
+    one comment with the lines, and the approve still goes on."""
     last = verdict_review("needs-decision", [LINE], "2026-11-25T11:00:00Z")
     text = "From: PR #3, round 1, abc1234, depth 2\nFrom: PR #4, round 1, abc1234\n"
-    run, _, log = owner_approve(tmp_path / "deep", last, '["workflow", "follow-up"]', ISSUE_TEXT=text)
-    assert "depth 3" in next(line for line in log if line.startswith("follow-up")), log
+    run, calls, log = owner_approve(tmp_path / "deep", last, '["workflow", "follow-up"]', ISSUE_TEXT=text)
+    assert run.returncode == 0 and not any(line.startswith("follow-up") for line in log), log
+    assert any(line == "state ABC-303 Approved" for line in log), log
+    comment = [c for c in calls if c.startswith("pr comment 7")]
+    assert len(comment) == 1 and "carries `follow-up`" in comment[0] and "R2-1 a.py:3" in "\n".join(calls), calls
+    one = verdict_review("request-changes", [{"id": "R1-4", "blocking": False, "file": "b.py", "line": 9, "summary": "Stale.",
+                                              "fix_now": True}], "2026-11-25T10:00:00Z", round=1)
+    two = verdict_review("needs-decision", [], "2026-11-25T11:00:00Z", previous=[{"id": "R1-4", "fixed": False, "fix_now": True}])
+    run, calls, log = owner_approve(tmp_path / "fixnow", one + two, '["workflow", "follow-up"]')
+    assert run.returncode == 0 and not any(line.startswith("follow-up") for line in log), log
+    assert not [c for c in calls if c.startswith("pr comment")], calls
+    assert any(line == "state ABC-303 Approved" for line in log), log
     run, calls, log = owner_approve(tmp_path / "fails", last, FOLLOW_FAILS="1")
     comment = [c for c in calls if c.startswith("pr comment 7")]
     assert run.returncode == 0 and "::warning::" in run.stdout and len(comment) == 1 and "R2-1 a.py:3" in "\n".join(calls)
-    run, calls, log = owner_approve(tmp_path / "noarea", last, '["follow-up"]', ISSUE_AREAS="[]")
+    run, calls, log = owner_approve(tmp_path / "noarea", last, ISSUE_AREAS="[]")
     assert run.returncode == 0 and not any(line.startswith("follow-up") for line in log)
     assert len([c for c in calls if c.startswith("pr comment 7")]) == 1
 

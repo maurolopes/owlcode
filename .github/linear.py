@@ -672,6 +672,10 @@ class Linear:
         found = ORIGIN_LINE.match(origin)
         if not found:
             raise Failed(f"--from {origin!r} is not `PR #N, round R, HEAD, depth D`")
+        depth = int(origin.rsplit(" ", 1)[1])
+        if depth >= 2:
+            raise Failed(f"a follow-up's review writes no follow-up line (depth {depth}): the finding blocks, is fix_now, "
+                         "or is not written (agents/README.md \"Follow-ups\")")
         count = findings(body)
         if not count:
             raise Failed("the body holds no finding: one checklist line (`- [ ] R1-2 path:line: ...`) each")

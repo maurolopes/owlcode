@@ -21,7 +21,8 @@ takes no fix within a second `claim_wait_seconds`, or the pull request waits for
 issue to Merge with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
 start, within `max_runs` (a slot stands for a session that works: `Runner.held`, OWL-134): none related to an issue that runs, and one per Area while `distinct_areas` is on. A
 follow-up (`From: PR #N`) starts only when pull request N is no longer open (`unmerged_origin`; each of its
-`From: PR #N` lines for a follow-up that collects several reviews' findings).
+`From: PR #N` lines for a follow-up that collects several reviews' findings). A fast-lane collecting follow-up (`follow-up` and `fast-lane`, not Urgent or High, no run line) also waits until it holds
+`follow_up_hold_findings` findings or is `follow_up_hold_hours` old (`hold_until`, OWL-223).
 Each run gets the model and the effort level that the issue's difficulty labels map to (`run_settings`: the cells of the
 `[profiles.NAME]` table that `inference_profile` names): the run command takes them as `{model}` and
 `{effort}`, the profile's name as `{profile}` (with `{review_flag}` after it: ` --review-profile NAME` in a mixed start) and its `permission_mode` as `{permission}`, the run's share of pytest workers as `{workers_flag}` or `{workers_env}` (the run line then says `; pytest workers N`), and the orchestrator writes the run line
@@ -106,7 +107,32 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Protocol, cast
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, Protocol, cast
+
+
+def sibling(name: str) -> ModuleType:
+    """The module NAME.py of this file's own folder, resolved, and no other file. The service runs with `-I`, which keeps
+    that folder out of `sys.path`, so a plain import fails there. The installed folder is root's: a path from the working
+    folder, the home folder or the environment would let a session plant a module (orchestrator/README.md "The modules")."""
+    path = Path(__file__).resolve().with_name(f"{name}.py")
+    spec = importlib.util.spec_from_file_location(f"orchestrator_{name}", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # the module's dataclasses and annotations look themselves up here
+    spec.loader.exec_module(module)
+    return module
+
+
+# The names of hosts.py that this file uses. mypy reads them from the import; the service and the tests get them from the
+# file that `sibling` loads: the same names, kept in one list (`HOST_NAMES`; a test keeps it equal to the import).
+HOST_NAMES = ("DECIDER_LABEL", "GH_TIMEOUT", "SESSION_LABEL", "ProcessHost", "decider_key", "decider_label", "own_key", "session_label")
+if TYPE_CHECKING:
+    from hosts import DECIDER_LABEL, GH_TIMEOUT, SESSION_LABEL, ProcessHost, decider_key, decider_label, own_key, session_label
+else:
+    _hosts = sibling("hosts")
+    globals().update({name: getattr(_hosts, name) for name in HOST_NAMES})
 
 # The states of a pull request (`pr_state`).
 DRAFT = "draft"
@@ -122,7 +148,6 @@ GH_FIELDS = "number,state,headRefName,headRefOid,isDraft,labels,reviews,statusCh
 KEY_SHAPE = re.compile(r"[A-Z][A-Z0-9]{0,9}-[0-9]{1,7}")  # a key goes into a shell command: nothing else may
 MODES = ("start",)  # no "fix": the session that opened the pull request runs its fix round
 HOSTS = ("herdr", "paseo", "process")
-GH_TIMEOUT = 60
 TOKEN_SHAPE = re.compile(r"[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]{1,63}")  # a start token (`start_token`) goes into a shell command too
 SETTING_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,63}")  # a model or an effort level goes into a shell command too; / : @ are no shell metacharacters (OpenRouter, Ollama, Vertex IDs)
 # The permission modes of a session, the names that Claude Code's `--permission-mode` and Paseo's `--mode` both take
@@ -213,6 +238,8 @@ class Config:
     claim_grace_seconds: int = 120
     claim_wait_seconds: int = 300
     started_elsewhere_seconds: int = 600  # a Todo issue whose newest run line has another start's token and is younger waits
+    follow_up_hold_findings: int = 0  # a fast-lane collecting follow-up starts at this many findings (0: no hold; OWL-223)
+    follow_up_hold_hours: int = 0  # ... or at this age in hours, from its creation (0: no hold)
     retry_wait_minutes: int = 3  # a turn that stopped on an API error gets one wake after this wait
     run_cwd: str = "."
     log_dir: str = "~/.local/state/orchestrator"
@@ -285,7 +312,7 @@ class Config:
 SCHEMA: tuple[tuple[str, str, str, int], ...] = (
     ("", "poll_seconds", "int", 1), ("", "alert_failed_rounds", "int", 1), ("", "max_runs", "int", 1), ("", "dry_run", "bool", 0), ("", "distinct_areas", "bool", 0),
     ("", "claim_grace_seconds", "int", 0), ("", "claim_wait_seconds", "int", 0),
-    ("", "started_elsewhere_seconds", "int", 0), ("", "retry_wait_minutes", "int", 0), ("", "queue_issue", "str", 0),
+    ("", "started_elsewhere_seconds", "int", 0), ("", "retry_wait_minutes", "int", 0), ("", "follow_up_hold_findings", "int", 0), ("", "follow_up_hold_hours", "int", 0), ("", "queue_issue", "str", 0),
     ("", "halt_check_minutes", "int", 1), ("linear", "halt_notice_area", "str", 0),
     ("", "queue_write_minutes", "int", 0), ("", "close_after_hours", "int", 0), ("", "cancel_grace_minutes", "int", 0),
     ("", "session_host", "str", 0), ("", "run_cwd", "str", 0), ("", "log_dir", "str", 0),
@@ -492,6 +519,7 @@ def load_config(path: Path) -> Config:
         claim_grace_seconds=whole("", "claim_grace_seconds", 0), claim_wait_seconds=whole("", "claim_wait_seconds", 0),
         started_elsewhere_seconds=whole("", "started_elsewhere_seconds", 0),
         retry_wait_minutes=whole("", "retry_wait_minutes", 0),
+        follow_up_hold_findings=whole("", "follow_up_hold_findings", 0), follow_up_hold_hours=whole("", "follow_up_hold_hours", 0),
         merge=text("linear", "merge"), merge_label=text("github", "merge_label"),
         run_cwd=text("", "run_cwd"), log_dir=text("", "log_dir"), state_file=text("", "state_file"),
         team=text("linear", "team"), linear_script=text("linear", "script"),
@@ -1031,6 +1059,45 @@ def merge_wait(number: int) -> str:
     return f"after the merge of PR #{number}"
 
 
+def finding_count(issue: Mapping[str, Any]) -> int:
+    """The findings a collecting follow-up holds: the checklist lines under its `## From PR #N` headings (`.github/linear.py`)."""
+    count, inside = 0, False
+    for line in str(issue.get("description") or "").splitlines():
+        if line.startswith("## "):
+            inside = line.startswith("## From PR #")
+        elif inside and re.match(r"^\s*- \[[ xX]\] ", line):
+            count += 1
+    return count
+
+
+def hold_until(issue: Mapping[str, Any], cfg: Config, now: float) -> tuple[int, float] | None:
+    """(findings, start time) of a fast-lane collecting follow-up that still collects, else None (OWL-223). It starts when
+    it holds `follow_up_hold_findings` findings, or when it is `follow_up_hold_hours` old (from its creation). No hold for
+    an issue of priority Urgent or High, for one without `fast-lane` (the owner moved it), or for one with a run line;
+    0 in both keys turns the hold off."""
+    if not (cfg.follow_up_hold_findings or cfg.follow_up_hold_hours):
+        return None
+    labels = {str(label) for label in issue.get("labels") or []}
+    if not {"follow-up", "fast-lane"} <= labels or str(issue.get("priority")) in ("urgent", "high"):
+        return None
+    if any(str(c.get("body") or "").startswith("Run: ") for c in issue.get("comments") or []):
+        return None
+    found, made = finding_count(issue), _seconds(issue.get("created"))
+    if cfg.follow_up_hold_findings and found >= cfg.follow_up_hold_findings:
+        return None
+    if made is None:
+        return None  # no creation time: no hold, so an issue never waits for ever
+    until = made + cfg.follow_up_hold_hours * 3600 if cfg.follow_up_hold_hours else float("inf")
+    return None if now >= until else (found, until)
+
+
+def hold_wait(found: int, until: float, cfg: Config) -> str:
+    """Why a collecting follow-up waits (`hold_until`)."""
+    count = f" ({found} of {cfg.follow_up_hold_findings})" if cfg.follow_up_hold_findings else ""
+    when = f" until {datetime.fromtimestamp(until, UTC):%Y-%m-%d %H:%M}" if until != float("inf") else ""
+    return f"collects findings{count}{when}"
+
+
 def key_in(text: str) -> str | None:
     """The issue key in a branch name (`abc-12-short-name` gives `ABC-12`)."""
     found = re.search(r"(?<![a-z0-9])([a-z][a-z0-9]{0,9}-[0-9]{1,7})(?![0-9])", text.lower())
@@ -1439,11 +1506,6 @@ def command_for(template: str, key: str, mode: str, model: str = "", effort: str
     return PLACES.sub(lambda m: values[m.group(1)], template)
 
 
-# The workspaces that the orchestrator labels (`session_label`: `KEY ·` for a key's first start, `KEY · #N` for the Nth: the
-# key as Linear shows it, then the orchestrator's mark). A workspace that the owner opened has another label, and
-# nothing here closes it. The label holds no time: a run's age comes from its run line (`run_started`).
-# The older label (`abc-668-start-20261110T151200`) is read too: a workspace made before an install still closes.
-SESSION_LABEL = re.compile(r"^([A-Z][A-Z0-9]{0,9}-[0-9]{1,7}) ·(?: #[0-9]{1,3})?$|^([a-z][a-z0-9]{0,9}-[0-9]{1,7})-start-[0-9]{8}T[0-9]{6}$")
 BUSY = {"working", "blocked"}  # herdr's agent states of a session that has not finished
 FINISHED = {"idle", "done"}  # herdr's agent states of a session that may close: "unknown" stays open too
 HOUR = 3600
@@ -1533,32 +1595,6 @@ def format_run(cfg: Config, key: str, mode: str, model: str, effort: str, label:
     return command_for(cfg.run_command, key, mode, model, effort, label, cwd, token, cfg.inference_profile,
                        cfg.permission_mode, cfg.decide_prompt if decide else cfg.skill_prompt, in_force, hide,
                        0 if decide else pytest_workers(cfg.max_runs, cfg.endpoint.cpus))
-
-
-# A decider's session (`decider_label`: `ABC-668 · decide`) has a label of its own, which `own_key` does not read: a wake
-# for the key, the busy and idle sessions of a start and a fix, the slots and the stops never see it. `decider_key` reads it.
-DECIDER_LABEL = re.compile(r"^([A-Z][A-Z0-9]{0,9}-[0-9]{1,7}) · decide$")
-
-
-def decider_label(key: str) -> str:
-    return f"{key.upper()} · decide"
-
-
-def decider_key(label: object) -> str | None:
-    """The issue key of a decider's session that the orchestrator labelled, else None."""
-    found = DECIDER_LABEL.match(str(label or ""))
-    return found.group(1) if found else None
-
-
-def session_label(key: str, start: int = 1) -> str:
-    """The label of a key's `start`th start in this process: `ABC-668 ·`, then `ABC-668 · #2`."""
-    return f"{key.upper()} ·" if start <= 1 else f"{key.upper()} · #{start}"
-
-
-def own_key(label: object) -> str | None:
-    """The issue key of a workspace that the orchestrator labelled, else None."""
-    found = SESSION_LABEL.match(str(label or ""))
-    return (found.group(1) or found.group(2)).upper() if found else None
 
 
 def agent_profile(agent: Mapping[str, Any]) -> str | None:
@@ -2981,86 +3017,6 @@ class PaseoEndpoints:
         return [line for host in self.hosts for line in host.clean_failed_starts()]
 
 
-class ProcessHost:
-    """A run is a detached process (a new session: a restart of the orchestrator does not end it), its output in a file.
-    For a host with no herdr, and for the tests."""
-
-    reports_status = False  # it lists no session, so no slot is told from a list: each issue in In Progress holds one (OWL-134)
-
-    def __init__(self, log_dir: Path) -> None:
-        self.log_dir = log_dir
-        self.procs: dict[str, subprocess.Popen[bytes]] = {}
-
-    def start(self, label: str, command: str, cwd: str) -> str:
-        """The session's id is its log file's name, `KEY-YYYYMMDDTHHMMSS` (`-N` when two starts of a key share a second): the
-        label is the same for two starts of a key, so it cannot name a file."""
-        self.log_dir.mkdir(parents=True, exist_ok=True)
-        name = own_key(label) or (f"{decided}-decide" if (decided := decider_key(label)) else "run")
-        base = f"{name}-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}"
-        session, n = base, 1
-        while session in self.procs or (self.log_dir / f"{session}.out").exists():
-            n += 1
-            session = f"{base}-{n}"
-        path = self.log_dir / f"{session}.out"
-        with path.open("wb") as sink, path.open("rb") as output:
-            proc = subprocess.Popen(shlex.split(command), cwd=cwd, stdout=sink, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, start_new_session=True)
-            deadline = time.monotonic() + GH_TIMEOUT
-            try:
-                while True:
-                    ended = proc.poll() is not None
-                    while line := output.readline():
-                        if not line.endswith(b"\n"):
-                            output.seek(-len(line), os.SEEK_CUR)
-                            break  # the harness has not finished this line yet
-                        try:
-                            event = json.loads(line)
-                        except ValueError:
-                            continue
-                        if isinstance(event, dict) and (event.get("type"), event.get("subtype")) == ("system", "init"):
-                            self.procs[session] = proc
-                            return session  # even if the harness already exited after initialization
-                    if ended:
-                        raise RuntimeError("the harness exited before reporting its session")
-                    if time.monotonic() >= deadline:
-                        proc.kill()
-                        proc.wait()
-                        continue  # read any final output before deciding whether the harness started
-                    time.sleep(0.05)
-            except BaseException:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait()
-                raise
-
-    def alive(self, session: str) -> bool:
-        proc = self.procs.get(session)
-        return proc is not None and proc.poll() is None
-
-    def failed(self, session: str) -> bool:
-        """A process's output is no status: never a setup failure."""
-        return False
-
-    def tail(self, session: str) -> str:
-        out = self.log_dir / f"{session}.out"
-        return "\n".join(out.read_text(errors="replace").splitlines()[-60:]) if out.exists() else ""
-
-    def workspaces(self) -> list[dict[str, Any]]:
-        """A process has no workspace: its output file stays, and nothing closes."""
-        return []
-
-    def wake(self, key: str, text: str) -> bool:
-        """A detached process has no input to send to."""
-        return False
-
-    def paused(self) -> dict[str | None, tuple[str, str]]:
-        """A process's output is no status: never a pause."""
-        return {}
-
-    def close(self, workspace: str) -> None:
-        raise RuntimeError("the process host has no workspace to close")
-
-
 class Host(Protocol):
     def start(self, label: str, command: str, cwd: str) -> str: ...
     def alive(self, session: str) -> bool: ...
@@ -4481,6 +4437,10 @@ class Runner:
         unmerged = {str(i["identifier"]): n for i in candidates if (n := unmerged_origin(i, prs)) is not None}
         lines += [Wait(key, merge_wait(n)) for key, n in unmerged.items()]
         candidates = [i for i in candidates if str(i["identifier"]) not in unmerged]
+        # A fast-lane collecting follow-up collects findings until it holds enough or is old enough (OWL-223).
+        collecting = {str(i["identifier"]): h for i in candidates if (h := hold_until(i, self.cfg, now)) is not None}
+        lines += [Wait(key, hold_wait(*h, self.cfg)) for key, h in collecting.items()]
+        candidates = [i for i in candidates if str(i["identifier"]) not in collecting]
         # Another orchestrator started the issue a moment ago and its session has not claimed it yet: its run line
         # carries a token that this process did not make. The issue holds its Area and its related links, like one that runs.
         # A run line whose write failed is no sign: such a start has no guard.
@@ -5047,8 +5007,8 @@ class Runner:
 OK, WARN, FAIL = "ok", "WARN", "FAIL"
 Line = tuple[str, str]
 # The files that the install copies (orchestrator/deploy/install.py FILES; a test keeps the two lists equal).
-INSTALLED_FILES = ("orchestrator/orchestrator.py", "orchestrator/deploy/service.py", ".github/linear.py", ".workflow/agent_user.py",
-                   "orchestrator/model-catalog.json")
+INSTALLED_FILES = ("orchestrator/orchestrator.py", "orchestrator/hosts.py", "orchestrator/deploy/service.py", ".github/linear.py",
+                   ".workflow/agent_user.py", "orchestrator/model-catalog.json")
 WAITING_LINE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) waiting:")
 LOG_TAIL_BYTES = 256 * 1024
 DAY = 86400

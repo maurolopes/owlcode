@@ -55,7 +55,6 @@ WORKFLOW_FILE = re.compile(r'(^|"(previous_)?filename": *")\.github/workflows/',
 # refuses auto-merge for a pull request that it can merge at once, and the next try merges it at once (OWL-104)
 RETRY = re.compile(r"Base branch was modified|is in (clean|unstable|has_hooks) status|status code: 50[234]|HTTP 50[234]", re.IGNORECASE)
 FENCED = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
-FROM_LINE = re.compile(r"^From:\s*PR #\d+, round \d+, \S+, depth (\d+)\s*$", re.MULTILINE)
 FOLLOW_UP_LABEL = "follow-up"
 HELD_TITLE = "Waits for the owner's label"  # the title of the failed check `verdict` of an approve that waits (branch_update.py and gates_failed.py read it)
 FOLLOW_UP_MAX = 5  # the schema's cap of `follow_up: true` findings in one verdict
@@ -353,7 +352,9 @@ def owner_follow_ups(key: str) -> None:
     owner (`needs-decision`) or in a request for changes. This reads the reviewer app's last review of its own, takes the
     findings with `follow_up` true, and the round-1 `fix_now` findings that its `previous` leaves open, and files them as the reviewer does: `linear.py follow-up`, into the Area's collecting
     issue, priority low, in Triage (the fast lane's test is the reviewer's). An approve of the reviewer filed its own lines
-    already, so it files nothing. A review with no such line files nothing. A finding that needs the owner's choice has
+    already, so it files nothing. A review with no such line files nothing. A pull request whose issue carries `follow-up`
+    files no line (the depth rule): its `follow_up` lines need the owner's choice, so the one comment holds them, and its
+    open round-1 `fix_now` lines are not written. A finding that needs the owner's choice has
     `follow_up` true too (agents/reviewer.md "Follow-ups"): the verdict does not mark it, so it goes in as a line, and the
     owner moves it by hand. Nothing here stops the approve: a failure to
     file writes one comment on the pull request with the lines, so the owner sees them (agents/README.md "Follow-ups")."""
@@ -367,7 +368,6 @@ def owner_follow_ups(key: str) -> None:
     if not lines:
         return
     why = ""
-    depth = 1
     shown = script("linear.py", "list", key.split("-")[0], "--key", key)
     try:
         issue = json.loads(shown.stdout or "[]")[0] if shown.returncode == 0 else {}
@@ -376,11 +376,17 @@ def owner_follow_ups(key: str) -> None:
     labels = list(issue.get("labels") or [])
     area = next(iter(issue.get("areas") or []), "")
     if FOLLOW_UP_LABEL in labels:
-        depth = max([int(n) for n in FROM_LINE.findall(str(issue.get("description") or ""))] or [1]) + 1
-    if not area:
+        # the depth rule (OWL-225): a follow-up's pull request files no line. Its `follow_up` lines need the owner's choice
+        # (OWL-230), so they go in the one comment below; its open round-1 `fix_now` lines are not written.
+        lines = follow_up_lines(data)
+        if not lines:
+            return
+        why = (f"{key} carries `{FOLLOW_UP_LABEL}`: the depth rule files no line, and each line needs the owner's choice, "
+               "so it is its own issue in Decide")
+    elif not area:
         why = f"{key} has no Area label, or its text could not be read"
     else:
-        origin = f"PR #{env('PR')}, round {data.get('round') or 1}, {str(data.get('commit') or env('HEAD'))[:7]}, depth {depth}"
+        origin = f"PR #{env('PR')}, round {data.get('round') or 1}, {str(data.get('commit') or env('HEAD'))[:7]}, depth 1"
         Path(f"{key}-follow-up.md").write_text("\n".join(lines) + "\n")
         done = script("linear.py", "follow-up", key.split("-")[0], "--area", area, "--from", origin, "--body-file",
                       f"{key}-follow-up.md", "--priority", "low")

@@ -910,7 +910,7 @@ def collecting(key: str, state: str, lines: int, *labels: str, priority: int = 4
     return listed(key, state, description=text, priority=priority, labels={"nodes": [{"name": n} for n in labels]})
 
 
-def follow_up(tmp_path: Path, fake: Fake, *more: str, lines: int = 1, origin: str = "PR #60, round 1, def5678, depth 2") -> tuple[int, dict[str, Any] | None]:
+def follow_up(tmp_path: Path, fake: Fake, *more: str, lines: int = 1, origin: str = "PR #60, round 1, def5678, depth 1") -> tuple[int, dict[str, Any] | None]:
     """Run the command with `lines` findings; the input of its write (Append or Create), or None."""
     body = tmp_path / "f.md"
     body.write_text("".join(f"- [ ] R1-{n} web/src/x.svelte:{n}: a check is missing\n" for n in range(1, lines + 1)))
@@ -940,7 +940,7 @@ def test_follow_up_creates_the_areas_collecting_issue_when_none_is_open(tmp_path
     assert capsys.readouterr().out.strip() == "ABC-40 created https://linear.app/x/ABC-40"
     issue = made["input"]
     assert issue["title"] == "Follow-ups: frontend, from PR #60"
-    assert issue["description"].startswith("From: PR #60, round 1, def5678, depth 2\n\n## From PR #60\n\n- [ ] R1-1 ")
+    assert issue["description"].startswith("From: PR #60, round 1, def5678, depth 1\n\n## From PR #60\n\n- [ ] R1-1 ")
     assert (issue["stateId"], sorted(issue["labelIds"]), issue["priority"], issue["estimate"]) == \
         ("s-triage", ["l-fe", "l-fu"], 3, 2)
     code, made = follow_up(tmp_path, fake_with(), "--fast-lane")
@@ -956,7 +956,7 @@ def test_follow_up_appends_a_second_reviews_findings_to_the_open_collecting_issu
     assert code == 0 and made is not None and made["op"] == "Append" and made["id"] == "uuid-ABC-50"
     assert capsys.readouterr().out.strip() == "ABC-50 appended https://linear.app/x/ABC-12"
     text = made["input"]["description"]
-    assert text.splitlines()[:2] == [f"From: {FIRST}", "From: PR #60, round 1, def5678, depth 2"], "both origins at the top"
+    assert text.splitlines()[:2] == [f"From: {FIRST}", "From: PR #60, round 1, def5678, depth 1"], "both origins at the top"
     assert text.index("## From PR #57") < text.index("## From PR #60") and linear.findings(text) == 3
     assert made["input"]["priority"] == 3, "low raised to medium"
     _, made = follow_up(tmp_path, fake_with(collecting("ABC-50", "Triage", 2, "follow-up", "frontend", priority=2)))
@@ -1045,7 +1045,7 @@ def test_follow_up_writes_again_when_another_reviews_write_removed_its_section(t
     assert [n for n, _ in fake.calls].count("Append") == 3 and no_settle == [linear.SETTLE_SECONDS] * 3
     assert fake.issue is not None
     text = fake.issue["description"]
-    assert sorted(text.splitlines()[:3]) == sorted([f"From: {FIRST}", f"From: {OTHER}", "From: PR #60, round 1, def5678, depth 2"])
+    assert sorted(text.splitlines()[:3]) == sorted([f"From: {FIRST}", f"From: {OTHER}", "From: PR #60, round 1, def5678, depth 1"])
     for section in ("## From PR #57", "## From PR #61", "## From PR #60"):
         assert text.count(f"{section}\n") == 1, section
     assert linear.findings(text) == 4, "each finding once"
@@ -1061,7 +1061,7 @@ def test_follow_up_files_a_new_issue_when_each_write_was_removed(tmp_path: Path,
 
 def test_entries_pair_each_origin_with_its_section_and_restored_adds_only_what_is_missing():
     text = linear.with_trigger(collecting("ABC-50", "Triage", 1, "follow-up")["description"], "the owner says so")
-    mine = ("From: PR #60, round 1, def5678, depth 2", "## From PR #60\n\n- [ ] R1-1 b.py:1: two")
+    mine = ("From: PR #60, round 1, def5678, depth 1", "## From PR #60\n\n- [ ] R1-1 b.py:1: two")
     assert linear.entries(text) == [(f"From: {FIRST}", "## From PR #57\n\n- [ ] R1-1 a.py:1: one")]
     both = linear.restored(text, [*linear.entries(text), mine])
     assert both.splitlines()[:3] == [f"From: {FIRST}", mine[0], "Take it when: the owner says so"]
@@ -1090,3 +1090,18 @@ def test_the_areas_come_from_linear_areas_file(tmp_path: Path):
             linear.read_areas({"LINEAR_AREAS_FILE": str(areas)})
     with pytest.raises(SystemExit, match="LINEAR_AREAS_FILE"):
         linear.read_areas({"LINEAR_AREAS_FILE": str(tmp_path / "none.json")})
+
+
+def test_follow_up_refuses_a_line_of_depth_two_or_more_and_files_nothing(tmp_path: Path, capsys):
+    """The review of a follow-up's own pull request writes no follow-up line (OWL-225, the owner's call, 2026-12-20):
+    depth 1 files, depth 2 and 3 are refused with the rule's line and no write, in every harness."""
+    for depth in (2, 3):
+        fake = fake_with()
+        code, made = follow_up(tmp_path, fake, origin=f"PR #9, round 1, abc1234, depth {depth}")
+        assert code == 1 and made is None and not [n for n, _ in fake.calls if n in ("Create", "Append")]
+        assert capsys.readouterr().err.strip() == (
+            f"linear.py: a follow-up's review writes no follow-up line (depth {depth}): the finding blocks, is fix_now, "
+            'or is not written (agents/README.md "Follow-ups")')
+    code, made = follow_up(tmp_path, fake_with(), origin="PR #9, round 1, abc1234, depth 1")
+    assert code == 0 and made is not None and made["op"] == "Create"
+    capsys.readouterr()

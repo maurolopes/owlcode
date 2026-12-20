@@ -4,6 +4,19 @@ AGENTS.md points here: read it before you change the orchestrator or its install
 workflow end to end, are in AGENTS.md "Autonomous runs" and agents/README.md. A product does not copy this folder
 (`.workflow/loop-files.txt`): every `owlcode` command runs from the loop's own checkout only.
 
+**The modules** (OWL-226). The orchestrator moves out of the one file `orchestrator.py` one part at a time, so that two
+issues of the Area `orchestrator` change two files and can run at once. `hosts.py` holds the session hosts that moved
+(for now the plain process host `ProcessHost`, the session labels that it reads and `GH_TIMEOUT`), and imports nothing
+from `orchestrator.py`. `orchestrator.py` loads it with `sibling`: the file `hosts.py` of the folder of its own `__file__`,
+resolved, and no other file. The service runs `python -I` on the installed copy, and `-I` keeps the script's folder out of
+`sys.path`, so a plain `import hosts` fails there. The installed folder is root's and the agents' user cannot write it, so
+no other folder is read: no working folder, no home folder, no path from the environment, since each one would let a
+session plant a module. The same load works from the checkout, where the tests load `orchestrator.py` with
+`spec_from_file_location`. `deploy/install.py` `FILES` copies each module, root's, beside `orchestrator.py`, and
+`INSTALLED_FILES` (`--check`: the commits of main that the installed copy lacks) names it too. mypy reads the names
+from the import under `TYPE_CHECKING`, and the run takes the same names from `HOST_NAMES`. A new module gets its line in
+both lists of files.
+
 The orchestrator (agents/README.md "Until an orchestrator exists"): `orchestrator.py`, standard
 library, Python 3.11+, names no product (its settings: `orchestrator.example.toml`). The session that opened a pull request
 runs its fix round: the orchestrator wakes it with a message when the host shows it at rest, idle or done, a fix that no session
@@ -31,7 +44,8 @@ within `max_runs` (a slot stands for a session that works, OWL-134: see "The slo
 tables and each later one from a `[[product]]` table with its team, repo and `run_cwd`; `--check`, `--watch` and
 the state file show each team apart, the queue issue holds all; each started session gets `PYTEST_XDIST_AUTO_NUM_WORKERS`, the
 CPU count of its session endpoint's machine (`cpus`, below) divided by `max_runs` and at least 2, so `pytest -n auto` of the runs together does not overload that machine (the share is a floor: the plugin `.workflow/pytest_workers.py` raises a run's count while the load average shows idle CPUs, see `cpus` below), and its run line says `pytest workers N`), none related to an issue that runs and one per Area while
-`distinct_areas` is on, a follow-up only when its pull request is no longer open, each on the model and
+`distinct_areas` is on, a follow-up only when its pull request is no longer open, and a fast-lane collecting follow-up only when it holds
+`follow_up_hold_findings` findings or is `follow_up_hold_hours` old (`hold_until`; 0 in both keys turns the hold off; OWL-223), each on the model and
 effort level that the issue's difficulty labels map to (the cells of the inference profile in force, `inference_profile`
 and `[profiles.NAME]`; each profile names its harness, whose `[harnesses.NAME]` table holds the prompt
 that starts the skill and the words of a stopped turn), and writes its run line on the issue. A cell may name
@@ -358,6 +372,8 @@ that is done already prints one `ok` line and asks nothing: each probe reads the
 A step that fails stops the command with its own line, and the next `owlcode up` starts at the step that is not done.
 Before the first step the service runs no round and writes no halt: each minute its log gets a `waiting:` line that names
 `owlcode up`, and `owlcode check` shows it (measured 2026-12-10, OWL-183).
+
+**The login's window** (`owlcode login-start on`, OWL-220; the owner's call, 2026-12-20). The command runs in the owner's account with no sudo. It writes `~/Library/LaunchAgents/LABEL.login.plist` (`RunAtLoad`, no `KeepAlive`) and `~/Library/Application Support/LABEL/login-start.command`. At each login launchd runs `open` on that file, and Terminal, the default app for `.command`, runs `owlcode up` from the owner's checkout in a window: the owner's own session types the passwords and touches the sensor. The window waits for Enter after the last line. `on` does not load the job, so no window opens at once, and a second `on` changes nothing. `owlcode login-start off` unloads the job and removes both files. `owlcode check` prints one line, `ok   login-start: on` or `ok   login-start: off`, never a FAIL. A start with no person at the boot is not taken: it needs the keychain passwords where root reads them, and FileVault stops a cold start at its unlock screen anyway.
 
 1. The service's session: `owlcode unlock` (`launchctl asuser UID`, then `security unlock-keychain`). It is skipped when the
    lock probe, run in that session, finds the keychain unlocked.

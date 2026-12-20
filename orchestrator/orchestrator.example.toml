@@ -30,6 +30,9 @@ started_elsewhere_seconds = 600   # an issue in Todo whose newest run line carri
                                   # one (a cold pane, a locked keychain) within minutes, and the other orchestrator tries its own
                                   # unclaimed start once more after its claim_grace_seconds; a dead start elsewhere costs this
                                   # machine 10 minutes at most. agents/implementer.md step 2 names the same 10 minutes: change both
+# A fast-lane collecting follow-up starts when it holds this many findings, or when it is this many hours old.
+follow_up_hold_findings = 4
+follow_up_hold_hours = 24
 retry_wait_minutes = 3      # a turn that stopped on an API error gets one wake, "Retry", this long after the round saw the
                             # stop (the stop_patterns pairs below say which causes get no retry). The window after the
                             # retry is this long too: a stop in it pauses the profile of the stopped session (the whole loop when no cell runs
