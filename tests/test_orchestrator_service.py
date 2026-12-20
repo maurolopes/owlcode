@@ -12,6 +12,7 @@ import plistlib
 import pwd
 import re
 import subprocess
+from types import SimpleNamespace
 import sys
 import tomllib
 import time
@@ -2680,8 +2681,36 @@ class UpFake(CheckFake):
         err = io.StringIO()
         service_ = two_users(tmp_path)
         with contextlib.redirect_stderr(err):
-            code = installer.main(["up", "--config", str(service_.config)], run=self, out=self.said.append, tty=self.tty)
+            code = installer.main(["up", "--config", str(service_.config)], run=self, out=self.said.append, tty=self.tty, account=ADMIN)
         return code, self.said, err.getvalue()
+
+
+def ADMIN() -> tuple[str, list[str]]:
+    return "owner", ["staff", "admin"]
+
+
+def test_up_in_an_account_outside_admin_stops_before_any_call_with_the_line_and_exit_1(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = UpFake(service_locked=True, locked=("agents",))
+    code = installer.main(["up", "--config", str(two_users(tmp_path).config)], run=fake, out=fake.said.append, tty=fake.tty,
+                          account=lambda: ("agents", ["staff"]))
+    assert code == 1
+    assert capsys.readouterr().err == ("owlcode up: agents is not an admin, and owlcode up needs sudo: "
+                                       "run it in your own account, at the Mac\n")
+    assert fake.calls == [] and fake.typed == [] and fake.said == []
+
+
+def test_up_in_an_admin_account_goes_on_as_before(tmp_path: Path) -> None:
+    code, said, err = UpFake(service_locked=False, locked=()).up(tmp_path)
+    assert code == 0, err
+    assert said[-1].startswith("ok   the loop is up")
+
+
+def test_account_groups_reads_the_name_and_every_group_of_the_process_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = SimpleNamespace(pw_name="owner", pw_gid=20)
+    monkeypatch.setattr(installer.pwd, "getpwuid", lambda uid: entry)
+    monkeypatch.setattr(installer.os, "getgrouplist", lambda name, gid: [20, 80, 999] if (name, gid) == ("owner", 20) else [])
+    monkeypatch.setattr(installer.grp, "getgrgid", lambda gid: SimpleNamespace(gr_name={20: "staff", 80: "admin"}[gid]))
+    assert installer.account_groups() == ("owner", ["staff", "admin"]), "a gid with no group entry is left out"
 
 
 def test_up_runs_the_four_steps_in_order_and_names_each_keychain_before_its_password(tmp_path: Path) -> None:
@@ -2875,7 +2904,7 @@ def test_up_and_check_print_the_touch_id_line_through_out_before_sudo_v(tmp_path
         fake.said.append("RAN " + " ".join(cmd)) if list(cmd) == ["sudo", "-v"] else None
         return inner(cmd, **kw)  # type: ignore[no-any-return]
 
-    installer.main(["up", "--config", str(two_users(tmp_path).config)], run=run, out=fake.said.append, tty=fake.tty)
+    installer.main(["up", "--config", str(two_users(tmp_path).config)], run=run, out=fake.said.append, tty=fake.tty, account=ADMIN)
     assert fake.said.index(installer.TOUCH_ID_LINE) < fake.said.index("RAN sudo -v")
     said: list[str] = []
     config = tmp_path / "orchestrator.toml"
@@ -2903,7 +2932,7 @@ def test_up_prints_the_touch_id_line_again_when_the_credential_expired_at_its_la
         state["primed"] = False  # the owner took over 5 minutes at this prompt: the credential expired
         return fake.tty(cmd)
 
-    installer.main(["up", "--config", str(two_users(tmp_path).config)], run=run, out=fake.said.append, tty=tty)
+    installer.main(["up", "--config", str(two_users(tmp_path).config)], run=run, out=fake.said.append, tty=tty, account=ADMIN)
     said = fake.said
     unlock = said.index("typed sudo -u agents")
     assert said[unlock + 1:unlock + 3] == [installer.TOUCH_ID_LINE, "RAN sudo -v"]

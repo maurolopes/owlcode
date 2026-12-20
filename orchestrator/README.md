@@ -352,7 +352,7 @@ reaches an installed config only through the install; and its `decide_prompt`, t
 value in the same diff and applies it on the same yes; the line "Values that differ" no longer lists it. A key that is an
 owner's choice (the user, the paths, the models, `session_host`) never goes on that list.
 
-**After a restart of the Mac.** `owlcode up` (sudo, from the owner's account) does the steps below in order, and `owlcode check` then
+**After a restart of the Mac.** `owlcode up` (sudo, from the owner's account, at the Mac: an account outside `admin`, such as the agents' account that the phone reaches, stops at once before any sudo, OWL-218) does the steps below in order, and `owlcode check` then
 shows no `wait` line. Before each password it prints one line that names the keychain (`The keychain of acme-abc:`). A step
 that is done already prints one `ok` line and asks nothing: each probe reads the lock state and never asks (`LOCK_PROBE`).
 A step that fails stops the command with its own line, and the next `owlcode up` starts at the step that is not done.

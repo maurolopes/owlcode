@@ -34,12 +34,15 @@ Standard library only; Python 3.9 (`/usr/bin/python3`) and newer, so it runs whe
 
 from __future__ import annotations
 
+import grp
 import os
+import pwd
 import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Optional
 
 REPO = Path(__file__).resolve().parent.parent
 CONFIG = Path(os.environ.get("OWLCODE_CONFIG", "/usr/local/etc/orchestrator.toml"))
@@ -233,6 +236,29 @@ def installed_orchestrator(name: str, flag: str, args: Sequence[str], env: Seque
             f"{install_dir.rstrip('/')}/orchestrator.py", "--config", str(CONFIG), flag, *args]
 
 
+def account_groups() -> tuple:
+    """The name of the account that runs this process and the names of its groups, read in-process: no sudo runs
+    (OWL-218). `os.getgrouplist` has no limit of 16 groups, as `os.getgroups` has."""
+    entry = pwd.getpwuid(os.getuid())
+    names = []
+    for gid in os.getgrouplist(entry.pw_name, entry.pw_gid):
+        try:
+            names.append(grp.getgrgid(gid).gr_name)
+        except KeyError:
+            pass
+    return entry.pw_name, names
+
+
+def not_admin_line(account: Optional[Callable[[], tuple]] = None) -> str:
+    """For `owlcode up`: the line that stops an account outside `admin` (the agents' account, which the phone reaches)
+    before the launcher: the launcher can show a diff, ask a yes and run sudo, and `up` needs sudo in any case. "" for
+    an admin (OWL-218). `install.py` holds the same check as a second guard."""
+    name, groups = (account or account_groups)()
+    if "admin" in groups:
+        return ""
+    return f"owlcode up: {name} is not an admin, and owlcode up needs sudo: run it in your own account, at the Mac"
+
+
 def version_command(args: Sequence[str]) -> list[str]:
     """Never run: `main` runs `version` in this process, and this entry is for the list of commands."""
     raise Refused("owlcode version runs in this process")
@@ -350,6 +376,9 @@ def main(args: Sequence[str]) -> int:
             print(e, file=sys.stderr)
             return 2
         return 0
+    if args[0] == "up" and (line := not_admin_line()):
+        print(line, file=sys.stderr)
+        return 1
     try:
         argv = argv_for(args)
     except Refused as e:
