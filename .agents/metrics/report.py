@@ -197,11 +197,13 @@ def claude_reads(rows, prompt, roots):
         for block in blocks(row):
             if block.get("type") != "tool_result" or block.get("tool_use_id") not in pending:
                 continue
+            path = pending.pop(block["tool_use_id"])
+            if block.get("is_error"):
+                continue  # a missing file or a refused read: no file was opened
             content = block.get("content")
             texts = [content] if isinstance(content, str) else [
                 part.get("text") for part in content if isinstance(part, dict)] if isinstance(content, list) else []
             size = sum(len(text.encode()) for text in texts if isinstance(text, str))
-            path = pending.pop(block["tool_use_id"])
             reads.append((path, relative(path, roots), size))
     return reads, largest, False
 

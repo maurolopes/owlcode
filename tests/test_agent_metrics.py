@@ -6,6 +6,8 @@ import re
 import runpy
 import sys
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / ".agents/metrics/report.py"
 REPORT = runpy.run_path(str(SCRIPT))
 
@@ -199,3 +201,19 @@ def test_a_skill_prompt_after_its_command_message_starts_the_run():
             "<command-args>ABC-123 start 20261122T123456Z-test</command-args>")
     rows = [dict(type="user", timestamp="2026-11-22T12:34:56Z", message=dict(content=text)), call("a", 100)]
     assert [row["type"] for row in REPORT["run_rows"](rows, PROMPT)] == ["user", "assistant"]
+
+
+@pytest.mark.parametrize("tool", REPORT["EDITS"])
+def test_each_edit_tool_ends_the_count_and_an_error_read_is_no_file(tmp_path, tool):
+    rows = [dict(type="user", timestamp="2026-11-22T12:34:56Z", message=dict(content=PROMPT))]
+    rows += [call("a", 100, ("r1", "Read", dict(file_path=str(tmp_path / "missing.md")))),
+             dict(result("r1", "File does not exist."), message=dict(content=[
+                 dict(type="tool_result", tool_use_id="r1", is_error=True, content="File does not exist.")]))]
+    rows += read("b", 200, "r2", str(tmp_path / "bad name.md"), "b" * 20)
+    rows += [dict(call("c", 300, (tool, tool, dict(file_path="x"))), message=dict(content=[
+        dict(type="tool_use", id="e1", name=tool, input=dict(file_path="x"))]))]
+    reads, tokens, edited = REPORT["claude_reads"](rows, PROMPT, [tmp_path])
+    assert REPORT["read_lines"](reads, tokens, edited) == [
+        "Read before the first edit: 20 bytes in 1 file, n/a input tokens at the first edit",
+        "Largest reads: none",
+    ], "a call with no usage prints n/a, and a run whose only read fails NAME prints none"
