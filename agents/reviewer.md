@@ -164,10 +164,13 @@ agents/README.md "Follow-ups" has the rules; what you do with them:
   (blocking) path:line: ...`). The exception to the exception: a pull request whose issue carries `follow-up` has depth
   2 or more, and `linear.py follow-up` refuses it. Do not call it. File the blocking and `fix_now` findings as one issue of
   their own: `python3 .github/linear.py create TEAM --title TITLE --body-file FILE --label follow-up --label AREA
-  --priority PRIORITY --size SIZE`, in Triage, never with `fast-lane`. The file's first line is `From: PR #N, round R,
+  --priority PRIORITY --size SIZE`. It goes to Todo with `fast-lane` (`--state Todo --label fast-lane`) when it passes the
+  fast lane's test (agents/README.md "The fast lane"), else to Triage. The file's first line is `From: PR #N, round R,
   <head commit>, depth D` (D as in the bullet above), then one checklist line for each finding, marked `(blocking)` or
-  `(fix_now)` (`- [ ] R1-2 (blocking) path:line: ...`). Write no other line. With no blocking and no `fix_now` finding,
-  file nothing. The verdict's `issue` is that issue's key.
+  `(fix_now)` (`- [ ] R1-2 (blocking) path:line: ...`). It holds no other line. With no blocking and no `fix_now` finding,
+  file no such issue. A finding that needs the owner's choice still gets its own issue in Decide, as the bullet above says.
+  The verdict's `issue` is the key of the issue with the blocking and `fix_now` lines, or, when there is none, the key of
+  the Decide issue.
 
 ## The verdict
 

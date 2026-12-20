@@ -319,7 +319,8 @@ from a review (the reviewer's own move, the review workflow's job `report` and a
 ended`). The close of a pull request, a merge included, also cancels the review that runs or waits on it. A reviewer that
 ends after the merge files its findings as a follow-up issue, the blocking and `fix_now` ones marked so (`reviewer.md`
 "Follow-ups"). On a follow-up's pull request it files only the blocking and `fix_now` findings, as one issue of their
-own in Triage: `linear.py follow-up` refuses its depth.
+own (in Todo with `fast-lane` when it passes the fast lane's test, else in Triage), because `linear.py follow-up`
+refuses its depth. A finding that needs the owner's choice still gets its own issue in Decide.
 
 The required checks are the jobs of the product's `gates` workflow that its AGENTS.md names, and `verdict`, all
 required by the ruleset `main` ("The guards"), so GitHub refuses a merge without them. "Green" means that each gate job passed. On a docs-only
