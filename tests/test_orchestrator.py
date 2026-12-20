@@ -8369,3 +8369,48 @@ def test_the_halt_banner_shows_the_cause_only() -> None:
     assert orch.halt_banner({"halted": cause}) == [f"halted: {cause}"]
     assert orch.halt_banner({"halted": "model not found"}) == ["halted: model not found"]
     assert orch.halt_banner({}) == []
+
+
+def hold_issue(findings: int, created: str = "2026-12-20T10:00:00Z", **kwargs: Any) -> dict[str, Any]:
+    lines = "".join(f"- [ ] R1-{n} a.py:{n} one\n" for n in range(findings))
+    found = issue("ABC-9", labels=("follow-up", "fast-lane"), area="docs", description=f"From: PR #5, round 1, abc, depth 1\n\n## From PR #5\n\n{lines}", **kwargs)
+    return found | {"created": created}
+
+
+def test_a_fast_lane_collecting_follow_up_waits_for_findings_or_age(tmp_path: Path) -> None:
+    runner, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=4, follow_up_hold_hours=24)
+    clock.now = datetime(2026, 12, 20, 11, 0, tzinfo=UTC).timestamp()  # one hour of age
+    waits = ["ABC-9 waits: collects findings (1 of 4) until 2026-12-21 10:00"]
+    assert runner.start_round([hold_issue(1)], [], dry=True) == waits
+    assert runner.start_round([hold_issue(4)], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"]
+    clock.now = datetime(2026, 12, 21, 10, 0, tzinfo=UTC).timestamp()  # 24 hours of age
+    assert runner.start_round([hold_issue(1)], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"]
+
+
+def test_the_follow_up_hold_has_exceptions_and_an_off_switch(tmp_path: Path) -> None:
+    runner, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=4, follow_up_hold_hours=24)
+    clock.now = datetime(2026, 12, 20, 11, 0, tzinfo=UTC).timestamp()
+    starts = ["would start ABC-9 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([hold_issue(1, priority="high")], [], dry=True) == starts
+    assert runner.start_round([hold_issue(1, priority="urgent")], [], dry=True) == starts
+    plain = hold_issue(1) | {"labels": ["docs", "follow-up"]}  # the owner moved it to Todo: no fast-lane
+    assert runner.start_round([plain], [], dry=True) == starts
+    run_line = hold_issue(1) | {"comments": [{"body": "Run: x, effort medium", "created": "2026-12-20T10:30:00Z"}]}
+    assert runner.start_round([run_line], [], dry=True) == starts
+    off, _, _, clock_off = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=0, follow_up_hold_hours=0)
+    clock_off.now = clock.now
+    assert off.start_round([hold_issue(1)], [], dry=True) == starts
+
+
+def test_the_follow_up_hold_works_with_one_key_and_counts_only_findings(tmp_path: Path) -> None:
+    clock_at = datetime(2026, 12, 20, 11, 0, tzinfo=UTC).timestamp()
+    only_count, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=4, follow_up_hold_hours=0)
+    clock.now = clock_at
+    assert only_count.start_round([hold_issue(1)], [], dry=True) == ["ABC-9 waits: collects findings (1 of 4)"]
+    only_age, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=0, follow_up_hold_hours=24)
+    clock.now = clock_at
+    assert only_age.start_round([hold_issue(1)], [], dry=True) == ["ABC-9 waits: collects findings until 2026-12-21 10:00"]
+    undated = {k: v for k, v in hold_issue(1).items() if k != "created"}
+    assert only_age.start_round([undated], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"], "no creation time: no hold"
+    text = "From: PR #5\n\n## From PR #5\n\n- [ ] R1-1 a\n  - [x] R1-2 b\n\n## Notes\n\n- [ ] not a finding\n"
+    assert orch.finding_count({"description": text}) == 2

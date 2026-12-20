@@ -21,7 +21,8 @@ takes no fix within a second `claim_wait_seconds`, or the pull request waits for
 issue to Escalated with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
 start, within `max_runs` (a slot stands for a session that works: `Runner.held`, OWL-134): none related to an issue that runs, and one per Area while `distinct_areas` is on. A
 follow-up (`From: PR #N`) starts only when pull request N is no longer open (`unmerged_origin`; each of its
-`From: PR #N` lines for a follow-up that collects several reviews' findings).
+`From: PR #N` lines for a follow-up that collects several reviews' findings). A fast-lane collecting follow-up (`follow-up` and `fast-lane`, not Urgent or High, no run line) also waits until it holds
+`follow_up_hold_findings` findings or is `follow_up_hold_hours` old (`hold_until`, OWL-223).
 Each run gets the model and the effort level that the issue's difficulty labels map to (`run_settings`: the cells of the
 `[profiles.NAME]` table that `inference_profile` names): the run command takes them as `{model}` and
 `{effort}`, the profile's name as `{profile}` (with `{review_flag}` after it: ` --review-profile NAME` in a mixed start) and its `permission_mode` as `{permission}`, the run's share of pytest workers as `{workers_flag}` or `{workers_env}` (the run line then says `; pytest workers N`), and the orchestrator writes the run line
@@ -213,6 +214,8 @@ class Config:
     claim_grace_seconds: int = 120
     claim_wait_seconds: int = 300
     started_elsewhere_seconds: int = 600  # a Todo issue whose newest run line has another start's token and is younger waits
+    follow_up_hold_findings: int = 0  # a fast-lane collecting follow-up starts at this many findings (0: no hold; OWL-223)
+    follow_up_hold_hours: int = 0  # ... or at this age in hours, from its creation (0: no hold)
     retry_wait_minutes: int = 3  # a turn that stopped on an API error gets one wake after this wait
     run_cwd: str = "."
     log_dir: str = "~/.local/state/orchestrator"
@@ -285,7 +288,7 @@ class Config:
 SCHEMA: tuple[tuple[str, str, str, int], ...] = (
     ("", "poll_seconds", "int", 1), ("", "alert_failed_rounds", "int", 1), ("", "max_runs", "int", 1), ("", "dry_run", "bool", 0), ("", "distinct_areas", "bool", 0),
     ("", "claim_grace_seconds", "int", 0), ("", "claim_wait_seconds", "int", 0),
-    ("", "started_elsewhere_seconds", "int", 0), ("", "retry_wait_minutes", "int", 0), ("", "queue_issue", "str", 0),
+    ("", "started_elsewhere_seconds", "int", 0), ("", "retry_wait_minutes", "int", 0), ("", "follow_up_hold_findings", "int", 0), ("", "follow_up_hold_hours", "int", 0), ("", "queue_issue", "str", 0),
     ("", "halt_check_minutes", "int", 1), ("linear", "halt_notice_area", "str", 0),
     ("", "queue_write_minutes", "int", 0), ("", "close_after_hours", "int", 0), ("", "cancel_grace_minutes", "int", 0),
     ("", "session_host", "str", 0), ("", "run_cwd", "str", 0), ("", "log_dir", "str", 0),
@@ -488,6 +491,7 @@ def load_config(path: Path) -> Config:
         claim_grace_seconds=whole("", "claim_grace_seconds", 0), claim_wait_seconds=whole("", "claim_wait_seconds", 0),
         started_elsewhere_seconds=whole("", "started_elsewhere_seconds", 0),
         retry_wait_minutes=whole("", "retry_wait_minutes", 0),
+        follow_up_hold_findings=whole("", "follow_up_hold_findings", 0), follow_up_hold_hours=whole("", "follow_up_hold_hours", 0),
         escalated=text("linear", "escalated"), escalated_label=text("github", "escalated_label"),
         run_cwd=text("", "run_cwd"), log_dir=text("", "log_dir"), state_file=text("", "state_file"),
         team=text("linear", "team"), linear_script=text("linear", "script"),
@@ -1025,6 +1029,45 @@ def unmerged_origin(issue: Mapping[str, Any], prs: Sequence[Mapping[str, Any]]) 
 def merge_wait(number: int) -> str:
     """Why a follow-up of an open pull request waits (`unmerged_origin`)."""
     return f"after the merge of PR #{number}"
+
+
+def finding_count(issue: Mapping[str, Any]) -> int:
+    """The findings a collecting follow-up holds: the checklist lines under its `## From PR #N` headings (`.github/linear.py`)."""
+    count, inside = 0, False
+    for line in str(issue.get("description") or "").splitlines():
+        if line.startswith("## "):
+            inside = line.startswith("## From PR #")
+        elif inside and re.match(r"^\s*- \[[ xX]\] ", line):
+            count += 1
+    return count
+
+
+def hold_until(issue: Mapping[str, Any], cfg: Config, now: float) -> tuple[int, float] | None:
+    """(findings, start time) of a fast-lane collecting follow-up that still collects, else None (OWL-223). It starts when
+    it holds `follow_up_hold_findings` findings, or when it is `follow_up_hold_hours` old (from its creation). No hold for
+    an issue of priority Urgent or High, for one without `fast-lane` (the owner moved it), or for one with a run line;
+    0 in both keys turns the hold off."""
+    if not (cfg.follow_up_hold_findings or cfg.follow_up_hold_hours):
+        return None
+    labels = {str(label) for label in issue.get("labels") or []}
+    if not {"follow-up", "fast-lane"} <= labels or str(issue.get("priority")) in ("urgent", "high"):
+        return None
+    if any(str(c.get("body") or "").startswith("Run: ") for c in issue.get("comments") or []):
+        return None
+    found, made = finding_count(issue), _seconds(issue.get("created"))
+    if cfg.follow_up_hold_findings and found >= cfg.follow_up_hold_findings:
+        return None
+    if made is None:
+        return None  # no creation time: no hold, so an issue never waits for ever
+    until = made + cfg.follow_up_hold_hours * 3600 if cfg.follow_up_hold_hours else float("inf")
+    return None if now >= until else (found, until)
+
+
+def hold_wait(found: int, until: float, cfg: Config) -> str:
+    """Why a collecting follow-up waits (`hold_until`)."""
+    count = f" ({found} of {cfg.follow_up_hold_findings})" if cfg.follow_up_hold_findings else ""
+    when = f" until {datetime.fromtimestamp(until, UTC):%Y-%m-%d %H:%M}" if until != float("inf") else ""
+    return f"collects findings{count}{when}"
 
 
 def key_in(text: str) -> str | None:
@@ -4477,6 +4520,10 @@ class Runner:
         unmerged = {str(i["identifier"]): n for i in candidates if (n := unmerged_origin(i, prs)) is not None}
         lines += [Wait(key, merge_wait(n)) for key, n in unmerged.items()]
         candidates = [i for i in candidates if str(i["identifier"]) not in unmerged]
+        # A fast-lane collecting follow-up collects findings until it holds enough or is old enough (OWL-223).
+        collecting = {str(i["identifier"]): h for i in candidates if (h := hold_until(i, self.cfg, now)) is not None}
+        lines += [Wait(key, hold_wait(*h, self.cfg)) for key, h in collecting.items()]
+        candidates = [i for i in candidates if str(i["identifier"]) not in collecting]
         # Another orchestrator started the issue a moment ago and its session has not claimed it yet: its run line
         # carries a token that this process did not make. The issue holds its Area and its related links, like one that runs.
         # A run line whose write failed is no sign: such a start has no guard.
