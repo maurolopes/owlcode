@@ -13,7 +13,7 @@ the reviewer approved gives the check `verdict` back, with no new review and no 
         the event's `workflow_run.created_at` when the step has none), and appends `pr=N` there when it wrote the check (`pr=`
         when it did not). Exit 0; gh's code when a read or the write of the check fails
     python3 .github/verdict_rerun.py merge
-        the step "Auto-merge, or Escalated for a code owner's file; the issue back to Approved": auto-merge on (or the owner's
+        the step "Auto-merge, or Merge for a code owner's file; the issue back to Approved": auto-merge on (or the owner's
         files, and the guarded files whose guard check did not pass, wait in Merge), and the issue to Approved. It
         reads GITHUB_REPOSITORY, GH_TOKEN (the implementer app's), PR, HEAD, BRANCH, REVIEWER (the reviewer app's login:
         its last verdict gives the guard check; with none, each guarded change waits), LINEAR_API_KEY, OWNER, RUN_CREATED (the creation of the gates run), TRIES (5) and WAIT (seconds
