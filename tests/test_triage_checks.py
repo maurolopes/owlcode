@@ -99,6 +99,17 @@ def test_in_progress_idle_lists_a_draft_stack_whose_base_issue_is_closed_after_2
     assert found[1]["reason"] == "no open pull request"
 
 
+def test_in_progress_idle_gives_a_draft_stack_on_a_canceled_base_its_own_reason():
+    mark = [{"body": "Draft stack on ABC-9 (branch abc-9-x)", "created": "2026-11-01T00:00:00Z"}]
+    canceled = issue("ABC-1", "In Progress", comments=mark, blocked_by=[{"key": "ABC-9", "state": "Canceled"}])
+    done = issue("ABC-2", "In Progress", comments=mark, blocked_by=[{"key": "ABC-9", "state": "Done"}])
+    found = triage.in_progress_idle([canceled, done], [], NOW, CLOSED, ["Canceled"])
+    assert keys(found) == ["ABC-1", "ABC-2"]
+    assert found[0]["reason"] == ("draft stack on ABC-9, which was canceled: write `Draft stack ended on ABC-9` (the branch "
+                                  "holds its commits), go back to Todo and stop: the next run starts a new branch from main")
+    assert found[1]["reason"] == "draft stack on ABC-9, which is closed: open the pull request"
+
+
 def test_backlog_unblocked_lists_an_issue_whose_blockers_are_all_closed():
     issues = [issue("ABC-1", "Backlog", blocked_by=[{"key": "ABC-7", "state": "Done"}, {"key": "ABC-8", "state": "Canceled"}]),
               issue("ABC-2", "Backlog", blocked_by=[{"key": "ABC-7", "state": "Done"}, {"key": "ABC-9", "state": "In Review"}]),
