@@ -124,6 +124,49 @@ def test_a_ruleset_that_matches_sends_nothing(monkeypatch, capsys) -> None:
     assert "merges: already merge commits only" in said
 
 
+def _with_admin_mode(mode: str, others: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    wanted = setup.ruleset(["python", "verdict"], bypass_admin=True)
+    admin = {**setup.ADMIN, "bypass_mode": mode}
+    return {"id": 3, **wanted, "bypass_actors": [admin, *(others or [])]}
+
+
+def _ruleset_replies(current: dict[str, Any]) -> dict[str, Any]:
+    return {f"repos/{NAME}/rulesets": [{"id": 3, "name": "main"}], f"repos/{NAME}/rulesets/3": current}
+
+
+def test_the_admin_role_bypasses_through_a_pull_request_only_never_with_a_direct_push(monkeypatch, capsys) -> None:
+    """OWL-237: the mode `always` lets any token of the owner's account push to main. The mode `pull_request` keeps the merge by
+    hand. A new ruleset gets it, an existing one with `always` is corrected and the step says so, one with it is unchanged."""
+    assert setup.ADMIN["bypass_mode"] == "pull_request"
+    fake, said, _ = run(monkeypatch, capsys, {}, "--check", "python", "--bypass-admin", "--auto-merge", "--no-browser")
+    assert fake.writes[0][2]["bypass_actors"] == [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}]
+    replies = _ruleset_replies(_with_admin_mode("always"))
+    fake, said, code = run(monkeypatch, capsys, replies, "--check", "python", "--check", "verdict", "--bypass-admin", "--dry-run",
+                           "--auto-merge", "--no-browser")
+    assert code == 0 and fake.writes == []
+    assert "ruleset:   the admin role bypasses through a pull request only (was: always)" in said
+    assert "changes the bypass list" not in said
+    fake, said, _ = run(monkeypatch, capsys, replies, "--check", "python", "--check", "verdict", "--bypass-admin", "--auto-merge",
+                        "--no-browser")
+    [(method, path, body)] = fake.writes
+    assert (method, path) == ("PUT", f"repos/{NAME}/rulesets/3")
+    assert body["bypass_actors"] == [setup.ADMIN]
+    replies = _ruleset_replies(_with_admin_mode("pull_request"))
+    fake, said, _ = run(monkeypatch, capsys, replies, "--check", "python", "--check", "verdict", "--bypass-admin", "--auto-merge",
+                        "--no-browser")
+    assert fake.writes == [] and "ruleset: unchanged" in said
+
+
+def test_an_admin_role_with_the_mode_always_is_corrected_without_the_flag_and_other_actors_stay(monkeypatch, capsys) -> None:
+    other = {"actor_id": 9, "actor_type": "Integration", "bypass_mode": "always"}
+    replies = _ruleset_replies(_with_admin_mode("always", [other]))
+    fake, said, _ = run(monkeypatch, capsys, replies, "--check", "python", "--check", "verdict", "--auto-merge", "--no-browser")
+    assert "the admin role bypasses through a pull request only (was: always)" in said
+    assert "keeps the bypass list (Integration 9; not managed by this script)" in said
+    [(_, _, body)] = fake.writes
+    assert body["bypass_actors"] == [setup.ADMIN, other], "the other actor keeps its mode `always`"
+
+
 def test_the_merges_change_only_the_keys_that_differ_and_leave_the_update_button(monkeypatch, capsys) -> None:
     fake, said, _ = run(monkeypatch, capsys, {f"repos/{NAME}": {**MERGES, "allow_squash_merge": True, "allow_auto_merge": True}},
                         "--no-browser")
