@@ -1214,6 +1214,36 @@ def test_a_key_added_before_a_product_table_lands_in_the_table_before_it_not_in_
     assert tomllib.loads(text)["linear"]["read_states"] == ["Todo"] and "read_states" not in tomllib.loads(text)["product"][0]
 
 
+def test_the_install_keeps_the_comment_lines_above_a_key_and_drops_those_after_a_blank_line() -> None:
+    """A comment at column 0 right above a key is that key's comment: the added key brings it. A comment that a blank
+    line parts from the key, or that a table header follows, is not the key's. A synced value keeps the comment that
+    the config has above it, with no second copy."""
+    example = ('# lone comment\n\n# about a\n# on two lines\na = 1   # same line\n  # below\n\n# about b\n\nb = 2\n[t]\n'
+               '# ends the table\n\n[u]\nc = 3\n')
+    assert installer.example_blocks(example)[""]["a"] == ["# about a", "# on two lines", "a = 1   # same line", "  # below"]
+    assert installer.example_blocks(example)[""]["b"] == ["b = 2"]
+    text = installer.add_keys("z = 0\n", installer.missing_keys(example, "z = 0\n"))
+    assert text.count("# about a\n# on two lines\na = 1") == 1 and "lone comment" not in text and "about b" not in text
+    assert tomllib.loads(text) == {"z": 0, "a": 1, "b": 2, "u": {"c": 3}}
+    assert installer.missing_keys(example, text) == {}
+
+
+def test_the_install_adds_a_key_with_its_comment_and_syncs_a_value_below_its_comment_once() -> None:
+    """An added key brings its comment. A synced `decide_prompt` keeps the
+    comment that the config has above it: the example's comment is no second copy in the text or in the diff."""
+    example = '[harnesses.x]\n# about the prompt\ndecide_prompt = "new"\n'
+    shown: list[str] = []
+    missing = installer.missing_keys(example, "[harnesses.x]\n")
+    svc_text = installer.add_keys("[harnesses.x]\n", missing)
+    assert svc_text == example
+    own = installer._own_lines(missing["harnesses.x"]["decide_prompt"])
+    assert own == ['decide_prompt = "new"']
+    installed = '[harnesses.x]\n# about the prompt\ndecide_prompt = "old"\n'
+    text, shown, count = installer.sync_example_values(example, installed)
+    assert count == 1 and text == example and text.count("# about the prompt") == 1
+    assert not any("about the prompt" in line for line in shown) and any('+decide_prompt = "new"' in line for line in shown)
+
+
 def test_the_install_adds_the_profile_tables_once_and_reads_a_dotted_table_as_a_table_in_a_table() -> None:
     """`[profiles.claude]` is the table `claude` inside `profiles`; read as one name, its keys would count as missing
     at every install and be added twice."""
