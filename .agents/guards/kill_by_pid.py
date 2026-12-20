@@ -14,7 +14,11 @@ on the splitter knowing the form. After the reading below finds no kill, three t
   - a `kill` with an argument that is no plain PID (a number, `$!`, a job `%1`) in a command that also runs `pgrep` or
     `pidof`: `PID=$(pgrep x); kill $PID`. The guard cannot tell where `$PID` came from;
   - a shell that reads its script from a pipe, when an earlier command of the line names a kill (`echo pkill x | sh`,
-    `{ echo pkill x; } | sh`).
+    `{ echo pkill x; } | sh`);
+  - a program, a `source`, or a shell's script that is the output of a substitution, when the substitution names a kill
+    (`$(echo pkill) -f vite`, `eval $(echo pkill x)`, `bash <(echo pkill x)`).
+A bare `kill`, `pgrep` or `pidof` that is an argument of a program outside READERS, or the value of an assignment, counts as
+a `kill` or a finder in the command (`pgrep x | parallel kill`, `stdbuf -oL pgrep x | xargs kill`, `F=pgrep; kill $($F x)`).
 A part that the guard cannot read at all is refused when it names a kill (a bare `pkill` or `killall`, or `kill` with
 `pgrep` or `pidof`). A line that cannot be split (an open quote) is read outside its quoted strings. A script, an `eval`
 or a heredoc body that lies deeper than DEPTH is itself a quoted string, so it is refused when the word stands anywhere in
@@ -456,10 +460,32 @@ def has_a_plain_pid(arguments: list[str]) -> bool:
     return bool(pids) and all(PLAIN_PID.fullmatch(word) for word in pids)
 
 
+def bare_name(word: str) -> str:
+    """The program name that the shell word holds: the word itself, or the value of an assignment (`CMD=killall`), with no path."""
+    value = word.split("=", 1)[1] if ASSIGNMENT.match(word) else word
+    return value.rsplit("/", 1)[-1]
+
+
 def by_name_word(word: str) -> bool:
     """The shell word is `pkill` or `killall` (with a path before it, or as the value of an assignment: `CMD=killall`)."""
-    value = word.split("=", 1)[1] if ASSIGNMENT.match(word) else word
-    return value.rsplit("/", 1)[-1] in BY_NAME
+    return bare_name(word) in BY_NAME
+
+
+def note_words(words: list[str], state: Reading) -> None:
+    """The words are the arguments of a program that the guard does not read, or assignments: a bare `kill` among them is a
+    `kill` that runs later (`pgrep x | parallel kill`), and a bare `pgrep` or `pidof` a finder that runs later (`stdbuf -oL
+    pgrep x | xargs kill`, `F=pgrep; kill $($F x)`)."""
+    for word in words:
+        name = bare_name(word)
+        state.finder = state.finder or name in FINDERS
+        state.loose_kill = state.loose_kill or name == "kill"
+
+
+def mark_scripts(words: list[str], scripts: list[str], openers: str) -> list[str]:
+    """The scripts of the substitutions that the words hold, of the kinds in `openers` (`$` and a backtick: `$(...)` and
+    backticks; `<`: `<(...)`)."""
+    found = ((char, int(n)) for word in words for char, n in re.findall("([$<>`])" + MARK + r"(\d+)" + MARK, word))
+    return [scripts[n] for char, n in found if char in openers and n < len(scripts)]
 
 
 def unquoted(text: str) -> str:
@@ -631,8 +657,10 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
             fed += heredoc_marks(simple, bodies)
             run = program(simple)
             # `CMD=killall; $CMD x`, `alias k=pkill`: a name that is stored to run later is a kill that no reading finds
-            if any(ASSIGNMENT.match(word) and by_name_word(word) for word in simple[:len(simple) - len(run)]):
+            before_program = [word for word in simple[:len(simple) - len(run)] if ASSIGNMENT.match(word)]
+            if any(by_name_word(word) for word in before_program):
                 return True
+            note_words(before_program, state)
             if not run:
                 continue
             name = run[0].rsplit("/", 1)[-1]
@@ -648,6 +676,14 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
                 return True
             # `find -exec pkill x +`, `watch pkill x`: a program that the guard does not know may run its arguments
             if name not in READERS and any(by_name_word(word) for word in run[1:]):
+                return True
+            if name not in READERS and name != "eval" and name not in SHELLS:
+                note_words(run[1:], state)
+            # `$(echo pkill) -f vite`, `eval $(echo pkill x)`, `bash <(echo pkill x)`: what a substitution prints runs as a script
+            printed = mark_scripts(run[:1], scripts, "$`")
+            if name in SHELLS or name in ("source", "."):
+                printed += mark_scripts(run[1:], scripts, "<")
+            if any(mentions(script) for script in printed):
                 return True
             if name == "kill":
                 marks = [int(n) for word in run[1:] for n in re.findall(MARK + r"(\d+)" + MARK, word) if int(n) < len(scripts)]
