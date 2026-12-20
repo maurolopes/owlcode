@@ -247,7 +247,8 @@ harness's own Linear connection: the steps below name the action, not the tool. 
    - an issue in In Progress with no pull request (the key in a branch name), or with no push in 24 hours (the pull
      request's last commit: `gh pr view N -R REPO --json commits`) (`triage-checks`; a draft stack has no pull request on purpose,
      implementer-cases.md "A draft stack", and is not listed, unless the issue that its newest "Draft stack on KEY" comment
-     names is closed and that comment is older than 24 hours: then the run must open its own pull request);
+     names is closed and that comment is older than 24 hours: then the run must open its own pull request; when that issue was canceled, the reason says so, and the run ends the
+     stack and goes back to Todo instead: implementer-cases.md "A draft stack" step 5);
    - an issue in Backlog whose blockers are all closed (`triage-checks`); when a blocker was canceled, the reason says so:
      that is a question for the owner (keep, rewrite or cancel the issue), never a move to Todo;
    - an issue in Backlog whose `Take it when:` line names a date that is past, or an issue (a key or a Linear link) that

@@ -236,7 +236,7 @@ def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mappin
     KEY is closed when the issue's `blocked_by` holds it in a state of `closed`, else when it is not among `issues` (the
     open ones of the team: a base in another team that is no blocker reads as closed, so link the blocker). A base that
     `blocked_by` holds in a state of `canceled` gets its own reason: the branch holds the base's commits, so the run
-    ends the stack and starts a new branch from main, as "A draft stack" step 5 says."""
+    ends the stack and goes back to Todo, and the next run starts a new branch from main ("A draft stack" step 5)."""
     issues = list(issues)
     open_keys = {str(i["identifier"]).upper() for i in issues}
     found: list[Case] = []
@@ -252,8 +252,8 @@ def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mappin
                 gone = linked[base] in closed if base in linked else base not in open_keys
                 if base and gone and made is not None and now - made > STALE_PUSH:
                     if linked.get(base) in canceled:
-                        reason = (f"draft stack on {base}, which was canceled: write `Draft stack ended on {base}`, "
-                                  "go back to Todo and start a new branch from main")
+                        reason = (f"draft stack on {base}, which was canceled: write `Draft stack ended on {base}` (the branch "
+                                  "holds its commits), go back to Todo and stop: the next run starts a new branch from main")
                     else:
                         reason = f"draft stack on {base}, which is closed: open the pull request"
                     found.append(case(issue, reason))
@@ -451,7 +451,7 @@ def hands_off_stale(issues: Iterable[Mapping[str, Any]], mise_tasks: Collection[
 CHECKS: dict[str, str] = {
     "triage_unset": "an issue in Triage with no priority, or no size when it becomes a pull request",
     "area_count": "an open issue with no Area label, or more than one",
-    "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours, or a draft stack whose base issue is closed",
+    "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours, or a draft stack whose base issue is closed (a canceled base: its own reason)",
     "backlog_unblocked": "an issue in Backlog whose blockers are all closed",
     "backlog_untriggered": "an issue in Backlog with no blocker and no `Take it when:` line",
     "backlog_due": "an issue in Backlog whose `Take it when:` line names a past date or a closed issue",

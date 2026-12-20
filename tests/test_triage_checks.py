@@ -105,8 +105,8 @@ def test_in_progress_idle_gives_a_draft_stack_on_a_canceled_base_its_own_reason(
     done = issue("ABC-2", "In Progress", comments=mark, blocked_by=[{"key": "ABC-9", "state": "Done"}])
     found = triage.in_progress_idle([canceled, done], [], NOW, CLOSED, ["Canceled"])
     assert keys(found) == ["ABC-1", "ABC-2"]
-    assert found[0]["reason"] == ("draft stack on ABC-9, which was canceled: write `Draft stack ended on ABC-9`, "
-                                  "go back to Todo and start a new branch from main")
+    assert found[0]["reason"] == ("draft stack on ABC-9, which was canceled: write `Draft stack ended on ABC-9` (the branch "
+                                  "holds its commits), go back to Todo and stop: the next run starts a new branch from main")
     assert found[1]["reason"] == "draft stack on ABC-9, which is closed: open the pull request"
 
 
