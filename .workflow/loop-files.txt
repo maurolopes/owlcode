@@ -38,6 +38,8 @@ agents/
 !.workflow/github_setup.py
 !.workflow/model-catalog.json
 !.workflow/impeccable_update.py
+# The product check runs the loop's listed tests in a product-shaped tree: the loop's own gates run it (OWL-208).
+!.workflow/product_check.py
 
 # The scripts and the workflows of the review loop (gates.yml, caches.yml, race-hunt.yml and leak.yml are the product's own: they stay out,
 # and so do the scripts that only they run). code-changed.sh and gates-needed.sh stay out too: each product writes its own, since they
