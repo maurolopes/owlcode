@@ -383,6 +383,8 @@ def nested(command: str, levels: int) -> str:
     "echo pkill -f vite | parallel",
     # a substitution that prints a kill, in the words of a program that may run it
     "sh <<< $(echo pkill -f vite)",
+    "$(echo pkill -f 'vite|')/cat",  # the program word ends in a reader's name, and runs `pkill`
+    "`echo pkill -f 'vite|'`/cat",
     "watch $(echo pkill -f vite)",
     "parallel $(echo pkill) ::: vite",
     "find . -exec $(echo pkill) vite \\;",

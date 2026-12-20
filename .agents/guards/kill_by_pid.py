@@ -686,7 +686,8 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
                 note_words(run[1:], state)
             # `$(echo pkill) -f vite`, `watch $(echo pkill x)`, `sh <<< $(echo pkill x)`, `bash <(echo pkill x)`: a program that
             # is no reader may run what a substitution prints, as its program, its argument or its script
-            printed = mark_scripts(run, scripts, "$`") if name not in READERS else []
+            # (the program word is read whatever its last path part is: `$(echo pkill -f 'vite|')/cat` runs `pkill`)
+            printed = mark_scripts(run if name not in READERS else run[:1], scripts, "$`")
             if name in SHELLS or name in ("source", "."):
                 printed += mark_scripts(run[1:], scripts, "<")
             if any(mentions(script) for script in printed):
