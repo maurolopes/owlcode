@@ -13,10 +13,12 @@ on the splitter knowing the form. After the reading below finds no kill, three t
     (`echo 'never pkill'`) is text and passes;
   - a `kill` with an argument that is no plain PID (a number, `$!`, a job `%1`) in a command that also runs `pgrep` or
     `pidof`: `PID=$(pgrep x); kill $PID`. The guard cannot tell where `$PID` came from;
-  - a shell that reads its script from a pipe, when an earlier command of the pipeline names a kill (`echo pkill x | sh`).
-A part that the guard cannot read at all is refused when it names a kill outside a quoted string (a bare `pkill` or
-`killall`, or `kill` with `pgrep` or `pidof`): a line that cannot be split (an open quote), and a script, an `eval` or a
-heredoc body that lies deeper than DEPTH. A name that an expansion builds (`$CMD`, `${p}ill`) names no kill, so the guard
+  - a shell that reads its script from a pipe, when an earlier command of the line names a kill (`echo pkill x | sh`,
+    `{ echo pkill x; } | sh`).
+A part that the guard cannot read at all is refused when it names a kill (a bare `pkill` or `killall`, or `kill` with
+`pgrep` or `pidof`). A line that cannot be split (an open quote) is read outside its quoted strings. A script, an `eval`
+or a heredoc body that lies deeper than DEPTH is itself a quoted string, so it is refused when the word stands anywhere in
+its text, quoted or not (`bash -c "bash -c ... 'echo pkill x'"` is refused). A name that an expansion builds (`$CMD`, `${p}ill`) names no kill, so the guard
 does not find it. A command that names no kill is never refused for what the guard cannot read.
 
 The command is split into simple commands at `;`, `&&`, `||`, `|`, `&`, parentheses and line ends; each one's program is
@@ -596,12 +598,12 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
     lines = pipelines(masked)
     if lines is None:  # an open quote or a lone backslash: the splitter cannot read the line
         return mentions(unmasked(masked, scripts))
+    earlier_names = False  # an earlier command of the line names a kill: `echo pkill x | sh`, `{ echo pkill x; } | sh`
     for pipeline in lines:
         found_by_name = False  # an earlier command of the pipeline prints PIDs found by name: `pgrep x | xargs kill`
         fed: list[int] = []  # the heredocs of the pipeline so far: `cat <<EOF | sh` feeds the body to the shell
-        earlier_names = False  # an earlier command of the pipeline names a kill: `echo pkill x | sh`
-        for simple in pipeline:
-            before = earlier_names
+        for place, simple in enumerate(pipeline):
+            before = earlier_names and place > 0  # a pipe feeds this command (a closed body is a pipeline of its own)
             earlier_names = earlier_names or names_a_kill(" ".join(unmasked(word, scripts) for word in simple))
             marks = [int(n) for w in simple for n in re.findall(MARK + r"(\d+)" + MARK, w) if int(n) < len(scripts)]
             for word in keywords(simple):
