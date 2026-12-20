@@ -3089,3 +3089,85 @@ def test_main_sends_the_wait_notice_only_with_a_notify_option(monkeypatch: pytes
     monkeypatch.setattr(service, "execute", lambda cmd: None)
     assert service.main(["--check", "/bin/check", "--why", "why", *notify, "--", "orchestrator"]) == 0
     assert sent == lines
+
+
+# -- owlcode login-start (OWL-220) -----------------------------------------------------------------------------------------
+
+
+def _login(tmp_path: Path, action: str, fake: Fake | None = None, checkout: Path | None = None) -> tuple[int, list[str], Fake, Path]:
+    said: list[str] = []
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text())
+    fake = fake or Fake()
+    home = tmp_path / "home"
+    argv = ["login-start", *([action] if action else []), "--config", str(config), "--checkout", str(checkout or tmp_path / "owlcode")]
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        code = installer.main(argv, run=fake, out=said.append, home=home)
+    return code, said, fake, home
+
+
+LOGIN_PLIST = "Library/LaunchAgents/com.example.owlcode.login.plist"
+LOGIN_SCRIPT = "Library/Application Support/com.example.owlcode/login-start.command"
+
+
+def test_login_start_on_writes_the_owners_launch_agent_and_the_command_file(tmp_path: Path) -> None:
+    code, said, fake, home = _login(tmp_path, "on")
+    assert code == 0
+    assert said == ["ok   login-start: on: each login of owner opens a window that runs owlcode up"]
+    job = plistlib.loads((home / LOGIN_PLIST).read_bytes())
+    assert job == {"Label": "com.example.owlcode.login", "ProgramArguments": ["/usr/bin/open", str(home / LOGIN_SCRIPT)],
+                   "RunAtLoad": True}, "RunAtLoad, and no KeepAlive"
+    script = home / LOGIN_SCRIPT
+    checkout = tmp_path / "owlcode"
+    assert f"cd {checkout} || exit 1" in script.read_text() and f"{checkout}/bin/owlcode up\n" in script.read_text()
+    assert "read _" in script.read_text(), "the window waits for Enter after the last line"
+    assert script.stat().st_mode & 0o777 == 0o755
+    assert not [c for c in fake.calls if c[0] in ("sudo", "launchctl")], "no sudo, and the job is not loaded now"
+
+
+def test_a_second_login_start_on_changes_nothing(tmp_path: Path) -> None:
+    _, _, _, home = _login(tmp_path, "on")
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (home / LOGIN_PLIST, home / LOGIN_SCRIPT)}
+    code, said, _, _ = _login(tmp_path, "on")
+    assert code == 0 and said[0].startswith("ok   login-start: on:")
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in before} == before
+
+
+def test_login_start_off_unloads_the_job_and_removes_both_files(tmp_path: Path) -> None:
+    _, _, _, home = _login(tmp_path, "on")
+    code, said, fake, _ = _login(tmp_path, "off")
+    assert code == 0 and said == ["ok   login-start: off"]
+    assert not (home / LOGIN_PLIST).exists() and not (home / LOGIN_SCRIPT).exists()
+    assert ["launchctl", "bootout", "gui/501/com.example.owlcode.login"] in fake.calls
+    code, said, _, _ = _login(tmp_path, "off")  # already off: the same line
+    assert code == 0 and said == ["ok   login-start: off"]
+
+
+@pytest.mark.parametrize("action", ["", "maybe"])
+def test_login_start_needs_on_or_off(tmp_path: Path, action: str) -> None:
+    code, said, _fake, home = _login(tmp_path, action)
+    assert code == 1 and said == [] and not (home / LOGIN_PLIST).exists()
+
+
+@pytest.mark.parametrize("over", [{"me": "agents"}, {"groups": "staff"}])
+def test_login_start_refuses_the_agents_user_and_a_non_admin(tmp_path: Path, over: dict[str, Any]) -> None:
+    fake = Fake()
+    for name, value in over.items():
+        setattr(fake, name, value)
+    code, said, _, home = _login(tmp_path, "on", fake)
+    assert code == 1 and said == [] and not (home / LOGIN_PLIST).exists()
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_check_prints_the_login_start_line(tmp_path: Path, on: bool) -> None:
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text())
+    home = tmp_path / "home"
+    if on:
+        (home / LOGIN_PLIST).parent.mkdir(parents=True)
+        (home / LOGIN_PLIST).write_bytes(b"")
+    said: list[str] = []
+    code = installer.main(["check", "--config", str(config)], run=CheckFake(), out=said.append, home=home)
+    assert f"ok   login-start: {'on' if on else 'off'}" in said
+    assert code == 0, "a login-start line is never a FAIL"

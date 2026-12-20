@@ -373,6 +373,8 @@ A step that fails stops the command with its own line, and the next `owlcode up`
 Before the first step the service runs no round and writes no halt: each minute its log gets a `waiting:` line that names
 `owlcode up`, and `owlcode check` shows it (measured 2026-12-10, OWL-183).
 
+**The login's window** (`owlcode login-start on`, OWL-220; the owner's call, 2026-12-20). The command runs in the owner's account with no sudo. It writes `~/Library/LaunchAgents/LABEL.login.plist` (`RunAtLoad`, no `KeepAlive`) and `~/Library/Application Support/LABEL/login-start.command`. At each login launchd runs `open` on that file, and Terminal, the default app for `.command`, runs `owlcode up` from the owner's checkout in a window: the owner's own session types the passwords and touches the sensor. The window waits for Enter after the last line. `on` does not load the job, so no window opens at once, and a second `on` changes nothing. `owlcode login-start off` unloads the job and removes both files. `owlcode check` prints one line, `ok   login-start: on` or `ok   login-start: off`, never a FAIL. A start with no person at the boot is not taken: it needs the keychain passwords where root reads them, and FileVault stops a cold start at its unlock screen anyway.
+
 1. The service's session: `owlcode unlock` (`launchctl asuser UID`, then `security unlock-keychain`). It is skipped when the
    lock probe, run in that session, finds the keychain unlocked.
 2. For each product whose `agent_user` is its own user: `sudo -iu USER /usr/bin/python3 -I agent_user.py paseo-daemon`, which
