@@ -501,18 +501,22 @@ def test_the_command_reads_the_team_every_open_issue_and_the_pull_requests(capsy
                           inverseRelations={"nodes": [blocker("ABC-1", "Done"), blocker("ABC-2", "Duplicate")]}),
                    listed("ABC-9", "Duplicate"),
                    listed("ABC-10", "Backlog", priority=3, estimate=1, labels=area,
-                          inverseRelations={"nodes": [blocker("ABC-3", "Canceled")]})]]
+                          inverseRelations={"nodes": [blocker("ABC-3", "Canceled")]}),
+                   listed("ABC-11", "In Progress", priority=3, estimate=1, labels=area,
+                          inverseRelations={"nodes": [blocker("ABC-4", "Duplicate")]},
+                          comments={"nodes": [{"createdAt": "2026-10-01T00:00:00Z", "body": "Draft stack on ABC-4 (branch abc-4-x)", "user": None}]})]]
     pulls = [{"number": 3, "headRefName": "abc-7-x", "commits": [{"committedDate": datetime.now(UTC).isoformat()}]}]
     assert linear.run(["triage-checks", "abc"], post=fake, pulls=lambda: pulls) == 0
     found = json.loads(capsys.readouterr().out)
     checks = {name: keys(check["cases"]) for name, check in found["checks"].items()}
     assert checks["triage_unset"] == ["ABC-5"] and checks["area_count"] == ["ABC-5"]
-    assert checks["in_progress_idle"] == [] and checks["wrong_team"] == [], "the loop's own repository: no loop_file"
+    assert checks["in_progress_idle"] == ["ABC-11"] and checks["wrong_team"] == [], "the loop's own repository: no loop_file"
+    assert "closed as a duplicate" in found["checks"]["in_progress_idle"]["cases"][0]["reason"], "the team's Duplicate states"
     assert checks["backlog_unblocked"] == ["ABC-8", "ABC-10"], "a blocker in Duplicate is closed"
     reasons = {c["key"]: c["reason"] for c in found["checks"]["backlog_unblocked"]["cases"]}
     assert reasons["ABC-10"].startswith("a blocker was canceled: ABC-3 (Canceled)")
     assert reasons["ABC-8"].startswith("every blocker is closed")
-    assert "ABC-9" not in json.dumps(found["checks"]) and found["read"]["open_issues"] == 5, "an issue in Duplicate is not open"
+    assert "ABC-9" not in json.dumps(found["checks"]) and found["read"]["open_issues"] == 6, "an issue in Duplicate is not open"
     assert [i["identifier"] for i in found["triage"]] == ["ABC-5"] and found["read"]["open_pull_requests"] == 1
     assert [n for n, _ in fake.calls if n == "Entered"] == []
     assert not {"Move", "Set", "Comment", "Create", "Describe", "Label", "Unlabel"} & {n for n, _ in fake.calls}

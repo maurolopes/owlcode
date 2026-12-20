@@ -468,7 +468,7 @@ def hands_off_stale(issues: Iterable[Mapping[str, Any]], mise_tasks: Collection[
 CHECKS: dict[str, str] = {
     "triage_unset": "an issue in Triage with no priority, or no size when it becomes a pull request",
     "area_count": "an open issue with no Area label, or more than one",
-    "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours, or a draft stack whose base issue is closed (a canceled base: its own reason)",
+    "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours, or a draft stack whose base issue is closed (a canceled or duplicate base: its own reason)",
     "backlog_unblocked": "an issue in Backlog whose blockers are all closed",
     "backlog_untriggered": "an issue in Backlog with no blocker and no `Take it when:` line",
     "backlog_due": "an issue in Backlog whose `Take it when:` line names a past date or a closed issue",
