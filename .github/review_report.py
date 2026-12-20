@@ -30,7 +30,7 @@ CHECK (the check run's id), REVIEWER (the reviewer app's login), GH_TOKEN, GITHU
 (the workflow's `env:`). The texts name the product's limits file (OWNER_LIMITS_FILE, default `limits.toml`), the optional
 value that verdict.py reads. It runs `gh`, and main's verdict.py and linear.py from the current folder, which is a checkout of
 main: the job holds the implementer app's token and the Linear key, so it never runs a file of the branch. The
-file reviews.jsonl that `check` writes is read by the later commands `pushed` and `merge`; the other files that a
+file reviews.jsonl that `check` writes is read by the later commands `pushed` and `escalated`; the other files that a
 command writes (files.txt, owned.txt, waits.json, check.json, carry.json, the comments' bodies) are its own, as the shell's were. A
 failed call to gh stops the command with gh's status where the shell step stopped (`set -e`), and only warns where the
 shell warned. The reasons for each rule are in the workflow's comments and in DECISIONS.md "Delivery". Standard library
