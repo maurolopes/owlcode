@@ -8400,3 +8400,17 @@ def test_the_follow_up_hold_has_exceptions_and_an_off_switch(tmp_path: Path) -> 
     off, _, _, clock_off = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=0, follow_up_hold_hours=0)
     clock_off.now = clock.now
     assert off.start_round([hold_issue(1)], [], dry=True) == starts
+
+
+def test_the_follow_up_hold_works_with_one_key_and_counts_only_findings(tmp_path: Path) -> None:
+    clock_at = datetime(2026, 12, 20, 11, 0, tzinfo=UTC).timestamp()
+    only_count, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=4, follow_up_hold_hours=0)
+    clock.now = clock_at
+    assert only_count.start_round([hold_issue(1)], [], dry=True) == ["ABC-9 waits: collects findings (1 of 4)"]
+    only_age, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=0, follow_up_hold_hours=24)
+    clock.now = clock_at
+    assert only_age.start_round([hold_issue(1)], [], dry=True) == ["ABC-9 waits: collects findings until 2026-12-21 10:00"]
+    undated = {k: v for k, v in hold_issue(1).items() if k != "created"}
+    assert only_age.start_round([undated], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"], "no creation time: no hold"
+    text = "From: PR #5\n\n## From PR #5\n\n- [ ] R1-1 a\n  - [x] R1-2 b\n\n## Notes\n\n- [ ] not a finding\n"
+    assert orch.finding_count({"description": text}) == 2
