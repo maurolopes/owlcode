@@ -1268,15 +1268,17 @@ disabled.
 After the speed lines, the report prints two lines of what the run read before its first file edit:
 
 ```
-Read before the first edit: 248,300 bytes in 14 files, 71,200 input tokens at the first edit
+Read before the first edit: 248,300 bytes in 14 files (read tool), 95,000 bytes of shell output, 71,200 input tokens at the first edit
 Largest reads: agents/README.md 160,943; agents/implementer-cases.md 34,315; AGENTS.md 26,939
 ```
 
 On Claude Code, the report reads them from the same session transcript. The bytes are those of each result of the
 read tool as the model got it (with the line numbers), from the start prompt to the first call of a tool that changes a
 file (`Edit`, `MultiEdit`, `Write`, `NotebookEdit`); a subagent's reads do not count. The input tokens (cache reads and
-writes included) are those of the model call that made that edit. A file read in a shell command is not in the
-bytes, but it is in the input tokens. A path is relative to the worktree, or to its main checkout; a path outside both,
+writes included) are those of the model call that made that edit. The shell figure is the bytes of the results
+of the shell tool (`Bash`) in the same span, errors included: the report counts the output only, reads no command and
+prints none, so a file read with `cat` is in this figure, not in the bytes of the read tool. Both are also in the input
+tokens. A path is relative to the worktree, or to its main checkout; a path outside both,
 or one that fails the script's name pattern, counts in the bytes and the files but is not printed. A run that edits no
 file prints `Read in the whole run (no file edit): ...` with the input tokens of its largest call. Pi's call records hold
 no file reads and no edits: for a pi run the first line prints `n/a` for the files and the input tokens of the largest

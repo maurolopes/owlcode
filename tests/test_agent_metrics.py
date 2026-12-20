@@ -142,12 +142,29 @@ def test_the_reads_before_the_first_edit_are_counted(tmp_path):
     rows += read("c", 3000, "r3", str(work / "agents/README.md"), "b" * 100)
     rows += [call("d", 4000, ("e1", "Edit", dict(file_path=str(work / "x.py"))))]
     rows += read("e", 5000, "r4", str(work / "after.md"), "c" * 900)
-    reads, tokens, edited = REPORT["claude_reads"](rows, PROMPT, REPORT["worktree_roots"](work))
+    reads, tokens, edited, shell = REPORT["claude_reads"](rows, PROMPT, REPORT["worktree_roots"](work))
     assert (tokens, edited) == (4000, True)
-    assert REPORT["read_lines"](reads, tokens, edited) == [
-        "Read before the first edit: 900 bytes in 2 files, 4,000 input tokens at the first edit",
+    assert REPORT["read_lines"](reads, tokens, edited, shell) == [
+        "Read before the first edit: 900 bytes in 2 files (read tool), 0 bytes of shell output, 4,000 input tokens at the first edit",
         "Largest reads: agents/README.md 600; AGENTS.md 300",
     ], "a read after the first edit is not counted, and a path is relative to the worktree or its main checkout"
+
+
+def test_the_shell_output_before_the_first_edit_is_counted_and_no_command_is_read(tmp_path):
+    rows = [dict(type="user", timestamp="2026-11-22T12:34:56Z", message=dict(content=PROMPT))]
+    rows += [call("a", 1000, ("b1", "Bash", dict(command="cat secret-name.md"))), result("b1", "x" * 70)]
+    rows += [call("b", 2000, ("b2", "Bash", dict(command="head x"))),
+             dict(type="user", message=dict(content=[dict(type="tool_result", tool_use_id="b2", is_error=True,
+                                                          content=[dict(type="text", text="y" * 5)])]))]
+    rows += [call("c", 3000, ("e1", "Write", dict(file_path=str(tmp_path / "x.py"))))]
+    rows += [call("d", 4000, ("b3", "Bash", dict(command="cat after"))), result("b3", "z" * 900)]
+    reads, tokens, edited, shell = REPORT["claude_reads"](rows, PROMPT, [tmp_path])
+    lines = REPORT["read_lines"](reads, tokens, edited, shell)
+    assert lines == [
+        "Read before the first edit: 0 bytes in 0 files (read tool), 75 bytes of shell output, 3,000 input tokens at the first edit",
+        "Largest reads: none",
+    ], "a shell result after the first edit is not counted; an error result counts as output"
+    assert "secret-name" not in "".join(lines)
 
 
 def test_a_run_with_no_edit_prints_the_whole_run(tmp_path):
@@ -156,9 +173,10 @@ def test_a_run_with_no_edit_prints_the_whole_run(tmp_path):
     rows += read("b", 3000, "r2", str(tmp_path / "bad name.md"), "b" * 20)
     rows += read("c", 2000, "r3", "/elsewhere/c.md", "c" * 30)
     rows += read("d", 2500, "r4", str(tmp_path / "../../home/u/x.md"), "d" * 40)
-    reads, tokens, edited = REPORT["claude_reads"](rows, PROMPT, [tmp_path])
-    assert REPORT["read_lines"](reads, tokens, edited) == [
-        "Read in the whole run (no file edit): 100 bytes in 4 files, 3,000 input tokens at the largest call",
+    rows += [call("e", 500, ("b1", "Bash", dict(command="cat a"))), result("b1", "s" * 7)]
+    reads, tokens, edited, shell = REPORT["claude_reads"](rows, PROMPT, [tmp_path])
+    assert REPORT["read_lines"](reads, tokens, edited, shell) == [
+        "Read in the whole run (no file edit): 100 bytes in 4 files (read tool), 7 bytes of shell output, 3,000 input tokens at the largest call",
         "Largest reads: a.md 10",
     ], "a path that fails NAME, or is outside the roots (also through `..`), is counted but not printed"
 
@@ -191,7 +209,7 @@ def test_a_claude_report_prints_the_read_lines(tmp_path, monkeypatch, capsys):
     runpy.run_path(str(SCRIPT), run_name="__main__")
     out = capsys.readouterr().out
     assert out.splitlines()[1:] == [
-        "Read before the first edit: 17 bytes in 1 file, 2,000 input tokens at the first edit",
+        "Read before the first edit: 17 bytes in 1 file (read tool), 0 bytes of shell output, 2,000 input tokens at the first edit",
         "Largest reads: a.md 17",
     ]
     assert "private" not in out
@@ -213,8 +231,8 @@ def test_each_edit_tool_ends_the_count_and_an_error_read_is_no_file(tmp_path, to
     rows += read("b", 200, "r2", str(tmp_path / "bad name.md"), "b" * 20)
     rows += [dict(call("c", 300, (tool, tool, dict(file_path="x"))), message=dict(content=[
         dict(type="tool_use", id="e1", name=tool, input=dict(file_path="x"))]))]
-    reads, tokens, edited = REPORT["claude_reads"](rows, PROMPT, [tmp_path])
-    assert REPORT["read_lines"](reads, tokens, edited) == [
-        "Read before the first edit: 20 bytes in 1 file, n/a input tokens at the first edit",
+    reads, tokens, edited, shell = REPORT["claude_reads"](rows, PROMPT, [tmp_path])
+    assert REPORT["read_lines"](reads, tokens, edited, shell) == [
+        "Read before the first edit: 20 bytes in 1 file (read tool), 0 bytes of shell output, n/a input tokens at the first edit",
         "Largest reads: none",
     ], "a call with no usage prints n/a, and a run whose only read fails NAME prints none"
