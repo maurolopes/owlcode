@@ -254,11 +254,7 @@ class Config:
     read_states: tuple[str, ...] = ()
     todo: str = "Todo"
     in_progress: str = "In Progress"
-    # The old state Merge and the old label `merge`: the orchestrator still reads them (an issue or a pull request can hold them
-    # until part 3 of OWL-238 removes them), and writes neither: they are no key of the config file since part 2 (OWL-239)
-    merge: str = "Merge"
-    merge_label: str = "merge"
-    # The state and the five labels that replace them: the orchestrator reads and writes these
+    # The state and the five labels of an action of the owner on a pull request: the orchestrator reads and writes these
     owner_action: str = "Owner action"
     # Decide holds an issue with an open choice (DECISIONS.md "Two states wait on the owner"); linear.py `setup` makes it
     # and the review workflow's scripts name it, so it is no key of the config file
@@ -431,16 +427,16 @@ def load_config(path: Path) -> Config:
     # An older copy of the config holds the retired key: loaded as it is, it would never see a conflict again, and say nothing.
     if "conflict_marker" in (data.get("github") or {}):
         raise ConfigError(f"{path}: [github] conflict_marker is retired: set conflict_comment and conflict_author instead (`owlcode install` removes the key and adds those two)")
-    # A copy made before the state Escalated became Merge (OWL-128), or before Merge became Owner action (OWL-239), holds the old
-    # names: loaded as they are, they are unknown keys.
+    # A copy made before the state Escalated or Merge became Owner action (OWL-128, OWL-239), holds the old names: loaded as they are, they are unknown keys.
     for table, old, new_key in (("linear", "escalated", "owner_action"), ("github", "escalated_label", "owner_action_labels"),
                                 ("linear", "merge", "owner_action"), ("github", "merge_label", "owner_action_labels")):
         if old in (data.get(table) or {}):
             raise ConfigError(f"{path}: [{table}] {old} is retired: set {new_key} instead (`owlcode install` removes the key and adds {new_key})")
     listed = (data.get("linear") or {}).get("read_states")
-    if isinstance(listed, list) and "Escalated" in listed:  # `owlcode install` renames the member (deploy/install.py `retire_keys`)
-        raise ConfigError(f"{path}: [linear] read_states names Escalated, which is the state Merge now (OWL-128): "
-                          "`owlcode install` renames it, else the orchestrator never reads the issues in Merge")
+    for old in ("Escalated", "Merge"):  # `owlcode install` renames the member (deploy/install.py `retire_keys`)
+        if isinstance(listed, list) and old in listed:
+            raise ConfigError(f"{path}: [linear] read_states names {old}, which is the state Owner action now (OWL-128, OWL-240): "
+                              "`owlcode install` renames it, else the orchestrator never reads the issues in Owner action")
     if moved := [name for name in CELLS if name in (data.get("run_settings") or {})]:  # a copy made before the [profiles.NAME] tables
         raise ConfigError(f"{path}: [run_settings] {', '.join(moved)} moved to the [profiles.NAME] tables: "
                           f"`owlcode install` removes them and adds inference_profile and the tables of {EXAMPLE}")
@@ -1823,7 +1819,7 @@ def _queue_order(items: Sequence[Mapping[str, Any]], ahead: set[str], cfg: Confi
 def waits_on_owner(issue: Mapping[str, Any], cfg: Config) -> bool:
     """The issue is in a state that waits on the owner: Merge, Owner action or Decide. Only the owner moves it out, so it gets no
     start and holds no Area."""
-    return issue.get("state") in (cfg.merge, cfg.owner_action, cfg.decide)
+    return issue.get("state") in (cfg.owner_action, cfg.decide)
 
 
 def _holder_kind(issue: Mapping[str, Any], cfg: Config) -> str:
@@ -1841,7 +1837,7 @@ def last_commit(pr: Mapping[str, Any]) -> float | None:
 
 def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Config) -> tuple[str, float | None] | None:
     """Why the issue and its pull request wait on the owner, and since when, or None when they do not: the issue is in
-    Merge, Owner action or Decide, the pull request carries the label `merge`, one of the five labels of `owner_action_labels` or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
+    Owner action or Decide, the pull request carries one of the five labels of `owner_action_labels` or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
     than its last commit. The reason comes from the newest comment or review that `OWNER_REASONS` knows and that is newer
     than the pull request's last commit: each of them comes after the head it is about, and a fix always pushes a commit,
     so an older one is from a wait that ended. With none: an issue with no pull request holds a question, and else the
@@ -1858,7 +1854,7 @@ def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Conf
     commit = last_commit(pr)
     said = [(t, body) for t, body in said if commit is None or t > commit]
     merge = any(body.startswith(WORKFLOW_MERGE) for _, body in said) and not conflict_after_last_commit(pr, cfg)
-    if not waits_on_owner(issue, cfg) and not labels & {cfg.merge_label, cfg.decide_label, *cfg.owner_action_labels} and not merge:
+    if not waits_on_owner(issue, cfg) and not labels & {cfg.decide_label, *cfg.owner_action_labels} and not merge:
         return None
     for t, body in sorted(said, key=lambda s: -s[0]):
         if reason := next((why for pattern, why in OWNER_REASONS if pattern.search(body)), None):

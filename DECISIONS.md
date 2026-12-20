@@ -173,14 +173,14 @@ say so and ask the owner first.
   was too large (the owner's comment on OWL-1, 2026-12-06: split over about 400 lines). OWL-1 brings Decide and the
   label `decide` for started work: a run's question, a `needs-decision` verdict and a round past the last go there.
   OWL-127 brings the section "Decision" for a new issue, in place of the `Question:` issue (agents/planner.md "The
-  issue", State). OWL-128 (2026-12-20) renames Escalated to Merge and the label `escalated` to `merge`: `linear.py setup` renames the
-  state in place, so its issues stay in it. OWL-238 (2026-12-20, the owner's call from OWL-234, which was canceled as too large) replaces
+  issue", State). OWL-128 (2026-12-20) renamed Escalated to Merge and the label `escalated` to `merge`. OWL-238 (2026-12-20, the owner's call from OWL-234, which was canceled as too large) replaced
   Merge by the state Owner action and the label `merge` by one label for each action of the owner (`owner-approval-needed`,
   `merge-needed`, `patch-needed`, `rerun-needed`, `review-start-needed`): a pull request with red gates once waited with `merge` and told the owner
-  to merge what no review had read. The change ships in three parts with no rename (part 1 adds the names and reads them, part 2 writes them,
-  part 3 removes the old names), so that no pull request must merge at a set moment and each part reverts alone (agents/README.md "The issue
-  states"). OWL-239 (2026-12-20) is part 2: every writer moves an issue to Owner action and puts the label of its row on the pull request, and
-  `[linear] merge` and `[github] merge_label` leave the orchestrator's config (`owlcode install` removes them). The rule:
+  to merge what no review had read. The change shipped in three parts with no rename, so that no pull request had to merge at a
+  set moment and each part could revert alone: OWL-238 added the names and read them, OWL-239 (2026-12-20) wrote them in every writer,
+  and OWL-240 removed the old state Merge, the old label `merge` and the config keys `[linear] merge` and `[github] merge_label` from the code and the documents
+  (the measure still counts the dwell of the old labels for a window that holds them). After OWL-240 the owner deletes the label `merge` in each repository and the state Merge in each team of the loop,
+  then runs `owlcode install` and `owlcode check`; `owlcode github-setup` lists a `merge` label that still exists. The rule:
   - One feature is one issue. Its open choice is a section "Decision" in that issue: the question, the options, what
     each costs and a recommendation. This reverses the rule of 2026-11-23 that put each choice in a second issue,
     `Question: ...`, that blocked the work issue: one feature became two issues, and its record was in two places.
@@ -194,11 +194,10 @@ say so and ask the owner first.
     request in Decide, the owner can also add the label `owner-approved`, which accepts it as it is. The owner checks
     the size and the priority at the same time, since the answer can change the size. A run that finds no answer to
     the section "Decision" stops before it makes a worktree and moves the issue back to Decide.
-  - Owner action (Merge before OWL-238) holds only an action on a pull request: an approve on a code owner's file, an approved workflow change, a
+  - Owner action holds only an action on a pull request: an approve on a code owner's file, an approved workflow change, a
     workflow patch to apply, auto-merge that GitHub refused, failed gates on an approved head that are not the
     branch's fault, and the owner's step before the merge (a check of a result that the run made, never a choice).
-    Escalated was renamed Merge (OWL-128). On GitHub the pull request carries the label of its state: `decide`, or, for Owner action, the label of its action (`merge` until OWL-239), in
-    place of `escalated`.
+    On GitHub the pull request carries the label of its state: `decide`, or, for Owner action, the label of its action.
   - Why: Escalated held both questions and merges, and the owner opened each pull request on GitHub to see which. Each
     state's name is a verb: it says what the owner does in that column. Rejected: a label `needs-decision` (it left the
     issue in Triage or Todo, where a quick move still started a run, and gave the owner no column to work through), and

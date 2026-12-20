@@ -252,9 +252,8 @@ def facts() -> int:
     return 0
 
 
-# The labels of the states that wait on the owner (DECISIONS.md "Two states wait on the owner"): a round takes them off. `merge` is
-# the old label of an action of the owner (until OWL-238 part 3); the five after it replace it.
-OWNER_LABELS = ("merge", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "decide")
+# The labels of the states that wait on the owner (DECISIONS.md "Two states wait on the owner"): a round takes them off.
+OWNER_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "decide")
 
 
 def label_off() -> int:

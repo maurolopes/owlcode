@@ -1204,7 +1204,7 @@ def test_no_start_for_a_draft_a_restart_or_an_issue_out_of_in_progress(tmp_path:
     runner, host, writes, clock = runner_of(tmp_path)
     clock.now = T0 + 3600
     issues = [issue("ABC-7", state="In Progress"), issue("ABC-8", state="In Progress", labels=("restart",)),
-              issue("ABC-9", state="Merge")]
+              issue("ABC-9", state="Owner action")]
     prs = [pr(7, "abc-7-x", draft=True, reviews=ASKED),  # a session took the round: its draft mark
            pr(8, "abc-8-y", reviews=ASKED), pr(9, "abc-9-z", reviews=ASKED)]
     assert runner.fix_round(issues, prs, dry=False) == []
@@ -1721,9 +1721,8 @@ def test_config_checks_the_session_host_and_the_numbers(tmp_path: Path) -> None:
             orch.load_config(config_with(tmp_path, **{line.split("=")[0]: line}))
     assert CFG.session_host == "herdr" and CFG.claim_grace_seconds == 120 and CFG.claim_wait_seconds == 300
     assert CFG.run_command == 'claude --profile {profile}{review_flag}{workers_flag} --permission-mode {permission} --model {model} --effort {effort} {prompt}' and CFG.skill_prompt == "/implement {key} start {token}"
-    assert CFG.merge == "Merge" and CFG.merge_label == "merge"
     assert CFG.owner_action == "Owner action" and CFG.owner_action_labels == (
-        "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"), "OWL-238: both names are read"
+        "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"), "OWL-238: the names that it reads"
 
 
 @pytest.mark.time_machine(datetime.fromisoformat("2026-11-02T11:00:00+00:00"))
@@ -1958,7 +1957,7 @@ def test_an_issue_in_escalated_holds_no_area_but_holds_its_related_links(tmp_pat
     """an issue in Merge waits for the owner, often overnight, so its Area's queue goes on; its pull request
     still touches the files of a related issue."""
     runner, _, _, _ = runner_of(tmp_path, max_runs=3)
-    issues = [issue("ABC-9", state="Merge", area="docs", related=("ABC-646",)), issue("ABC-635", area="docs"),
+    issues = [issue("ABC-9", state="Owner action", area="docs", related=("ABC-646",)), issue("ABC-635", area="docs"),
               issue("ABC-646", area="frontend"), issue("ABC-647", area="infra", related=("ABC-9",))]
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == [
         "would start ABC-635 (claude-sonnet-5-5, medium)", "ABC-646 waits: related to ABC-9, which waits for the owner",
@@ -1979,7 +1978,7 @@ def test_an_issue_this_process_started_holds_no_area_in_escalated_while_its_sess
     assert runner.start_round([issue("ABC-9", area="docs")], [], dry=False) == ["started ABC-9 (claude-sonnet-5-5, medium)"]
     clock.now += CFG.claim_grace_seconds + 1
     assert host.alive("s1")
-    issues = [issue("ABC-9", state="Merge", area="docs"), issue("ABC-635", area="docs")]
+    issues = [issue("ABC-9", state="Owner action", area="docs"), issue("ABC-635", area="docs")]
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, medium)"]
     # a run that asked the owner a choice moved its issue to Decide: the same
     assert runner.start_round([dict(issues[0], state="Decide"), issues[1]], [pr(9, "abc-9-y")], dry=True) == \
@@ -3191,7 +3190,7 @@ def test_the_plan_groups_the_waits_in_one_queue_per_area(tmp_path: Path) -> None
     issues = [issue("ABC-386", state="In Review", area="orchestrator"), issue("ABC-388", area="orchestrator"),
               issue("ABC-658", priority="low", area="orchestrator"), issue("ABC-602", size="XS", area="docs"),
               issue("ABC-636", area="docs"), issue("ABC-700", related=("ABC-602",), area="frontend"), issue("ABC-701"),
-              issue("ABC-9", state="Merge", area="infra"), issue("ABC-5", state="In Progress", area="backend")]
+              issue("ABC-9", state="Owner action", area="infra"), issue("ABC-5", state="In Progress", area="backend")]
     plan, events = plan_of(tmp_path, issues, [pr(386, "abc-386-x"), pr(9, "abc-9-y")], max_runs=3, busy=("ABC-5",))
     assert [(e.kind, e.key) for e in events] == [("would_start", "ABC-602")]
     assert (plan["building"], plan["max_runs"], plan["reviewing"], orch.your_count(plan)) == (1, 3, 1, 1)
@@ -3808,18 +3807,19 @@ def test_the_old_keys_of_the_state_escalated_and_of_merge_are_refused_and_the_ne
         with pytest.raises(orch.ConfigError, match=f"\\[{table}\\] {old} is retired: set {new_key} instead.*`owlcode install` removes the key"):
             orch.load_config(path)
     loaded = orch.load_config(tmp_path / "ok.toml") if (tmp_path / "ok.toml").write_text(EXAMPLE_TEXT) else None
-    assert loaded and loaded.owner_action == "Owner action" and loaded.merge == "Merge" and loaded.merge_label == "merge", \
-        "Merge and `merge` are no key of the file, but the orchestrator still reads them until part 3"
+    assert loaded and loaded.owner_action == "Owner action"
+    assert not hasattr(loaded, "merge") and not hasattr(loaded, "merge_label"), "OWL-240: the orchestrator reads neither Merge nor `merge`"
 
 
 def test_a_read_states_list_that_names_escalated_is_refused(tmp_path: Path) -> None:
     """OWL-232: `owlcode install` renames the member, and the loader refuses the old state's name and names the install as the fix."""
-    line = '"Approved", "Merge", "Owner action", "Decide"'
-    assert line in EXAMPLE_TEXT, "the example holds both states (OWL-238)"
+    line = '"Approved", "Owner action", "Decide"'
+    assert line in EXAMPLE_TEXT, "the example holds Owner action and no old name (OWL-240)"
     path = tmp_path / "read-states.toml"
-    path.write_text(EXAMPLE_TEXT.replace(line, '"Approved", "Escalated", "Owner action", "Decide"'))
-    with pytest.raises(orch.ConfigError, match=r"read_states names Escalated.*`owlcode install` renames it"):
-        orch.load_config(path)
+    for old in ("Escalated", "Merge"):
+        path.write_text(EXAMPLE_TEXT.replace(line, f'"Approved", "{old}", "Owner action", "Decide"'))
+        with pytest.raises(orch.ConfigError, match=rf"read_states names {old}.*`owlcode install` renames it"):
+            orch.load_config(path)
     path.write_text(EXAMPLE_TEXT.replace('read_states = ["Todo"', 'read_states = 5  # ["Todo"', 1))
     with pytest.raises(orch.ConfigError, match="must be a list of names"):
         orch.load_config(path)
@@ -4521,7 +4521,7 @@ def test_each_holder_carries_the_kind_that_the_view_marks(tmp_path: Path) -> Non
         "docs": [{"key": "ABC-2", "state": "starting", "kind": "building"}]}
 
 
-@pytest.mark.parametrize("state", ["Merge", "Owner action"])
+@pytest.mark.parametrize("state", ["Owner action"])
 def test_an_escalated_issue_holds_no_area_so_no_holder_is_marked_yours(tmp_path: Path, state: str) -> None:
     plan, _ = plan_of(tmp_path, [issue("ABC-4", state=state, area="infra")], [pr(4, "abc-4-x")], max_runs=3)
     assert [h for q in plan["areas"] for h in q["holders"]] == [] and plan["yours"] == [{"key": "ABC-4", "pr": 4, "reason": "not clear: read the issue"}]
@@ -5291,9 +5291,11 @@ def test_a_stale_pull_request_goes_back_to_a_normal_state() -> None:
     assert status(open_pr(draft=True, commit=40), busy={"ABC-7"}) == ("building", "")  # a session took it again
 
 
-def test_the_state_owner_action_and_each_of_the_five_labels_wait_on_the_owner_as_merge_does() -> None:
-    """OWL-238 part 1: the orchestrator reads Owner action and the five labels next to Merge and `merge`."""
-    assert orch.waits_on_owner(issue(state="Owner action"), CFG) and orch.waits_on_owner(issue(state="Merge"), CFG)
+def test_the_state_owner_action_and_each_of_the_five_labels_wait_on_the_owner() -> None:
+    """OWL-238, OWL-240: the orchestrator reads Owner action and the five labels, and no longer the old state Merge or the old label `merge`."""
+    assert orch.waits_on_owner(issue(state="Owner action"), CFG)
+    assert not orch.waits_on_owner(issue(state="Merge"), CFG)
+    assert status(open_pr(labels=("merge",)), "Approved")[0] != "waits on the owner", "the old label is no wait any more"
     assert not orch.waits_on_owner(issue(state="In Review"), CFG)
     assert status(open_pr(), "Owner action") == ("waits on the owner", "not clear: read the issue")
     for label in CFG.owner_action_labels:
@@ -5303,15 +5305,15 @@ def test_the_state_owner_action_and_each_of_the_five_labels_wait_on_the_owner_as
 
 
 def test_what_waits_on_the_owner_and_why() -> None:
-    assert status(open_pr(), "Merge") == ("waits on the owner", "not clear: read the issue")
-    assert status(open_pr(labels=("merge",)), "Approved") == ("waits on the owner", "not clear: read the issue")
-    # Decide waits on the owner as Merge does (DECISIONS.md "Two states wait on the owner"), by its state or its label
+    assert status(open_pr(), "Owner action") == ("waits on the owner", "not clear: read the issue")
+    assert status(open_pr(labels=("merge-needed",)), "Approved") == ("waits on the owner", "not clear: read the issue")
+    # Decide waits on the owner as Owner action does (DECISIONS.md "Two states wait on the owner"), by its state or its label
     assert status(open_pr(), "Decide") == ("waits on the owner", "not clear: read the issue")
     assert status(open_pr(labels=("decide",)), "In Progress") == ("waits on the owner", "not clear: read the issue")
     owned = "The reviewer approved PR #7. It changes files that only the owner merges (.github/CODEOWNERS, ...):"
-    assert status(open_pr(), "Merge", comments=((owned, ago(2)),)) == ("waits on the owner", "code owner's file: owner-approved or merge")
+    assert status(open_pr(), "Owner action", comments=((owned, ago(2)),)) == ("waits on the owner", "code owner's file: owner-approved or merge")
     refused = "The reviewer approved PR #7, but GitHub refused to turn on auto-merge 5 times."
-    assert status(open_pr(), "Merge", comments=((owned, ago(9)), (refused, ago(2)))) == ("waits on the owner", "auto-merge refused: rerun the job or merge")
+    assert status(open_pr(), "Owner action", comments=((owned, ago(9)), (refused, ago(2)))) == ("waits on the owner", "auto-merge refused: rerun the job or merge")
     merge = "Ready to merge. It changes a workflow file, which the app cannot merge: the owner merges it on GitHub."
     assert status(open_pr(comments=((merge, ago(2)),)), "Approved") == ("waits on the owner", "workflow change: merge it")
     assert status(open_pr(commit=1, comments=((merge, ago(2)),)), "Approved")[0] == "in review"  # a commit came after it
@@ -5324,16 +5326,16 @@ def test_what_waits_on_the_owner_and_why() -> None:
                          ("The gates passed on a rerun at abc1234, so the check verdict passes again with the same approve. Its guard "
                           "check did not pass for these files: mise.toml (yes: x).", "guard check not passed, green on a rerun: merge"),
                          (orch.ESCALATION + " (changes requested), and no session took it", "no session took the fix")):
-        assert status(open_pr(), "Merge", comments=((said, ago(2)),)) == ("waits on the owner", reason)
+        assert status(open_pr(), "Owner action", comments=((said, ago(2)),)) == ("waits on the owner", reason)
     blocked = "**Round 4 is not reviewed: three rounds is the maximum.** The issue waits for you in Decide."
     assert status(open_pr(comments=((blocked, ago(2)),)), "Decide") == ("waits on the owner", "blocked after the last round")
     # R1-1: an old reason from a wait that ended (before the fix's commit) gives way to the reviewer's needs-decision review
     asked = dict(open_pr(commit=10, comments=(("The gates failed on this approved head abc1234.", ago(30)),)),
                  reviews=[{"state": "CHANGES_REQUESTED", "submittedAt": ago(3), "body": "Needs decision: which limit holds?"}])
     old = ((orch.ESCALATION + " (changes requested), and no session took it", ago(20)), (blocked, ago(15)))
-    assert status(asked, "Merge", comments=old) == ("waits on the owner", "the reviewer's question: answer on the issue")
+    assert status(asked, "Owner action", comments=old) == ("waits on the owner", "the reviewer's question: answer on the issue")
     asked["reviews"] = []  # no artifact newer than the last commit: no reason from the ended waits
-    assert status(asked, "Merge", comments=old) == ("waits on the owner", "not clear: read the issue")
+    assert status(asked, "Owner action", comments=old) == ("waits on the owner", "not clear: read the issue")
 
 
 def test_a_conflict_sends_a_pull_request_that_waited_for_the_owners_merge_back_to_its_session() -> None:
@@ -5343,19 +5345,19 @@ def test_a_conflict_sends_a_pull_request_that_waited_for_the_owners_merge_back_t
     merge = "Ready to merge. It changes a workflow file, which the app cannot merge: the owner merges it on GitHub."
     found = open_pr(commit=5, comments=((merge, ago(4)), (CONFLICT, ago(2))))
     assert status(found) == ("needs a fix", "conflict with main")
-    assert orch.can_resume(issue("ABC-7", state="In Progress", labels=("merge",)), found, CFG) == "conflict with main", \
+    assert orch.can_resume(issue("ABC-7", state="In Progress", labels=("merge-needed",)), found, CFG) == "conflict with main", \
         "a label that a failed write left behind holds nothing back"
     # after the fix's push the conflict is older than the last commit: the pull request waits for the owner's merge again, as
     # the review's approve goes back to Merge
     fixed = open_pr(commit=5, comments=((merge, ago(4)), (CONFLICT, ago(6))))
-    assert status(fixed, "Merge") == ("waits on the owner", "workflow change: merge it")
+    assert status(fixed, "Owner action") == ("waits on the owner", "workflow change: merge it")
     # a conflict on a pull request that waited for the owner's merge because of a code owner's file other than a workflow
     assert status(open_pr(commit=5, comments=((CONFLICT, ago(2)),))) == ("needs a fix", "conflict with main")
 
 
 def test_the_plan_lists_the_pull_requests_and_what_waits_on_the_owner(tmp_path: Path) -> None:
-    issues = [issue("ABC-7", state="In Review", area="infra"), dict(issue("ABC-8", state="Merge"), comments=[]),
-              issue("ABC-9", state="Merge", area="infra"), issue("ABC-10", state="In Progress", area="docs")]
+    issues = [issue("ABC-7", state="In Review", area="infra"), dict(issue("ABC-8", state="Owner action"), comments=[]),
+              issue("ABC-9", state="Owner action", area="infra"), issue("ABC-10", state="In Progress", area="docs")]
     runner, host, _, _ = runner_of(tmp_path)
     host.spaces = [{"workspace_id": "w1", "label": "ABC-10 ·", "agent_status": "working"}]
     prs = [open_pr(7, commit=25), open_pr(9), open_pr(10, draft=True, commit=40)]
@@ -8320,7 +8322,7 @@ def owner_round(tmp_path: Path, notifier: orch.Notifier | None, issues: list[dic
 
 
 def escalated_issue() -> dict[str, Any]:
-    return dict(issue("ABC-9", state="Merge", area="docs"), url="https://linear.app/acme/issue/ABC-9", updated="2026-11-02T09:20:00Z")
+    return dict(issue("ABC-9", state="Owner action", area="docs"), url="https://linear.app/acme/issue/ABC-9", updated="2026-11-02T09:20:00Z")
 
 
 def test_an_item_that_enters_yours_sends_one_line_and_the_same_item_sends_no_second_line(tmp_path: Path) -> None:

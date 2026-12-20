@@ -193,7 +193,7 @@ def test_the_branch_update_never_updates_a_fork_s_pull_request() -> None:
     fork = pull(3) | {"isCrossRepository": True}
     assert update.choose(reply(fork)) == "", "a conflict on a fork's pull request is the fork's to fix"
     assert update.choose(reply(fork, pull(9))) == f"update 9 {9:040d}"
-    owner_fork = pull(4, auto=None, labels=("merge",)) | {"isCrossRepository": True}
+    owner_fork = pull(4, auto=None, labels=("merge-needed",)) | {"isCrossRepository": True}
     assert update.choose(reply(owner_fork)) == ""
 
 

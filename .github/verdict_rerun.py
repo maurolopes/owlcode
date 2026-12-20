@@ -61,14 +61,14 @@ MERGES_NOW = re.compile(r"is in (clean|unstable|has_hooks) status", re.IGNORECAS
 IMMEDIATE = {"CLEAN", "UNSTABLE", "HAS_HOOKS"}
 WORKFLOWS = ".github/workflows/"
 # The state of an action of the owner on a pull request, and the labels of the two actions that this script writes (OWL-239:
-# agents/README.md "The issue states"). ACTION_LABELS: each label of an action, and `merge`, the old one that part 3 of OWL-238 removes;
+# agents/README.md "The issue states"). ACTION_LABELS: each label of an action;
 # the owner's rerun answers the wait, so each of them goes off.
 OWNER_ACTION = "Owner action"
 APPROVAL_LABEL = "owner-approval-needed"
 RERUN_LABEL = "rerun-needed"
 MERGE_LABEL = "merge-needed"  # an approved workflow change: the owner merges it on GitHub
 WORKFLOW_WAIT = -1  # what `turn_on_auto_merge` returns when the pull request waits for the owner's merge of a workflow file: no failure
-ACTION_LABELS = ("merge", APPROVAL_LABEL, "merge-needed", "patch-needed", RERUN_LABEL, "review-start-needed")
+ACTION_LABELS = (APPROVAL_LABEL, "merge-needed", "patch-needed", RERUN_LABEL, "review-start-needed")
 
 
 def run(cmd: list[str], stdin: str | None = None, merge_err: bool = False) -> subprocess.CompletedProcess[str]:

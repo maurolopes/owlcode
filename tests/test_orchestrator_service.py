@@ -1610,18 +1610,25 @@ def test_the_old_names_of_the_state_merge_are_retired_and_the_example_adds_the_n
     assert "\nmerge =" not in new and "\nmerge_label =" not in new and tomllib.loads(new) == tomllib.loads(EXAMPLE.read_text())
 
 
-def test_the_install_renames_escalated_in_read_states_and_a_value_on_many_lines_stops(tmp_path: Path) -> None:
-    """OWL-232: a member of a list is renamed on the same yes; a list on many lines is refused, nothing written."""
+def test_the_install_renames_escalated_and_merge_in_read_states_and_a_value_on_many_lines_stops(tmp_path: Path) -> None:
+    """OWL-232, OWL-240: an old member of the list (Escalated, Merge) is renamed to Owner action on the same yes, or goes when Owner
+    action is there already; a list on many lines is refused, nothing written."""
     service_ = svc(tmp_path)
     text = service_.config.read_text()
     line = next(x for x in text.splitlines() if x.startswith("read_states ="))
-    assert '"Merge"' in line
-    old = line.replace('"Merge"', '"Escalated"')
-    service_.config.write_text(text.replace(line, old, 1))
-    said: list[str] = []
-    new, summary = installer.plan_config(service_, REAL_REPO, said.append)
-    assert line in new and "Escalated" not in new and summary == "change 1 retired key", summary
-    assert f"-{old}" in said[-1] and f"+{line}" in said[-1]
+    assert '"Owner action"' in line and '"Merge"' not in line
+    for name in ("Escalated", "Merge"):
+        old = line.replace('"Owner action", ', f'"{name}", ')  # the old name stands in the place of the new one
+        assert old != line
+        service_.config.write_text(text.replace(line, old, 1))
+        said: list[str] = []
+        new, summary = installer.plan_config(service_, REAL_REPO, said.append)
+        assert line in new and name not in new and summary == "change 1 retired key", (name, summary)
+        assert f"-{old}" in said[-1] and f"+{line}" in said[-1]
+    both = line.replace('"Owner action", ', '"Owner action", "Merge", ')  # both names: the old one goes, with its comma
+    service_.config.write_text(text.replace(line, both, 1))
+    new, summary = installer.plan_config(service_, REAL_REPO, lambda _: None)
+    assert line in new and "Merge" not in new and summary == "change 1 retired key", summary
     many = 'read_states = [\n  "Todo", "Escalated",\n]'
     service_.config.write_text(text.replace(line, many, 1))
     with pytest.raises(installer.Refused, match="a value on many lines"):

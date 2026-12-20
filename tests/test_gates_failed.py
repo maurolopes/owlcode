@@ -204,10 +204,10 @@ def test_a_merged_or_closed_pull_request_keeps_its_issue(monkeypatch, capsys):
 def test_a_failed_read_or_write_changes_nothing_else_and_the_next_run_tries_again(monkeypatch, capsys):
     """Without the comment nothing else changes (no label, no move), so the next run writes it. Comments that cannot be read
     leave the head for the next run too, so one head never gets two comments."""
-    tools = Tools(monkeypatch, [("issues/7/comments", 1, ""), graphql(pull(labels=("merge",)))])
+    tools = Tools(monkeypatch, [("issues/7/comments", 1, ""), graphql(pull(labels=("merge-needed",)))])
     assert gates.check(ENV) == 0
     assert not tools.of("pr comment") and not tools.of("linear") and "-X DELETE" not in " ".join(tools.calls)
-    tools = Tools(monkeypatch, [("pr comment", 1, ""), graphql(pull(labels=("merge",)))])
+    tools = Tools(monkeypatch, [("pr comment", 1, ""), graphql(pull(labels=("merge-needed",)))])
     assert gates.check(ENV) == 0
     assert not tools.of("linear") and "-X DELETE" not in " ".join(tools.calls)
     assert "::warning::PR #7: the comment on the gates failed" in capsys.readouterr().out
@@ -225,15 +225,15 @@ def test_each_label_of_an_action_of_the_owner_goes_off_as_merge_does(monkeypatch
 def test_the_label_escalated_goes_off_and_the_move_needs_a_key_and_a_linear_that_answers(monkeypatch, capsys):
     """A pull request that waited for the owner's merge (a code owner's file) waits on its session now, as for a conflict:
     the label goes off. The move needs the issue's key in the branch or the title, and the Linear key."""
-    tools = Tools(monkeypatch, [graphql(pull(labels=("merge", "workflow")))])
+    tools = Tools(monkeypatch, [graphql(pull(labels=("merge-needed", "workflow")))])
     gates.check(ENV)
-    assert "api -X DELETE repos/owner/repo/issues/7/labels/merge" in tools.calls
+    assert "api -X DELETE repos/owner/repo/issues/7/labels/merge-needed" in tools.calls
     tools = Tools(monkeypatch, [graphql(pull())])
     gates.check(ENV)
     assert not any("-X DELETE" in c for c in tools.calls), "no label, no call"
-    tools = Tools(monkeypatch, [("-X DELETE", 1, ""), graphql(pull(labels=("merge",)))])
+    tools = Tools(monkeypatch, [("-X DELETE", 1, ""), graphql(pull(labels=("merge-needed",)))])
     gates.check(ENV)
-    assert "::warning::PR #7: the label merge could not be removed: remove it by hand" in capsys.readouterr().out
+    assert "::warning::PR #7: the label merge-needed could not be removed: remove it by hand" in capsys.readouterr().out
     assert "linear state ABC-7 In Progress" in tools.calls, "a failed label only warns"
     tools = Tools(monkeypatch, [graphql(pull())])
     gates.check({**ENV, "LINEAR_API_KEY": ""})

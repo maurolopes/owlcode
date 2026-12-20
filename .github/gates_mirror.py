@@ -12,7 +12,7 @@
         (DECISIONS.md "Tooling"); the runner's python3 is 3.12.
 
 Why (OWL-176): GitHub starts the gates workflow on `labeled` for any label, since its filter has no label name, so each
-label (the Area label at the opening, `merge`, `decide`, `owner-approved`) started a full run of the gates on a paid
+label (the Area label at the opening, `merge-needed`, `decide`, `owner-approved`) started a full run of the gates on a paid
 runner. A run for a label other than `recheck` is not cheaper if it passes with no test result or with a skip: the newest
 check run of `python` is the one that GitHub reads, so a pass after a failed full run would show the red gate as green
 (OWL-164). So a label run runs each gate job on GitHub's runner and copies the result of the head's last full run: it

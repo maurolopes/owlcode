@@ -30,7 +30,7 @@ linear = load()
 ISSUE = {"id": "uuid-12", "identifier": "ABC-12", "title": "Hide stale postings", "description": "the text", "url": "https://linear.app/x/ABC-12",
          "state": {"name": "In Review", "type": "started"}, "team": {"id": "team-uuid", "key": "ABC"}, "labels": {"nodes": [{"name": "follow-up"}]}}
 STATES = [{"id": "s-triage", "name": "Triage", "type": "triage", "position": 0}, {"id": "s-todo", "name": "Todo", "type": "unstarted", "position": 1},
-          {"id": "s-progress", "name": "In Progress", "type": "started", "position": 2}, {"id": "s-nd", "name": "Merge", "type": "started", "position": 4},
+          {"id": "s-progress", "name": "In Progress", "type": "started", "position": 2}, {"id": "s-nd", "name": "Owner action", "type": "started", "position": 4},
           {"id": "s-approved", "name": "Approved", "type": "started", "position": 5},
           {"id": "s-decide", "name": "Decide", "type": "unstarted", "position": 1.5}]
 
@@ -46,8 +46,7 @@ BARE = {"id": "team-uuid", "key": "ABC", "triageEnabled": False,
                                           {"id": "a-main", "event": "start", "state": {"id": "s-done", "name": "Done"}, "targetBranch": {"id": "b-main"}}]}}
 # the same team after it: every state, every automation as wanted, the inbox on
 READY = {"id": "team-uuid", "key": "ABC", "triageEnabled": True,
-         "states": {"nodes": [*STATES, {"id": "s-review", "name": "In Review", "type": "started", "position": 3}, {"id": "s-done", "name": "Done", "type": "completed", "position": 6},
-                              {"id": "s-owner-action", "name": "Owner action", "type": "started", "position": 4.5}]},
+         "states": {"nodes": [*STATES, {"id": "s-review", "name": "In Review", "type": "started", "position": 3}, {"id": "s-done", "name": "Done", "type": "completed", "position": 6}]},
          "gitAutomationStates": {"nodes": [{"id": "a-draft", "event": "draft", "state": {"id": "s-progress", "name": "In Progress"}, "targetBranch": None},
                                            {"id": "a-start", "event": "start", "state": {"id": "s-review", "name": "In Review"}, "targetBranch": None},
                                            {"id": "a-merge", "event": "merge", "state": {"id": "s-done", "name": "Done"}, "targetBranch": None}]}}
@@ -266,8 +265,8 @@ def test_a_missing_issue_fails_loud(capsys):
 
 def test_state_moves_the_issue_to_the_named_state_of_its_team(capsys):
     fake = Fake()
-    assert linear.run(["state", "ABC-12", "merge"], post=fake) == 0
-    assert capsys.readouterr().out.strip() == "Merge"
+    assert linear.run(["state", "ABC-12", "owner action"], post=fake) == 0
+    assert capsys.readouterr().out.strip() == "Owner action"
     assert [c[0] for c in fake.calls] == ["Issue", "Team", "Move"]
     assert fake.calls[-1][1] == {"id": "uuid-12", "state": "s-nd"}, "the issue's uuid and the state's id, not names"
     assert linear.run(["state", "ABC-12", "Shipped"], post=Fake()) == 1
@@ -482,18 +481,18 @@ def test_link_links_nothing_when_a_key_is_wrong_and_names_a_link_that_failed(cap
 
 
 def test_escalated_lists_each_stay_with_its_exit(capsys):
-    """The stays in Merge or Decide, oldest first, whatever order the history comes in: `verdict.py answered` reads the owner's
+    """The stays in Owner action or Decide, oldest first, whatever order the history comes in: `verdict.py answered` reads the owner's
     answers from them. A stay that has not ended is left out; one whose entry the history does not reach starts
     at ""."""
     history = [
-        {"createdAt": "2026-10-23T18:00:00.000Z", "fromState": {"name": "Merge"}, "toState": {"name": "In Progress"}},
-        {"createdAt": "2026-10-20T10:00:00.000Z", "fromState": {"name": "Merge"}, "toState": {"name": "Todo"}},
-        {"createdAt": "2026-10-21T10:00:00.000Z", "fromState": {"name": "In Review"}, "toState": {"name": "Merge"}},
-        {"createdAt": "2026-10-22T10:00:00.000Z", "fromState": {"name": "Merge"}, "toState": {"name": "Canceled"}},
-        {"createdAt": "2026-10-23T10:00:00.000Z", "fromState": {"name": "Approved"}, "toState": {"name": "Merge"}},
+        {"createdAt": "2026-10-23T18:00:00.000Z", "fromState": {"name": "Owner action"}, "toState": {"name": "In Progress"}},
+        {"createdAt": "2026-10-20T10:00:00.000Z", "fromState": {"name": "Owner action"}, "toState": {"name": "Todo"}},
+        {"createdAt": "2026-10-21T10:00:00.000Z", "fromState": {"name": "In Review"}, "toState": {"name": "Owner action"}},
+        {"createdAt": "2026-10-22T10:00:00.000Z", "fromState": {"name": "Owner action"}, "toState": {"name": "Canceled"}},
+        {"createdAt": "2026-10-23T10:00:00.000Z", "fromState": {"name": "Approved"}, "toState": {"name": "Owner action"}},
         {"createdAt": "2026-10-24T10:00:00.000Z", "fromState": None, "toState": None},
-        {"createdAt": "2026-10-25T10:00:00.000Z", "fromState": {"name": "In Review"}, "toState": {"name": "Merge"}},
-        {"createdAt": "2026-10-26T10:00:00.000Z", "fromState": {"name": "Merge"}, "toState": {"name": "Decide"}},
+        {"createdAt": "2026-10-25T10:00:00.000Z", "fromState": {"name": "In Review"}, "toState": {"name": "Owner action"}},
+        {"createdAt": "2026-10-26T10:00:00.000Z", "fromState": {"name": "Owner action"}, "toState": {"name": "Decide"}},
         {"createdAt": "2026-10-27T10:00:00.000Z", "fromState": {"name": "Decide"}, "toState": {"name": "Backlog"}},
         {"createdAt": "2026-10-28T10:00:00.000Z", "fromState": {"name": "In Progress"}, "toState": {"name": "Decide"}},
         {"createdAt": "2026-10-29T10:00:00.000Z", "fromState": {"name": "Decide"}, "toState": {"name": "Todo"}},
@@ -505,7 +504,7 @@ def test_escalated_lists_each_stay_with_its_exit(capsys):
         {"entered": "2026-10-23T10:00:00.000Z", "left": "2026-10-23T18:00:00.000Z", "to": "In Progress"},
         {"entered": "2026-10-25T10:00:00.000Z", "left": "2026-10-27T10:00:00.000Z", "to": "Backlog"},
         {"entered": "2026-10-28T10:00:00.000Z", "left": "2026-10-29T10:00:00.000Z", "to": "Todo"},
-    ], "Decide waits on the owner too, and a move from Merge to Decide is part of one stay"
+    ], "Decide waits on the owner too, and a move from Owner action to Decide is part of one stay"
     assert linear.run(["escalated", "ABC-12"], post=Fake(history=[])) == 0
     assert json.loads(capsys.readouterr().out) == []
 
@@ -553,39 +552,6 @@ def test_setup_makes_the_states_labels_automations_and_inbox_the_loop_needs(caps
     assert [v["input"] for name, v in fake.calls if name == "TeamUpdate"] == [{"triageEnabled": True}]
 
 
-def old_team() -> dict[str, Any]:
-    """A team made before OWL-128: its state of the owner's action on a pull request is still named Escalated."""
-    states = [dict(s, name="Escalated") if s["id"] == "s-nd" else s for s in READY["states"]["nodes"] if s["name"] != "Owner action"]
-    return {**READY, "states": {"nodes": states}}
-
-
-def test_setup_renames_the_state_escalated_to_merge_in_place_and_after_approved(capsys):
-    """OWL-128: the issues in Escalated stay in the state, so setup renames it (no second state), and puts it after Approved."""
-    fake = Fake(team=old_team())
-    assert linear.run(["setup", "ABC"], post=fake) == 0
-    out = capsys.readouterr().out.splitlines()
-    assert "state Merge: renamed from Escalated" in out and "state Merge: new (started)" not in out
-    assert [v["input"]["name"] for name, v in fake.calls if name == "StateCreate"] == ["Owner action"], "no second Merge: Owner action only"
-    renamed = [v for name, v in fake.calls if name == "StateRename"]
-    assert renamed == [{"id": "s-nd", "input": {"name": "Merge", "position": 6.0}}], "after Approved (position 5)"
-    assert [v["input"]["position"] for name, v in fake.calls if name == "StateCreate"] == [6.5], "Owner action right after Merge"
-
-
-def test_setup_dry_run_lists_the_rename_and_sends_none(capsys):
-    fake = Fake(team=old_team())
-    assert linear.run(["setup", "ABC", "--dry-run"], post=fake) == 0
-    out = capsys.readouterr().out.splitlines()
-    assert out[0] == "Will change:" and "state Merge: renamed from Escalated" in out[:3] and "state Owner action: new (started)" in out
-    assert not any("Escalated: " in line and "renamed" not in line for line in out)
-    assert not any(line.endswith(": exists") for line in out), "what stays is only counted"
-    assert [name for name, _ in fake.calls] == ["Setup", "Labels"], "a dry run sends no mutation"
-    fresh = Fake()
-    assert linear.run(["setup", "ABC", "--dry-run"], post=fresh) == 0
-    out = capsys.readouterr().out
-    assert "state Decide: new (unstarted)" in out and "state Owner action: new (started)" in out and "Escalated" not in out \
-        and "state Merge" not in out, "a fresh team has Decide and Owner action only (OWL-238)"
-
-
 def test_setup_changes_nothing_on_a_ready_team_and_on_a_dry_run(capsys):
     done = [{"id": "l-1", "name": "follow-up", "team": {"key": "ABC"}}, {"id": "l-2", "name": "hands-off", "team": {"key": "ABC"}}, {"id": "l-3", "name": "restart", "team": None},
             {"id": "l-5", "name": "fast-lane", "team": {"key": "ABC"}},
@@ -596,15 +562,15 @@ def test_setup_changes_nothing_on_a_ready_team_and_on_a_dry_run(capsys):
     fake = Fake(team=READY, labels=done)
     assert linear.run(["setup", "ABC"], post=fake) == 0
     out = capsys.readouterr().out
-    assert "new" not in out and "->" not in out and "Changed:" not in out and out.startswith("No change: 30 items\n")
+    assert "new" not in out and "->" not in out and "Changed:" not in out and out.startswith("No change: 29 items\n")
     assert out.endswith("; triage on\n") and "exists" not in out.split("team ABC now")[0], "no unchanged line without --verbose"
     assert [name for name, _ in fake.calls] == ["Setup", "Labels", "Setup"], "reads only"
     fake = Fake(team=READY, labels=done)
     assert linear.run(["setup", "ABC", "--verbose"], post=fake) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "No change: 30 items" and "state Todo: exists" in out and "triage: on" in out and "label backend (in Area): exists" in out, \
+    assert out[0] == "No change: 29 items" and "state Todo: exists" in out and "triage: on" in out and "label backend (in Area): exists" in out, \
         "--verbose lists the items that stay"
-    assert sum(1 for line in out[1:] if "exists" in line or "unchanged" in line or line == "triage: on") == 30
+    assert sum(1 for line in out[1:] if "exists" in line or "unchanged" in line or line == "triage: on") == 29
     fake = Fake()
     assert linear.run(["setup", "ABC", "--dry-run"], post=fake) == 0
     out = capsys.readouterr().out
@@ -615,31 +581,33 @@ def test_setup_changes_nothing_on_a_ready_team_and_on_a_dry_run(capsys):
     assert linear.run(["setup", "NOPE"], post=Fake(team=None)) == 1 and "no team NOPE" in capsys.readouterr().err
 
 
-def test_setup_on_a_team_with_merge_lists_one_new_state_and_nothing_else(capsys):
-    """OWL-238 part 1: `setup` keeps Merge and makes Owner action, after Merge, with its description and Merge's type."""
+def test_setup_on_a_team_with_the_old_merge_state_leaves_it_and_makes_owner_action(capsys):
+    """OWL-240: `setup` no longer knows Merge: a team that still has it keeps it (the owner deletes it) and gets Owner action
+    after the last started state, with its description."""
     done = [{"id": "l-1", "name": "follow-up", "team": {"key": "ABC"}}, {"id": "l-2", "name": "hands-off", "team": {"key": "ABC"}}, {"id": "l-3", "name": "restart", "team": None},
             {"id": "l-5", "name": "fast-lane", "team": {"key": "ABC"}},
             {"id": "l-6", "name": "needs-judgment", "team": {"key": "ABC"}}, {"id": "l-7", "name": "intricate", "team": {"key": "ABC"}},
             {"id": "l-8", "name": "decided", "team": {"key": "ABC"}}, {"id": "l-9", "name": "overturned", "team": {"key": "ABC"}},
             {"id": "l-4", "name": "Area", "isGroup": True, "team": {"key": "ABC"}},
             *({"id": f"l-{a}", "name": a, "team": {"key": "ABC"}, "parent": {"name": "Area"}} for a in linear.AREAS)]
-    before = {**READY, "states": {"nodes": [s for s in READY["states"]["nodes"] if s["name"] != "Owner action"]}}
+    states = [dict(s, name="Merge") if s["id"] == "s-nd" else s for s in READY["states"]["nodes"]]
+    before = {**READY, "states": {"nodes": states}}
     fake = Fake(team=before, labels=done)
     assert linear.run(["setup", "ABC", "--dry-run"], post=fake) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[:2] == ["Will change:", "state Owner action: new (started)"] and out[2].startswith("No change: "), "one new state, nothing else"
-    assert [name for name, _ in fake.calls] == ["Setup", "Labels"], "a dry run sends no mutation"
+    assert not any("Merge" in line for line in out), "the old state is neither renamed nor listed"
     fake = Fake(team=before, labels=done)
     assert linear.run(["setup", "ABC"], post=fake) == 0
     made = [v["input"] for name, v in fake.calls if name == "StateCreate"]
-    assert [(m["name"], m["type"], m["position"]) for m in made] == [("Owner action", "started", 4.5)], "Merge is at 4: right after it"
+    assert [(m["name"], m["type"], m["position"]) for m in made] == [("Owner action", "started", 6.0)], "after the last started state (5)"
     assert made[0]["description"], "with its description"
     assert not [1 for name, _ in fake.calls if name in ("StateRename", "LabelCreate")]
 
 
 def test_the_states_that_wait_on_the_owner_hold_owner_action(capsys):
-    """OWL-238: a stay in Owner action is a stay that waits on the owner, as one in Merge or Decide (`linear.py escalated`)."""
-    assert linear.OWNER_STATES == ("Decide", "Merge", "Owner action")
+    """OWL-238: a stay in Owner action is a stay that waits on the owner, as one in Decide (`linear.py escalated`)."""
+    assert linear.OWNER_STATES == ("Decide", "Owner action")
     history = [
         {"createdAt": "2026-12-20T10:00:00.000Z", "fromState": {"name": "Approved"}, "toState": {"name": "Owner action"}},
         {"createdAt": "2026-12-20T12:00:00.000Z", "fromState": {"name": "Owner action"}, "toState": {"name": "Todo"}},
@@ -862,14 +830,14 @@ def test_list_reads_every_comment_label_and_relation_past_the_first_page(capsys)
 
 
 def test_list_takes_the_states_named_and_since_reads_when_each_entered_it(capsys):
-    fake = Fake(history=[{"createdAt": "2026-10-21T00:00:00Z", "toState": {"name": "Merge"}},
-                         {"createdAt": "2026-10-23T00:00:00Z", "toState": {"name": "Merge"}},
+    fake = Fake(history=[{"createdAt": "2026-10-21T00:00:00Z", "toState": {"name": "Owner action"}},
+                         {"createdAt": "2026-10-23T00:00:00Z", "toState": {"name": "Owner action"}},
                          {"createdAt": "2026-10-25T00:00:00Z", "toState": {"name": "Todo"}}])
-    fake.pages = [[listed("ABC-7", "Merge")]]
-    assert linear.run(["list", "ABC", "--state", "Merge", "--state", "Triage", "--since"], post=fake) == 0
+    fake.pages = [[listed("ABC-7", "Owner action")]]
+    assert linear.run(["list", "ABC", "--state", "Owner action", "--state", "Triage", "--since"], post=fake) == 0
     [issue] = json.loads(capsys.readouterr().out)
     assert issue["since"] == "2026-10-23T00:00:00Z", "the last move into the state it is in"
-    assert next(v for n, v in fake.calls if n == "Issues")["filter"]["state"] == {"name": {"in": ["Merge", "Triage"]}}
+    assert next(v for n, v in fake.calls if n == "Issues")["filter"]["state"] == {"name": {"in": ["Owner action", "Triage"]}}
     fake = Fake()
     fake.pages = [[listed("ABC-8", "Triage")]]
     assert linear.run(["list", "ABC", "--since"], post=fake) == 0

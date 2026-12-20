@@ -19,7 +19,7 @@ come from `gh`.
 Read steps 1 to 5 for each team of AGENTS.md "The teams": TEAM is the team, and REPO its repository (each `gh`
 command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in the environment`, which `linear:read` prints too) is one line in the report, and the other teams still show (agents/README.md "The teams").
 
-1. The open pull requests with the label `decide`, `merge` (the old label of an action of the owner, while it lives) or one of
+1. The open pull requests with the label `decide` or one of
    the five labels of an action: `owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`,
    `review-start-needed`: `gh pr list -R REPO --state open --label decide --limit 500 --json number,title,headRefName,url`,
    and the same with each other label (`gh pr list` reads 30 at most without `--limit`). For each one, read its reviews and comments (`gh pr view N -R REPO --json
@@ -30,7 +30,7 @@ command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in
    (`gh pr list -R REPO --state open --limit 500 --json number,title,headRefName,url,autoMergeRequest`, then each one's comments). Since OWL-239
    such a pull request carries `merge-needed` and is a row of step 1 already; one from before it has no label and its issue is in Approved, but it
    waits for the owner's merge too. Its wait counts from that comment.
-3. The issues in Decide, in Merge and in Owner action (`python3 .github/linear.py list TEAM --state Decide --state Merge
+3. The issues in Decide and in Owner action (`python3 .github/linear.py list TEAM --state Decide
    --state "Owner action" --since`: `--since` gives the time each one entered its state), each with its comments. An issue whose pull request is in step 1 or 2 is one row with it, not
    two.
 4. For the lines under the table: `python3 .github/linear.py list TEAM --state Triage --since` and `python3
@@ -57,9 +57,7 @@ owner"). The heading of a table is its action:
   an auto-merge that GitHub refused.
 - **Start the review** (the label `review-start-needed`): no review runs on the pull request, or a ready mark failed after a
   patch. The owner marks the pull request ready, or starts the review by hand.
-- **Merge** (the label `merge`, while it lives): the rest, each an action of the owner on a pull request or an issue: a
-  pull request with the old label, and an issue in Merge or in Owner action whose pull request has none of the labels
-  above. Part 3 of OWL-238 removes this table.
+- **Owner action** (no label): the rest, each an issue in Owner action whose pull request has none of the labels above.
 
 A table with no row is left out. In each table, one row per pull request or issue, the longest wait first:
 

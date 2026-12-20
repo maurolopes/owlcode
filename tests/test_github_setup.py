@@ -222,10 +222,20 @@ def test_the_labels_of_the_loop_are_made_set_and_then_left(monkeypatch, capsys) 
     assert code == 0 and not [1 for _, p, _ in fake.writes if "/labels" in p] and "labels: unchanged" in said, "a second run lists nothing"
 
 
+def test_a_label_merge_that_the_repository_still_has_is_listed_for_the_owner_to_delete(monkeypatch, capsys) -> None:
+    """OWL-240: the old label is no longer made or set; the script names it and deletes nothing, with --dry-run or without."""
+    have = [*right_labels(), {"name": "merge", "color": "eb5757", "description": "old"}]
+    for args in (("--dry-run",), ()):
+        fake, said, code = run(monkeypatch, capsys, {LABELS_PATH: have}, *args)
+        assert code == 0 and "label merge: no longer used: delete it by hand" in said and not [1 for m, _, _ in fake.writes if m == "DELETE"]
+    fake, said, code = run(monkeypatch, capsys, {LABELS_PATH: right_labels()})
+    assert "no longer used" not in said, "a repository with no such label hears nothing"
+
+
 def test_the_list_of_labels_holds_each_label_of_the_loop_once_within_githubs_limit() -> None:
     names = [n for n, _, _ in setup.LABELS]
     assert len(set(names)) == len(names) and names[:5] == ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"]
-    assert {"decide", "owner-approved", "apply-workflow-patch", "recheck", "merge"} <= set(names)
+    assert {"decide", "owner-approved", "apply-workflow-patch", "recheck"} <= set(names) and "merge" not in names
     assert all(len(t) <= setup.LABEL_TEXT_MAX and re.fullmatch(r"[0-9a-f]{6}", c) for _, c, t in [*setup.LABELS, *setup.area_labels({})])
     assert [n for n, _, _ in setup.area_labels({})] == ["backend", "frontend", "workflow", "infra", "orchestrator", "docs", "business"]
 
