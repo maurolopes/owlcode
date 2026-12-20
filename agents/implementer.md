@@ -8,7 +8,7 @@ here that names its heading in agents/implementer-cases.md ("cases" below): read
 
 1. Read the issue, its comments and its links (`python3 .github/linear.py list TEAM --key KEY`, with the key in the environment; in the
    owner's own account, through Linear's MCP server: agents/README.md "The record"). An issue in Todo is the owner's "implement": do not stop to
-   propose a plan. An issue that the owner or the decider answered (back in Todo from Decide or Escalated, or with the
+   propose a plan. An issue that the owner or the decider answered (back in Todo from Decide or Merge, or with the
    label `decided`): cases "After the owner's decision". An open "Decision": cases "An open Decision".
 2. Claim the issue. An issue in Todo of size L is more than one pull request: say so in a comment, leave it in Todo,
    and stop (the owner has the planner split it). An issue in Todo whose newest run line (the newest comment that starts
@@ -101,7 +101,7 @@ rest). A run follows a comment that starts with `Decider's answer` as it follows
 
 An action of the owner on a pull request that is no choice (a review that no ready mark started, failed gates on an
 approved head that are not the branch's fault, a label that the run cannot add, a workflow patch to apply) goes to
-Escalated with the label `escalated` instead: the same comment holds what the owner must do, and no options.
+Merge with the label `merge` instead: the same comment holds what the owner must do, and no options.
 
 A tool call that the harness refused (its own message that it blocked the call) is a question for the owner too: read
 cases "A refused tool call" first.

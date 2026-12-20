@@ -33,7 +33,7 @@ is CONFLICTING. GitHub computes `mergeable` lazily after main moves, so a read a
 with nothing to update, a queue pull request that reads UNKNOWN makes the choice `pending`, and the workflow reads the pull
 requests again after a wait, up to a fixed number of reads (a run 4 s after a merge once read UNKNOWN as no conflict,
 and the next run came only at the next merge, so a conflict waited with no sign). The oldest auto-merge goes first. After it, an approved pull request
-that waits for the owner's merge (the label `escalated`, no auto-merge, a `verdict` that passed or failed only to wait for the owner's label, since it changes a
+that waits for the owner's merge (the label `merge`, no auto-merge, a `verdict` that passed or failed only to wait for the owner's label, since it changes a
 code owner's file) is checked the same way, the oldest first. Last comes a ready pull request whose head has no check
 `verdict` at all (OWL-160; its gates never ran, so failed checks do not matter): GitHub runs no `pull_request` workflow for a pull request that conflicts with its base, so a
 ready mark that came after a conflict gets no gates and no review, and nothing else sends it back. It is picked in
@@ -166,7 +166,7 @@ def held(run: dict[str, Any]) -> bool:
 
 def approved(pull: dict[str, Any]) -> bool:
     """Whether the newest check `verdict` of the head passed, or failed only to wait for the owner's label (the review approved
-    it: such a head waits in Escalated and a conflict on it goes back to its session). GraphQL hides a private app's name (the reviewer app's check
+    it: such a head waits in Merge and a conflict on it goes back to its session). GraphQL hides a private app's name (the reviewer app's check
     reads `app: null`, measured 2026-10-28), so only GitHub Actions' checks are left out: a workflow job named `verdict`
     would write one, and the ruleset would not count it."""
     return any(name == "verdict" and slug != "github-actions" and (run.get("conclusion") == "SUCCESS" or held(run))
@@ -195,9 +195,9 @@ def labelled(pull: dict[str, Any], name: str) -> bool:
 
 
 def escalated(pull: dict[str, Any]) -> bool:
-    """Whether the pull request carries the label `escalated`: it waits for the owner's merge, so it has no
+    """Whether the pull request carries the label `merge`: it waits for the owner's merge, so it has no
     auto-merge. A conflict on it goes back to its session as on any other pull request."""
-    return labelled(pull, "escalated")
+    return labelled(pull, "merge")
 
 
 def unknown(pull: dict[str, Any]) -> bool:
@@ -216,7 +216,7 @@ def choose(reply: dict[str, Any], skip: Collection[int] = ()) -> str:
         return not p["isDraft"] and bool(p.get("headRef")) and checks(p) not in FAILED and approved(p) and p["number"] not in skip
 
     queue = [p for p in pulls if ready(p) and p.get("autoMergeRequest")]
-    # the owner's merges: the label `escalated` (a needs-decision or a round past the third carries `decide`, and has no
+    # the owner's merges: the label `merge` (a needs-decision or a round past the third carries `decide`, and has no
     # successful `verdict`)
     owners = [p for p in pulls if ready(p) and not p.get("autoMergeRequest") and escalated(p)]
     # a ready pull request whose conflict came before its review: GitHub runs no workflow for it, so it has no gates, no
@@ -320,8 +320,8 @@ def conflict(repo: str, pr: str, head: str, kind: Collection[str], env: Mapping[
     # a failure from here on only warns: the next pull request still gets its update
     if "escalated" in kind:
         # the orchestrator reads the label as a wait on the owner, and the pull request waits on its session now
-        if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/escalated").code:
-            say(f"::warning::PR #{pr}: the label escalated could not be removed: remove it by hand")
+        if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/merge").code:
+            say(f"::warning::PR #{pr}: the label merge could not be removed: remove it by hand")
     elif auto and gh("pr", "merge", pr, "-R", repo, "--disable-auto").code:
         say(f"::warning::PR #{pr}: auto-merge could not be turned off")
     move_to_in_progress(view(repo, pr, "headRefName"), view(repo, pr, "title"), env)

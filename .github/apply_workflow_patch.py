@@ -238,7 +238,7 @@ def conflict_text(applied: str, marked: bool, pr: str) -> str:
 def mark_ready(applied: str, env: Mapping[str, str]) -> str:
     """The text for the pull request after the push. A draft is marked ready, and the text says that the review starts only
     after a run of it exists (agents/implementer.md step 6): a mark a few seconds after a push can start no workflow, and
-    the review watchdog skips a pull request with the label `escalated`, so a missed review would wait with nobody told."""
+    the review watchdog skips a pull request with the label `merge`, so a missed review would wait with nobody told."""
     pr, repo, branch = env.get("PR", ""), env.get("GITHUB_REPOSITORY", ""), env.get("BRANCH", "")
     ask = f"The label applied the patch to {applied}. The pull request is not marked ready"
     view = gh("pr", "view", pr, "-R", repo, "--json", "isDraft", "--jq", ".isDraft")

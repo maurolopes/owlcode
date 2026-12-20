@@ -19,17 +19,17 @@ come from `gh`.
 Read steps 1 to 5 for each team of AGENTS.md "The teams": TEAM is the team, and REPO its repository (each `gh`
 command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in the environment`, which `linear:read` prints too) is one line in the report, and the other teams still show (agents/README.md "The teams").
 
-1. The open pull requests with the label `decide` or `escalated`: `gh pr list -R REPO --state open --label decide --limit
-   500 --json number,title,headRefName,url`, and the same with `--label escalated` (`gh pr list` reads 30 at most without
+1. The open pull requests with the label `decide` or `merge`: `gh pr list -R REPO --state open --label decide --limit
+   500 --json number,title,headRefName,url`, and the same with `--label merge` (`gh pr list` reads 30 at most without
    `--limit`). For each one, read its reviews and comments (`gh pr view N -R REPO --json
    reviews,comments,labels,statusCheckRollup`) and the time the label went on (`gh api
    "repos/REPO/issues/N/events?per_page=100" --paginate`: the newest `labeled` event for that label). The
    issue's key is in the branch's name.
 2. The open pull requests with no auto-merge whose newest comment starts "Ready to merge. It changes a workflow file"
    (`gh pr list -R REPO --state open --limit 500 --json number,title,headRefName,url,autoMergeRequest`, then each one's comments). They carry
-   no label `escalated` and their issue is in Approved, but they wait for the owner's merge. Their wait counts from that
+   no label `merge` and their issue is in Approved, but they wait for the owner's merge. Their wait counts from that
    comment.
-3. The issues in Decide and in Escalated (`python3 .github/linear.py list TEAM --state Decide --state Escalated
+3. The issues in Decide and in Merge (`python3 .github/linear.py list TEAM --state Decide --state Merge
    --since`: `--since` gives the time each one entered its state), each with its comments. An issue whose pull request is in step 1 or 2 is one row with it, not
    two.
 4. For the lines under the table: `python3 .github/linear.py list TEAM --state Triage --since` and `python3
@@ -47,7 +47,7 @@ owner"):
 
 - **Decide**: the issues in Decide and the pull requests with the label `decide`. Each row is a choice: the owner
   answers on the issue and moves it to Todo, Backlog or Canceled (or adds `owner-approved` to its pull request).
-- **Escalated**: the rest, each an action of the owner on a pull request or an issue.
+- **Merge**: the rest, each an action of the owner on a pull request or an issue.
 
 A table with no row is left out. In each table, one row per pull request or issue, the longest wait first:
 
@@ -56,8 +56,8 @@ A table with no row is left out. In each table, one row per pull request or issu
 
 - **Key** and **Pull request** as links (AGENTS.md "Links in a reply to the owner"); "none" when the issue has no pull
   request.
-- **Wait**: since the label `decide` or `escalated` went on, else since the "Ready to merge" comment, else since the
-  issue entered Decide or Escalated, in hours and minutes.
+- **Wait**: since the label `decide` or `merge` went on, else since the "Ready to merge" comment, else since the
+  issue entered Decide or Merge, in hours and minutes.
 - **Reason** and **Action**: the newest of the artifacts below decides the row. Quote the question in a few words when
   the reason is a question.
 
@@ -77,7 +77,7 @@ A table with no row is left out. In each table, one row per pull request or issu
 | The issue's section "Decision" (an issue in Decide with no pull request) | The question of the section | Answer on the issue with a line `The owner's call, DATE: ...`, then move it to Todo, Backlog or Canceled. An issue in Todo with no such line goes back to Decide and gets no run |
 | Nothing that fits | "not clear": name the newest comment | Read the pull request and the issue |
 
-An issue in Decide or Escalated whose pull request merged or closed is not a row: say under the table that its state is stale.
+An issue in Decide or Merge whose pull request merged or closed is not a row: say under the table that its state is stale.
 
 ## Under the rows
 
