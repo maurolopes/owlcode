@@ -87,13 +87,13 @@ class WaitNotice:
 
 
 def notify_sender(command: str, out: Callable[[str], None],
-                  run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run) -> Callable[[str], None]:
+                  run: Callable[..., subprocess.CompletedProcess[str]] | None = None) -> Callable[[str], None]:
     """A sender that runs `command` with the line on its standard input and `NOTIFY_ENV` only (no Linear key). A failure
     is one log line."""
     def send(line: str) -> None:
         env = {name: os.environ[name] for name in NOTIFY_ENV if name in os.environ}
         try:
-            code = run(shlex.split(command), input=line + "\n", capture_output=True, text=True, timeout=NOTIFY_SECONDS,
+            code = (run or subprocess.run)(shlex.split(command), input=line + "\n", capture_output=True, text=True, timeout=NOTIFY_SECONDS,
                        check=False, env=env).returncode
         except subprocess.TimeoutExpired:
             out(f"{stamp()} notify failed: timed out after {NOTIFY_SECONDS} s")

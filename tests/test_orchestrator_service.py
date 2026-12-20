@@ -2894,3 +2894,21 @@ def test_the_install_writes_the_notify_command_into_the_service_arguments(tmp_pa
     config.write_text('notify_command = "/Users/orch/bin/notify --quiet"\n' + EXAMPLE.read_text())
     args = plistlib.loads(installer.plist_for(installer.load_service(config)))["ProgramArguments"]
     assert args[args.index("--notify") + 1] == "/Users/orch/bin/notify --quiet" and args.index("--notify") < args.index("--")
+
+
+@pytest.mark.parametrize("notify,lines", [(["--notify", "/bin/notify"], ["halted: why\n"]), ([], [])])
+def test_main_sends_the_wait_notice_only_with_a_notify_option(monkeypatch: pytest.MonkeyPatch, notify: list[str], lines: list[str]) -> None:
+    sent: list[str] = []
+    codes = iter([1, 1, 0])
+
+    def fake(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "/bin/notify":
+            sent.append(kw["input"])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, next(codes))
+
+    monkeypatch.setattr(service.subprocess, "run", fake)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    monkeypatch.setattr(service, "execute", lambda cmd: None)
+    assert service.main(["--check", "/bin/check", "--why", "why", *notify, "--", "orchestrator"]) == 0
+    assert sent == lines
