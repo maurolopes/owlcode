@@ -2,7 +2,7 @@
 """The owner's label applies a workflow patch, for the workflow apply-workflow-patch.yml (agents/README.md "The guards").
 
     python3 .github/apply_workflow_patch.py ready RESULT
-        Runs after a push, with the implementer app's token in GH_TOKEN (not GitHub Actions' token: an event of that token
+        Runs after a push (or after a label whose patch was on the branch already), with the implementer app's token in GH_TOKEN (not GitHub Actions' token: an event of that token
         starts no workflow, so its ready mark would start no review). When the file RESULT.applied exists (the apply
         wrote it), marks the pull request PR of the repository GITHUB_REPOSITORY ready for review when it is a draft, and
         rewrites RESULT with what happened (the file RESULT.already, which the apply writes when the patch was on the branch
@@ -250,7 +250,7 @@ def conflict_text(applied: str, marked: bool, pr: str, lead: str = "") -> str:
 
 
 def mark_ready(applied: str, env: Mapping[str, str], already: bool = False) -> str:
-    """The text for the pull request after the push. A draft is marked ready, and the text says that the review starts only
+    """The text for the pull request after the push (or after a label whose patch was on the branch already). A draft is marked ready, and the text says that the review starts only
     after a run of it exists (agents/implementer.md step 6): a mark a few seconds after a push can start no workflow, and
     the review watchdog skips a pull request with the label `merge`, so a missed review would wait with nobody told."""
     pr, repo, branch = env.get("PR", ""), env.get("GITHUB_REPOSITORY", ""), env.get("BRANCH", "")
