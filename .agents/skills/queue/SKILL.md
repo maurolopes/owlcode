@@ -27,9 +27,9 @@ command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in
    "repos/REPO/issues/N/events?per_page=100" --paginate`: the newest `labeled` event for that label). The
    issue's key is in the branch's name.
 2. The open pull requests with no auto-merge whose newest comment starts "Ready to merge. It changes a workflow file"
-   (`gh pr list -R REPO --state open --limit 500 --json number,title,headRefName,url,autoMergeRequest`, then each one's comments). They carry
-   no label of an action and their issue is in Approved, but they wait for the owner's merge. Their wait counts from that
-   comment.
+   (`gh pr list -R REPO --state open --limit 500 --json number,title,headRefName,url,autoMergeRequest`, then each one's comments). Since OWL-239
+   such a pull request carries `merge-needed` and is a row of step 1 already; one from before it has no label and its issue is in Approved, but it
+   waits for the owner's merge too. Its wait counts from that comment.
 3. The issues in Decide, in Merge and in Owner action (`python3 .github/linear.py list TEAM --state Decide --state Merge
    --state "Owner action" --since`: `--since` gives the time each one entered its state), each with its comments. An issue whose pull request is in step 1 or 2 is one row with it, not
    two.
@@ -77,6 +77,7 @@ A table with no row is left out. In each table, one row per pull request or issu
 |---|---|---|
 | The issue's comment "The reviewer approved PR #N. It changes files that only the owner merges", and the head's check `verdict` failed with the title "Waits for the owner's label" | An approve on a code owner's file (the files listed in the comment) | Read the change, then add the label `owner-approved` on GitHub: the check passes and auto-merge goes on (or merge it there) |
 | The comment "Ready to merge. It changes a workflow file, which the app cannot merge" on the pull request (step 2) | An approved workflow change | Merge it on GitHub |
+| The issue's comment "This issue waits for a fix" (the orchestrator's escalation: no session took a fix) | A fix that no session took | Move the issue to Todo: the orchestrator then starts a session for it (the label is `review-start-needed`, the nearest of the five) |
 | The issue's comment "The reviewer approved PR #N. Its guard check did not pass for these files", and the head's check `verdict` failed with the title "Waits for the owner's label" | An approve on a guarded file whose guard check said `yes` or `unsure`, or gave no answer (each file with the reviewer's reason) | Read the change of those files, then add the label `owner-approved` on GitHub: the check passes and auto-merge goes on (or merge it there) |
 | The issue's comment "The gates passed on a rerun at ... changes a file of CODEOWNERS, so it gets no auto-merge", or "The gates passed on a rerun at ... Its guard check did not pass" (the workflow `verdict-rerun`) | An approve on a code owner's file, or on a guarded file whose guard check did not pass, its gates green after a rerun | Add the label `owner-approved` on GitHub, or merge it there |
 | The issue's comment "GitHub refused to turn on auto-merge" | Auto-merge refused 5 times, or once with an answer that a new try cannot fix (its last answer, quoted) | Rerun the failed job of the workflow and run that the comment names (the review workflow or `verdict-rerun`), or merge on GitHub |

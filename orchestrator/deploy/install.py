@@ -585,8 +585,10 @@ class Retired:
 RETIRED = (
     Retired("", "run_command", "the harness and the host build the start command"),
     Retired("github", "conflict_marker", "conflict_comment and conflict_author replace it"),
-    Retired("linear", "escalated", "merge replaces it: the state Escalated is now Merge"),
-    Retired("github", "escalated_label", "merge_label replaces it: the label escalated is now merge"),
+    Retired("linear", "escalated", "owner_action replaces it: the state Escalated is now Owner action"),
+    Retired("github", "escalated_label", "owner_action_labels replaces it: the label escalated is now one label for each action of the owner"),
+    Retired("linear", "merge", "owner_action replaces it: the state Merge is now Owner action (OWL-239)"),
+    Retired("github", "merge_label", "owner_action_labels replaces it: the label merge is now one label for each action of the owner (OWL-239)"),
     *(Retired("run_settings", cell, "the cells moved to the [profiles.NAME] tables") for cell in CELLS),
     Retired("profiles.ollama", "", "[profiles.pi-ollama] replaces it"),  # the new table comes from the example
     Retired("profiles.opencode-ollama", "", "OpenCode was dropped"),  # an older install holds both tables

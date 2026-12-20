@@ -54,7 +54,7 @@ model and the effort are the orchestrator's settings, never part of a rule.
   workflow `branch-update` only finds a conflict with main after each merge, one pull request at a time, and moves the
   issue to In Progress; no session merges main after an approve unless that conflict sends it back.
   A pull request that waits for the owner's merge (a code owner's file, or a guarded file whose guard check did not pass) is checked too, and a conflict on it goes back to
-  its session as for any approved pull request: one comment per head, the label `merge` off, and the issue to In
+  its session as for any approved pull request: one comment per head, its label of the owner's action off, and the issue to In
   Progress (the owner's call, 2026-11-23). The owner only merges.
 - **Three review rounds at most** (the owner's call, 2026-11-16: two before). Round 2 checks round 1's blocking
   and `fix_now` findings and the lines changed since. A `fix_now` finding still open in round 2 becomes a follow-up line,
@@ -72,14 +72,14 @@ model and the effort are the orchestrator's settings, never part of a rule.
   starts the workflows: GitHub merges when the ruleset lets the pull
   request through, and the issue goes to Done (the owner's call, 2026-10-25; DECISIONS.md "Delivery"). A pull request that
   changes a file of `.github/CODEOWNERS` gets the check `verdict` not passed on the reviewer's approve, and no
-  auto-merge: the job moves its issue to Merge with the files. The check `verdict` is the guard of these files, not a
+  auto-merge: the job moves its issue to Owner action with the files, and the label `owner-approval-needed` goes on. The check `verdict` is the guard of these files, not a
   code owner review of the ruleset, and the owner's label `owner-approved` alone merges the pull request: the check then
   passes for that head and auto-merge goes on, with no second step on GitHub (the owner's call, 2026-12-08). The owner can
   also merge it by hand. A pull request that changes a guarded file (`.github/guarded`, this
   section of this file, an owner's limit) gets the check and auto-merge on the approve only when the reviewer's guard check
-  says that the change weakens no guard; else it waits in Merge in the same way, with each file and the reviewer's
-  reason (the owner's call, 2026-12-06). Merge and Decide are the two states that wait on the owner
-  (DECISIONS.md "Two states wait on the owner"): Decide for a choice, Merge for an action on a pull request. While a pull
+  says that the change weakens no guard; else it waits in Owner action in the same way, with each file and the reviewer's
+  reason (the owner's call, 2026-12-06). Owner action and Decide are the two states that wait on the owner
+  (DECISIONS.md "Two states wait on the owner"): Decide for a choice, Owner action for an action on a pull request. While a pull
   request has no required checks (only when the `gates` workflow is disabled), the reviewer runs the gates on the
   branch merged with main, and "green" means that its verdict lists each required gate and each one passed (`agents/README.md`). No agent merges by hand, turns on auto-merge another way, or changes the repository's rules.
   No agent adds or removes the label `owner-approved`: the workflow cannot tell a session that holds the owner's login
@@ -97,7 +97,7 @@ model and the effort are the orchestrator's settings, never part of a rule.
   heading, which `.github/verdict.py` `section_owned` finds) merges on the reviewer's approve when its guard check passes
   (agents/reviewer.md "A guarded file"), and waits for the owner in the same way when it does not. The
   implementer's app cannot push a workflow change at all, on purpose: a run that needs a file under `.github/workflows/`
-  does the rest, writes that file's change as a patch in one comment on its pull request, moves its issue to Merge,
+  does the rest, writes that file's change as a patch in one comment on its pull request, moves its issue to Owner action with the label `patch-needed`,
   and then ends its turn; the owner's label `apply-workflow-patch` applies the patch and marks the pull request ready, and the review that this mark starts reaches a
   session through the orchestrator (agents/implementer-cases.md "A workflow patch", the owner's call, 2026-11-16). The
   workflow's prose (`agents/README.md`, `implementer.md`, `implementer-cases.md`, `planner.md`) and DECISIONS.md are in

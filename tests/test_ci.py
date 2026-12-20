@@ -625,8 +625,9 @@ def test_a_rerun_moves_the_issue_to_approved_before_auto_merge_and_escalates_whe
     run, calls = rerun_merge(tmp_path / "ok", [open_, code])
     assert run.returncode == 0, run.stdout + run.stderr
     assert issue_calls(calls)[0].startswith("linear comment ABC-9") and issue_calls(calls)[1:] == ["linear state ABC-9 Approved"]
-    assert calls.index("linear state ABC-9 Approved") < calls.index(MERGE) < calls.index(REMOVE_LABEL), \
-        "Approved first, then auto-merge, then the label goes off"
+    assert calls.index("linear state ABC-9 Approved") < calls.index(MERGE) < min(calls.index(c) for c in REMOVE_LABELS), \
+        "Approved first, then auto-merge, then each label of the owner's wait goes off"
+    assert all(c in calls for c in REMOVE_LABELS) and not any(c.endswith("labels[]=merge") for c in calls), "OWL-239: the old label is never written"
     # a merged pull request keeps Linear's Done: no move, no comment, but auto-merge is still asked for
     run, calls = rerun_merge(tmp_path / "merged", [("--json state --jq .state", "MERGED\n", 0), code])
     assert run.returncode == 0 and issue_calls(calls) == [] and MERGE in calls
@@ -634,23 +635,23 @@ def test_a_rerun_moves_the_issue_to_approved_before_auto_merge_and_escalates_whe
     run, calls = rerun_merge(tmp_path / "unread", [("--json state --jq .state", "", 1), code])
     assert run.returncode == 0 and issue_calls(calls)[-1] == "linear state ABC-9 Approved"
     # GitHub refuses on every try with "Base branch was modified": a pull request read before each new try, then the label,
-    # the move to Merge, and a failed step; the label does not go off
+    # the move to Owner action, and a failed step; the label does not go off
     modified = (MERGE, "GraphQL: Base branch was modified. Review and try the merge again.", 1)
     waits = [("--json state,autoMergeRequest", "no\n", 0)]
     run, calls = rerun_merge(tmp_path / "refused", [open_, code, modified, *waits])
     assert run.returncode == 1, run.stdout
     assert calls.count(MERGE) == 3 and calls.count("pr view 7 -R owner/repo --json state,autoMergeRequest --jq "
                                                     'if .state == "MERGED" or .autoMergeRequest != null then "yes" else "no" end') == 3
-    assert ADD_LABEL in calls and issue_calls(calls)[-1] == "linear state ABC-9 Merge" and REMOVE_LABEL not in calls
+    assert ADD_RERUN_LABEL in calls and issue_calls(calls)[-1] == "linear state ABC-9 Owner action" and REMOVE_LABEL not in calls
     assert "GitHub refused auto-merge after 3 tries (GraphQL: Base branch was modified" in run.stdout
     # a 5xx answer after GitHub did the work: the next read finds auto-merge on, and the step ends with success
     run, calls = rerun_merge(tmp_path / "done", [open_, code, ("--json state,autoMergeRequest", "yes\n", 0),
                                                  (MERGE, "HTTP 502: Bad Gateway", 1)])
     assert run.returncode == 0 and calls.count(MERGE) == 1 and REMOVE_LABEL in calls and "has auto-merge on" in run.stdout
-    # any other refusal is not tried again: after one try the label, the move to Merge and a failed step (OWL-109)
+    # any other refusal is not tried again: after one try the label, the move to Owner action and a failed step (OWL-109)
     run, calls = rerun_merge(tmp_path / "other", [open_, code, (MERGE, "GraphQL: Pull request is not mergeable", 1)])
-    assert run.returncode == 1 and calls.count(MERGE) == 1 and ADD_LABEL in calls and REMOVE_LABEL not in calls
-    assert issue_calls(calls)[-1] == "linear state ABC-9 Merge"
+    assert run.returncode == 1 and calls.count(MERGE) == 1 and ADD_RERUN_LABEL in calls and REMOVE_LABEL not in calls
+    assert issue_calls(calls)[-1] == "linear state ABC-9 Owner action"
     assert "GitHub refused auto-merge after 1 try (GraphQL: Pull request is not mergeable" in run.stdout
     # with no token of the implementer app the step warns and does nothing else
     run, calls = rerun_merge(tmp_path / "token", [open_, code], {"GH_TOKEN": ""})
@@ -667,12 +668,12 @@ def test_a_rerun_tries_auto_merge_again_when_github_could_merge_at_once(tmp_path
     refused, read = (MERGE, answer, 1, 1), ("--json state,autoMergeRequest", "no\n", 0)
     run, calls = rerun_merge(tmp_path / "again", [open_, code, refused, read])
     assert run.returncode == 0, run.stdout + run.stderr
-    assert calls.count(MERGE) == 2 and ADD_LABEL not in calls and REMOVE_LABEL in calls
+    assert calls.count(MERGE) == 2 and ADD_RERUN_LABEL not in calls and REMOVE_LABEL in calls
     assert issue_calls(calls)[-1] == "linear state ABC-9 Approved"
-    # every try refused with the same answer: 3 tries, then the label, the move to Merge and a failed step
+    # every try refused with the same answer: 3 tries, then the label, the move to Owner action and a failed step
     run, calls = rerun_merge(tmp_path / "always", [open_, code, (MERGE, answer, 1), read])
-    assert run.returncode == 1 and calls.count(MERGE) == 3 and ADD_LABEL in calls and REMOVE_LABEL not in calls
-    assert issue_calls(calls)[-1] == "linear state ABC-9 Merge"
+    assert run.returncode == 1 and calls.count(MERGE) == 3 and ADD_RERUN_LABEL in calls and REMOVE_LABEL not in calls
+    assert issue_calls(calls)[-1] == "linear state ABC-9 Owner action"
     assert "GitHub refused auto-merge after 3 tries" in run.stdout and answer in run.stdout
 
 
@@ -688,6 +689,11 @@ def test_a_rerun_checks_the_workflow_file_case_before_each_retry(tmp_path: Path)
     assert run.returncode == 0, run.stdout + run.stderr
     assert calls.count(MERGE) == 1 and COMMENT in calls and REMOVE_LABEL in calls
     assert calls.index(MERGE) < calls.index(COMMENT)
+    # OWL-239: the owner merges it on GitHub: the label merge-needed goes on after the labels of the earlier wait went off, and the issue
+    # goes to Owner action (after Approved)
+    assert calls.index(REMOVE_LABELS[-1]) < calls.index(ADD_MERGE_NEEDED), "the labels of the earlier wait go off first"
+    assert issue_calls(calls)[-1] == "linear state ABC-9 Owner action"
+    assert calls.index("linear state ABC-9 Approved") < calls.index("linear state ABC-9 Owner action")
 
 
 def test_a_rerun_lifts_the_code_owners_guard_only_for_the_owners_label_on_githubs_facts(tmp_path: Path):
@@ -704,7 +710,7 @@ def test_a_rerun_lifts_the_code_owners_guard_only_for_the_owners_label_on_github
         run, calls = rerun_merge(tmp_path / case, [open_, owned, events, ("--json autoMergeRequest", "true\n", 0)])
         assert run.returncode == 0, (case, run.stdout + run.stderr)
         assert MERGE not in calls and "pr merge 7 -R owner/repo --disable-auto" in calls and ADD_LABEL in calls, case
-        assert issue_calls(calls)[-1] == "linear state ABC-9 Merge", case
+        assert issue_calls(calls)[-1] == "linear state ABC-9 Owner action", case
         assert calls.index("pr merge 7 -R owner/repo --disable-auto") < calls.index(ADD_LABEL), "auto-merge goes off first"
     run, calls = rerun_merge(tmp_path / "lift", [open_, owned, label("maurolopes")])
     assert run.returncode == 0 and MERGE in calls and ADD_LABEL not in calls, run.stdout
@@ -733,7 +739,7 @@ def test_the_rerun_script_runs_only_its_two_commands(tmp_path: Path):
 def test_an_approve_turns_on_auto_merge_and_the_owners_files_are_escalated(tmp_path):
     """The owner's call, 2026-10-25 (DECISIONS.md "Delivery"): GitHub merges on the verdict, and only the job `report`, which
     runs main's code, turns auto-merge on, after the check `verdict` concluded success. A change to a code owner's file
-    moves the issue to Merge, the one state that waits on the owner."""
+    moves the issue to Owner action, the state of the owner's actions on a pull request."""
     report = yaml.safe_load(REVIEW.read_text())["jobs"]["report"]
     step, early = the_step("report", REPORT_MERGE), early_disable()
     assert holds(step["if"], "steps.check.outputs.conclusion == 'success'")
@@ -758,13 +764,13 @@ def test_an_approve_turns_on_auto_merge_and_the_owners_files_are_escalated(tmp_p
         "the command ends after the merge: the Linear part is for owned files only"
     # a code owner's file never gets auto-merge: the ruleset let three pull requests through on the reviewer app's
     # approve alone. An auto-merge from an earlier approve stays on after a push by an account with write access
-    # (GitHub's documentation), so it goes off before the issue goes to Merge (R1-1)
+    # (GitHub's documentation), so it goes off before the issue goes to Owner action (R1-1)
     run, calls = run_step(tmp_path / "owned", "report", REPORT_MERGE, [moved, *view], linear, more)
     assert run.returncode == 0 and MERGE not in calls, run.stdout + run.stderr
-    assert calls.index(files) < calls.index(disable) < calls.index(ADD_LABEL) < calls.index("linear state ABC-9 Merge")
-    assert calls.index("linear comment ABC-9 --body-file owner.md") < calls.index("linear state ABC-9 Merge")
+    assert calls.index(files) < calls.index(disable) < calls.index(ADD_LABEL) < calls.index("linear state ABC-9 Owner action")
+    assert calls.index("linear comment ABC-9 --body-file owner.md") < calls.index("linear state ABC-9 Owner action")
     assert "\n- .github/workflows/x.yml\n" in (tmp_path / "owned" / "work" / "owner.md").read_text(), "the name before the move"
-    # the move to Merge skips a merged pull request: Linear's Done arrived first once, and the move overwrote it
+    # the move to Owner action skips a merged pull request: Linear's Done arrived first once, and the move overwrote it
     run, calls = run_step(tmp_path / "merged", "report", REPORT_MERGE, [moved, ("--json state --jq .state", "MERGED\n", 0), *view],
                           linear, more)
     assert run.returncode == 0 and "merged already" in run.stdout
@@ -772,7 +778,7 @@ def test_an_approve_turns_on_auto_merge_and_the_owners_files_are_escalated(tmp_p
     # a pull request closed while the review ran keeps its issue, and still gets the label
     run, calls = run_step(tmp_path / "closed", "report", REPORT_MERGE, [moved, ("--json state --jq .state", "CLOSED\n", 0), *view],
                           linear, more)
-    assert run.returncode == 0 and ADD_LABEL in calls and "linear state ABC-9 Merge" not in calls
+    assert run.returncode == 0 and ADD_LABEL in calls and "linear state ABC-9 Owner action" not in calls
     assert "::notice::PR #7 is closed: ABC-9 stays as it is" in run.stdout
     # the step before the check turns off the earlier auto-merge of an owner's file, and nothing else
     run, calls = run_step(tmp_path / "early-owned", "report", EARLY, [moved, *view])
@@ -809,9 +815,14 @@ for n, (part, reply, code, *times) in enumerate(json.load(open(os.path.join(fake
         sys.stdout.write(reply)
         sys.exit(code)
 """
-ADD_LABEL = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=merge'
+ADD_LABEL = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=owner-approval-needed'  # an approve that waits for the owner's label
+ADD_MERGE_NEEDED = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=merge-needed'  # an approved workflow change
+ADD_RERUN_LABEL = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=rerun-needed'  # GitHub refused auto-merge
 ADD_DECIDE = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=decide'  # a needs-decision: the state Decide
 REMOVE_LABEL = "api -X DELETE repos/owner/repo/issues/7/labels/merge"
+# the rerun is the owner's answer: each label of an action of the owner goes off (OWL-239; `merge` is the old one, until part 3 of OWL-238)
+REMOVE_LABELS = tuple(f"api -X DELETE repos/owner/repo/issues/7/labels/{name}" for name in (
+    "merge", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"))
 
 
 def the_step(job: str, does: str, flow: Path = REVIEW) -> dict:
@@ -1308,7 +1319,7 @@ def test_a_needs_decision_adds_the_label_decide(tmp_path):
 
 
 def test_an_approve_of_the_owners_files_adds_the_label_escalated(tmp_path):
-    """The approved pull request changes a code owner's file: no auto-merge, the issue goes to Merge, and the pull request
+    """The approved pull request changes a code owner's file: no auto-merge, the issue goes to Owner action, and the pull request
     gets the label, with a Linear issue or without one. Auto-merge adds no label, and a merged pull request gets none."""
     name = REPORT_MERGE
     view = [("--json state", "OPEN\n", 0), ("--json autoMergeRequest", "false\n", 0), ("--json headRefName", "abc-185-x\n", 0),
@@ -1327,7 +1338,7 @@ def test_an_approve_of_the_owners_files_adds_the_label_escalated(tmp_path):
 
 def test_the_owners_label_turns_on_auto_merge_also_for_the_owners_files(tmp_path):
     """Two pull requests waited after the label: the owner's label owner-approved is also the owner's merge, so
-    auto-merge goes on for a code owner's file too, and the issue is not sent back to Merge. Only `start`'s output
+    auto-merge goes on for a code owner's file too, and the issue is not sent back to Owner action. Only `start`'s output
     `owner` lifts the guard: it is true only when main's verdict.py took the label as the repository owner's. The reviewer
     app's approve of such a file keeps that rule."""
     start = yaml.safe_load(REVIEW.read_text())["jobs"]["start"]
@@ -1342,7 +1353,7 @@ def test_the_owners_label_turns_on_auto_merge_also_for_the_owners_files(tmp_path
     labeled = {"OWNER_APPROVED": "true", "HEAD": "a" * 40}
     run, calls = run_step(tmp_path / "label", "report", name, [owned, *view], more=labeled)
     assert run.returncode == 0 and MERGE in calls, run.stdout + run.stderr
-    assert ADD_LABEL not in calls and not any("--disable-auto" in c for c in calls), "no Merge: GitHub merges it"
+    assert ADD_LABEL not in calls and not any("--disable-auto" in c for c in calls), "no Owner action: GitHub merges it"
     assert "owner-approved" in run.stdout and ".github/workflows/x.yml" in run.stdout
     run, calls = run_step(tmp_path / "early", "report", early, [owned, *view], more=labeled)
     assert run.returncode == 0 and not any("--disable-auto" in c for c in calls), "the step before the check leaves it on"
@@ -1396,7 +1407,7 @@ def test_auto_merge_tries_again_when_the_base_branch_was_modified(tmp_path):
     """A report failed at the auto-merge, since another pull request merged in the same seconds, and
     branch-update queues only a pull request with auto-merge on, so the approved pull request waited with no sign. The step
     tries again on that answer (and on a 5xx, the next test); when every try fails, the label merge and
-    the issue to Merge with a comment. Any other refusal escalates at once (OWL-104)."""
+    the issue to Owner action with a comment. Any other refusal escalates at once (OWL-104)."""
     name = REPORT_MERGE
     step = the_step("report", name)
     assert int(step["env"]["TRIES"]) > 1 and int(step["env"]["WAIT"]) > 0
@@ -1407,24 +1418,24 @@ def test_auto_merge_tries_again_when_the_base_branch_was_modified(tmp_path):
     # refused twice, then turned on: no label, no Linear call
     run, calls = run_step(tmp_path / "later", "report", name, [code, (MERGE, MODIFIED, 1, 2), *view], files, fast)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert calls.count(MERGE) == 3 and ADD_LABEL not in calls and not any(c.startswith("linear ") for c in calls)
-    # refused on every try: the label, a comment and the move to Merge, and the step fails
+    assert calls.count(MERGE) == 3 and ADD_RERUN_LABEL not in calls and not any(c.startswith("linear ") for c in calls)
+    # refused on every try: the label, a comment and the move to Owner action, and the step fails
     run, calls = run_step(tmp_path / "never", "report", name, [code, (MERGE, MODIFIED, 1), *view], files, fast)
     assert run.returncode == 1 and "::error::" in run.stdout
-    assert calls.count(MERGE) == 3 and calls.index(ADD_LABEL) > max(i for i, c in enumerate(calls) if c == MERGE)
+    assert calls.count(MERGE) == 3 and calls.index(ADD_RERUN_LABEL) > max(i for i, c in enumerate(calls) if c == MERGE)
     linear = [c for c in calls if c.startswith("linear ")]
-    assert linear == ["linear key-from abc-283-x A title", "linear comment ABC-9 --body-file retry.md", "linear state ABC-9 Merge"]
+    assert linear == ["linear key-from abc-283-x A title", "linear comment ABC-9 --body-file retry.md", "linear state ABC-9 Owner action"]
     assert "Base branch was modified" in (tmp_path / "never" / "work" / "retry.md").read_text()
     # with no Linear key the label is the sign
     run, calls = run_step(tmp_path / "nokey", "report", name, [code, (MERGE, MODIFIED, 1), *view], files,
                           {"TRIES": "2", "WAIT": "0"})
-    assert run.returncode == 1 and ADD_LABEL in calls and "::notice::" in run.stdout
+    assert run.returncode == 1 and ADD_RERUN_LABEL in calls and "::notice::" in run.stdout
     assert [c for c in calls if c.startswith("linear ")] == ["linear key-from abc-283-x A title"]
     # any other refusal is not tried again, and escalates at once (OWL-104: it once failed with no sign)
     run, calls = run_step(tmp_path / "other", "report", name, [code, (MERGE, "GraphQL: Pull request is not mergeable\n", 1), *view],
                           files, fast)
-    assert run.returncode == 1 and calls.count(MERGE) == 1 and ADD_LABEL in calls
-    assert [c for c in calls if c.startswith("linear ")][-1] == "linear state ABC-9 Merge"
+    assert run.returncode == 1 and calls.count(MERGE) == 1 and ADD_RERUN_LABEL in calls
+    assert [c for c in calls if c.startswith("linear ")][-1] == "linear state ABC-9 Owner action"
 
 
 UNAVAILABLE = ('non-200 OK status code: 503 Service Unavailable body: "{\\"message\\": \\"No server is currently available to '
@@ -1445,20 +1456,20 @@ def test_auto_merge_tries_again_on_a_5xx_and_ends_when_github_did_the_work(tmp_p
     run, calls = run_step(tmp_path / "on", "report", name, [code, (MERGE, UNAVAILABLE, 1), (AUTO_ON, "yes\n", 0), *view],
                           files, fast)
     assert run.returncode == 0 and "::notice::" in run.stdout, run.stdout + run.stderr
-    assert calls.count(MERGE) == 1 and ADD_LABEL not in calls
+    assert calls.count(MERGE) == 1 and ADD_RERUN_LABEL not in calls
     # a 503 and a 502 with nothing done, then turned on
     bad_gateway = "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n"
     run, calls = run_step(tmp_path / "later", "report", name,
                           [code, (MERGE, UNAVAILABLE, 1, 1), (MERGE, bad_gateway, 1, 1), (AUTO_ON, "no\n", 0), *view], files, fast)
     assert run.returncode == 0 and calls.count(MERGE) == 3, run.stdout + run.stderr
-    assert sum(AUTO_ON in c for c in calls) == 2 and ADD_LABEL not in calls
-    # 503 on every try: the label, a comment with GitHub's own words and the move to Merge, and the step fails
+    assert sum(AUTO_ON in c for c in calls) == 2 and ADD_RERUN_LABEL not in calls
+    # 503 on every try: the label, a comment with GitHub's own words and the move to Owner action, and the step fails
     run, calls = run_step(tmp_path / "never", "report", name, [code, (MERGE, UNAVAILABLE, 1), (AUTO_ON, "no\n", 0), *view],
                           files, fast)
     assert run.returncode == 1 and "::error::" in run.stdout and "503 Service Unavailable" in run.stdout
-    assert calls.count(MERGE) == 3 and ADD_LABEL in calls
+    assert calls.count(MERGE) == 3 and ADD_RERUN_LABEL in calls
     assert [c for c in calls if c.startswith("linear ")][1:] == ["linear comment ABC-9 --body-file retry.md",
-                                                                 "linear state ABC-9 Merge"]
+                                                                 "linear state ABC-9 Owner action"]
     assert "503 Service Unavailable" in (tmp_path / "never" / "work" / "retry.md").read_text()
     # a view that fails is no proof of a merge: the step tries again
     run, calls = run_step(tmp_path / "unread", "report", name, [code, (MERGE, UNAVAILABLE, 1, 1), (AUTO_ON, "", 1), *view],
@@ -1766,7 +1777,7 @@ if sys.argv[1] == "key-from":
 
 def test_the_owners_approve_moves_the_issue_to_approved(tmp_path):
     """The reviewer moves the issue to Approved after its own approve; after the owner's label the report does, before the
-    auto-merge step, which moves it on to Merge for a code owner's file. Without a key or an issue it moves nothing,
+    auto-merge step, which moves it on to Owner action for a code owner's file. Without a key or an issue it moves nothing,
     and a Linear failure only warns."""
     name = OWNER_MOVES
     step = the_step("report", name)
@@ -1840,8 +1851,8 @@ def test_every_move_from_a_review_reads_the_pull_requests_state_first():
             reads = [c.lineno for c in calls if c.func.id == "ended"]
             assert reads and min(reads) < min(moves), (function.name, "each move reads the state first")
             movers.append(function.name)
-    assert movers == ["owner_approved", "auto_merge", "owners_merge"], \
-        "the owner's Approved, auto-merge refused, the owner's files (the failed gates are gates_failed.py's: it reads the state first)"
+    assert movers == ["owner_approved", "workflow_file_waits", "auto_merge", "owners_merge"], \
+        "the owner's Approved, a workflow file that the owner merges, auto-merge refused, the owner's files (the failed gates are gates_failed.py's: it reads the state first)"
     def state_moves(node: ast.AST) -> int:
         return sum(1 for c in ast.walk(node) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "script"
                    and [a.value for a in c.args[:2] if isinstance(a, ast.Constant)] == ["linear.py", "state"])
@@ -1960,6 +1971,7 @@ def test_a_pull_request_that_merges_at_once_with_a_workflow_file_gets_a_comment_
     comment instead, read from the files the step has read already, and the step succeeds."""
     run, calls = _merge_case(tmp_path, job, files_kind, state)
     assert run.returncode == 0 and COMMENT in calls and MERGE not in calls, (job, state, run.stdout + run.stderr)
+    assert ADD_MERGE_NEEDED in calls, "OWL-239: an approved workflow change waits for the owner's merge, with its label"
     assert not any("--json files" in c for c in calls), "the files come from files.txt"
     if job == "rerun":
         assert REMOVE_LABEL in calls, "the step ends as after an auto-merge: the label merge goes off"
@@ -2001,7 +2013,7 @@ GUARDED_LIST = "/.workflow/ guarded\n"  # as this repository's list guards .work
 
 def test_a_rerun_merges_a_guarded_file_only_on_its_guard_check(tmp_path: Path):
     """OWL-124: the rerun takes the same decision as `report` (main's verdict.py `merges`) from the reviewer's last verdict:
-    `weakens: no` turns on auto-merge, `unsure` waits in Merge with the file and the reviewer's reason."""
+    `weakens: no` turns on auto-merge, `unsure` waits in Owner action with the file and the reviewer's reason."""
     files = ("pulls/7/files", json.dumps({"filename": ".workflow/start.py", "status": "modified", "patch": "+a"}) + "\n", 0)
     open_ = ("--json state --jq .state", "OPEN\n", 0)
 
@@ -2016,7 +2028,7 @@ def test_a_rerun_merges_a_guarded_file_only_on_its_guard_check(tmp_path: Path):
     assert run.returncode == 0 and MERGE in calls and ADD_LABEL not in calls, run.stdout + run.stderr
     run, calls = rerun_merge(tmp_path / "unsure", [open_, files, reviews("unsure"), ("issues/7/events", "", 0)], files=listed)
     assert run.returncode == 0 and MERGE not in calls and ADD_LABEL in calls, run.stdout + run.stderr
-    assert issue_calls(calls)[-1] == "linear state ABC-9 Merge"
+    assert issue_calls(calls)[-1] == "linear state ABC-9 Owner action"
     run, calls = rerun_merge(tmp_path / "unread", [open_, files, ("pulls/7/reviews", "", 1)], files=listed)
     assert run.returncode != 0 and MERGE not in calls, "a failed read of the reviews merges nothing"
     # an owner's file and a guarded file that waits: one comment with the owner's files, then the guard check's words

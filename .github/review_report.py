@@ -11,7 +11,7 @@
         the gates are required checks of their own, and gates_failed.py sends a failed head back (OWL-30). An approve of a
         pull request that changes a code owner's file, or a guarded file whose guard check did not pass, gets a failed check
         until the owner's label stands for the head: `verdict` is the guard of these files (OWL-168), and the same command
-        then turns auto-merge off, adds the label `merge` and moves the issue to Merge, as `merge` does for an approve
+        then turns auto-merge off, adds the label `owner-approval-needed` and moves the issue to Owner action, as `merge` does for an approve
     python3 .github/review_report.py pushed
         a real commit pushed while the review ran: the reviewer app's comment, then a new review of main's workflow
     python3 .github/review_report.py escalated
@@ -56,6 +56,12 @@ WORKFLOW_FILE = re.compile(r'(^|"(previous_)?filename": *")\.github/workflows/',
 RETRY = re.compile(r"Base branch was modified|is in (clean|unstable|has_hooks) status|status code: 50[234]|HTTP 50[234]", re.IGNORECASE)
 FENCED = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 FOLLOW_UP_LABEL = "follow-up"
+# The state of an action of the owner on a pull request, and the labels of the two actions that this script writes (OWL-239; agents/README.md
+# "The issue states"): the owner's read of a file that only the owner merges, and the rerun of a job after GitHub refused auto-merge
+OWNER_ACTION = "Owner action"
+APPROVAL_LABEL = "owner-approval-needed"
+RERUN_LABEL = "rerun-needed"
+MERGE_LABEL = "merge-needed"  # an approved workflow change: the owner merges it on GitHub
 HELD_TITLE = "Waits for the owner's label"  # the title of the failed check `verdict` of an approve that waits (branch_update.py and gates_failed.py read it)
 FOLLOW_UP_MAX = 5  # the schema's cap of `follow_up: true` findings in one verdict
 MERGES_AT_ONCE = ("CLEAN", "UNSTABLE", "HAS_HOOKS")  # the states in which gh merges at once
@@ -111,10 +117,6 @@ def add_label(name: str) -> None:
     done = gh("api", "-X", "POST", f"repos/{env('GITHUB_REPOSITORY')}/issues/{env('PR')}/labels", "-f", f"labels[]={name}")
     if done.returncode != 0:
         say(f"::warning::the label {name} could not be added to the pull request: add it by hand")
-
-
-def add_escalated_label() -> None:
-    add_label("merge")
 
 
 def auto_merge_on() -> str:
@@ -216,7 +218,7 @@ def check() -> int:
     output(conclusion=str(body["conclusion"]))
     update = {k: v for k, v in body.items() if k != "head_sha"}  # an update takes no head_sha: the run keeps its commit
     must(gh("api", "-X", "PATCH", f"repos/{repo}/check-runs/{env('CHECK')}", "--input", "-", stdin=json.dumps(update)))
-    if held:  # the failed check is written: now the pull request waits in Merge, as an approve did before OWL-168
+    if held:  # the failed check is written: now the pull request waits in Owner action, as an approve did before OWL-168
         owners_merge(data["owned"], data["text"])
     # a push while the review ran: its carry run read the verdicts before this one, so the carry runs again here
     now = view("headRefOid")
@@ -438,20 +440,25 @@ def lifted() -> bool:
 
 def workflow_file_waits(pr: str, repo: str, token: str) -> bool:
     """A clean pull request that changes a workflow file: gh would merge it at once as the app, which GitHub refuses. It gets
-    a comment and no merge. Each try asks this first, so a retry never makes the app merge a workflow file."""
+    a comment, the label `merge-needed` and its issue in Owner action, and no merge. Each try asks this first, so a retry never
+    makes the app merge a workflow file."""
     if not WORKFLOW_FILE.search(Path("files.txt").read_text()) or view("mergeStateStatus", "") not in MERGES_AT_ONCE:
         return False
     say(must(gh("pr", "comment", pr, "-R", repo, "--body",
                 "Ready to merge. It changes a workflow file, which the app cannot merge: the owner merges it on GitHub.",
                 token=token)).rstrip("\n"))
+    add_label(MERGE_LABEL)
+    key = issue_key(view("headRefName", ""), view("title", ""))
+    if key and env("LINEAR_API_KEY") and not ended(view("state", ""), key):
+        linear_move(key, OWNER_ACTION)
     return True
 
 
 def auto_merge(tries: int, wait: float, sleep: Callable[[float], None] = time.sleep) -> int:
     """Auto-merge with the implementer app's token (MERGER), else GitHub Actions' token. GitHub's "Base branch was
     modified", "is in clean (unstable, has_hooks) status" and a 5xx are tried again; after a retried refusal a merge or an
-    auto-merge that is on ends it. Any other refusal, and the last failed try: the label merge and the issue to Merge
-    with GitHub's last answer, and the step fails."""
+    auto-merge that is on ends it. Any other refusal, and the last failed try: the label rerun-needed and the issue to
+    Owner action with GitHub's last answer, and the step fails."""
     pr, repo, token = env("PR"), env("GITHUB_REPOSITORY"), env("MERGER") or env("GH_TOKEN")
     if not env("MERGER"):
         say("::warning::no implementer app token: the merge will start no workflow")
@@ -478,7 +485,7 @@ def auto_merge(tries: int, wait: float, sleep: Callable[[float], None] = time.sl
         reason = answer.split("\n")[-1][:200]
         count = f"{attempt} {'try' if attempt == 1 else 'tries'}"
         say(f"::error::GitHub refused auto-merge after {count} ({reason}): the pull request waits on the owner")
-        add_escalated_label()
+        add_label(RERUN_LABEL)
         key = issue_key(view("headRefName", ""), view("title", ""))
         if ended(view("state", ""), key):
             pass  # a merged or closed pull request moves no issue
@@ -490,9 +497,9 @@ def auto_merge(tries: int, wait: float, sleep: Callable[[float], None] = time.sl
                     "is not tried again). Without auto-merge, nothing updates or merges the pull "
                     f"request. Run the failed job of the review workflow again (run {env('GITHUB_RUN_ID') or '?'}), turn "
                     "on auto-merge on GitHub, or merge the pull request on GitHub: the issue then goes to Done.\n")
-            linear_move(key, "Merge", text, "retry.md")
+            linear_move(key, OWNER_ACTION, text, "retry.md")
         else:
-            say("::notice::no Linear issue or no Linear key: the label merge is the only sign")
+            say(f"::notice::no Linear issue or no Linear key: the label {RERUN_LABEL} is the only sign")
         return 1
 
 
@@ -516,20 +523,20 @@ def wait_text(pr: str, owned: list[str], waits: str) -> str:
 
 def owners_merge(owned: list[str], waits: str = "") -> int:
     """A code owner's file, or a guarded file whose guard check did not pass, without the owner's label: no auto-merge (an
-    earlier one goes off), the label merge, and the issue to Merge with the files. A merged pull request keeps
-    Linear's Done."""
+    earlier one goes off), the label owner-approval-needed, and the issue to Owner action with the files. A merged pull
+    request keeps Linear's Done."""
     state = view("state")
     if state == "MERGED":
         say("::notice::the pull request changes a code owner's file and merged already: the issue keeps Linear's Done")
         return 0
     if auto_merge_on() == "true":
         disable_auto_merge()
-    add_escalated_label()  # the pull request waits on the owner, also without a Linear issue
+    add_label(APPROVAL_LABEL)  # the pull request waits on the owner, also without a Linear issue
     key = issue_key(view("headRefName"), view("title"))
     if ended(state, key):
         return 0  # closed while the review ran: it moves no issue
     if key and env("LINEAR_API_KEY"):
-        linear_move(key, "Merge", wait_text(env("PR"), owned, waits), "owner.md")
+        linear_move(key, OWNER_ACTION, wait_text(env("PR"), owned, waits), "owner.md")
     else:
         say("::notice::the pull request waits for the owner's merge and has no Linear issue: the owner merges it on GitHub")
     return 0

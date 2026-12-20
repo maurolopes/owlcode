@@ -281,11 +281,22 @@ def ready_run(tmp_path: Path, env: dict[str, str], applied: bool = True) -> tupl
     return result.read_text(), log.read_text() if log.exists() else ""
 
 
+ADD_START = "api -X POST repos/o/r/issues/7/labels -f labels[]=review-start-needed"
+DROP_PATCH = ("api -X DELETE repos/o/r/issues/7/labels/patch-needed", "api -X DELETE repos/o/r/issues/7/labels/merge")
+
+
+def owner_starts_the_review(log: str) -> bool:
+    """OWL-239: the owner's step is to start the review, so the pull request carries `review-start-needed` and the labels of the
+    wait for the patch (`patch-needed`, and the old `merge`) are off."""
+    return ADD_START in log and all(call in log for call in DROP_PATCH) and log.index(ADD_START) < log.index(DROP_PATCH[0])
+
+
 def test_after_an_apply_a_draft_is_marked_ready_and_the_comment_says_so_when_the_review_run_exists(tmp_path: Path):
     text, log = ready_run(tmp_path, fake_gh(tmp_path, review_after=1))
     assert text == ("The label applied the patch to .github/workflows/x.yml at abc1234, and marked the pull request ready: "
                     "the review starts.\n")
     assert log.count("pr ready 7 -R o/r\n") == 1 and "--undo" not in log
+    assert "labels" not in log, "the review starts: the round takes the labels off, and the owner has no step"
 
 
 def test_a_start_job_that_waits_for_a_runner_is_no_started_review(tmp_path: Path):
@@ -322,6 +333,7 @@ def test_with_no_review_run_after_the_second_mark_the_comment_says_so_and_gives_
     text, log = ready_run(tmp_path, fake_gh(tmp_path))
     assert log.count("pr ready 7 -R o/r\n") == 2 and "the review starts" not in text
     assert "no review started" in text and "gh workflow run claude-code-review.yml -R o/r -f pr=7" in text
+    assert owner_starts_the_review(log)
 
 
 def test_a_review_run_whose_start_skipped_is_no_review(tmp_path: Path):
@@ -337,11 +349,13 @@ def test_a_refused_patch_marks_nothing_ready(tmp_path: Path):
 def test_a_pull_request_that_is_not_a_draft_is_left_alone_and_the_owner_is_asked(tmp_path: Path):
     text, log = ready_run(tmp_path, fake_gh(tmp_path, "false"))
     assert "is not a draft" in text and "gh pr ready 7 --undo" in text and "pr ready" not in log
+    assert owner_starts_the_review(log)
 
 
 def test_a_failed_ready_mark_asks_the_owner_to_mark_it_ready(tmp_path: Path):
-    text, _ = ready_run(tmp_path, fake_gh(tmp_path, ready_fails=True))
+    text, log = ready_run(tmp_path, fake_gh(tmp_path, ready_fails=True))
     assert "not marked ready (the ready mark failed: denied)" in text and "mark it ready to start the review" in text
+    assert owner_starts_the_review(log)
 
 
 def test_an_unreadable_pull_request_asks_the_owner_to_mark_it_ready(tmp_path: Path):
@@ -383,6 +397,7 @@ def test_a_conflict_with_main_is_named_and_asks_the_owner_to_start_no_review(tmp
     assert "conflicts with main" in text and "branch-update" in text and "marked the pull request ready" in text
     assert "gh workflow run" not in text and "no review started" not in text
     assert log.count("pr ready 7 -R o/r\n") == 1 and "--undo" not in log and "claude-code-review" not in log, "marked once, no wait for a review"
+    assert "labels" not in log, "the branch update sends the pull request to its session: the owner has no step"
 
 
 def test_a_conflict_that_github_computes_late_is_read_again(tmp_path: Path):
@@ -394,6 +409,7 @@ def test_a_conflict_on_a_pull_request_that_is_ready_already_is_named_too(tmp_pat
     text, log = ready_run(tmp_path, fake_gh(tmp_path, "false", mergeable="CONFLICTING"))
     assert "conflicts with main" in text and "not a draft" in text and "pr ready" not in log
     assert "--undo" not in text, "marking it ready again cannot start a review on a conflict"
+    assert "labels" not in log
 
 
 def test_a_failed_ready_mark_on_a_conflict_asks_the_owner_to_mark_it_ready(tmp_path: Path):

@@ -58,6 +58,11 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 WORKFLOWS = ".github/workflows/"
+# A patch that waits for the owner's label carries `patch-needed` (agents/implementer-cases.md "A workflow patch"). When the patch is on
+# the branch and the review still has not started, the wait is another one: the owner starts the review (OWL-239, agents/README.md
+# "The issue states"), so `review-start-needed` replaces it. `merge` is the old label of both, which part 3 of OWL-238 removes.
+START_LABEL = "review-start-needed"
+PATCH_LABELS = ("patch-needed", "merge")
 FENCE = re.compile(r"^(`{3,}|~{3,})[ \t]*(diff|patch)[ \t]*\n(.*?)^\1[ \t]*$", re.S | re.M)
 LINK_MODE = re.compile(r"^(new|old|deleted file|new file) mode 120000$", re.M)
 PATH_LINES = re.compile(
@@ -249,28 +254,31 @@ def conflict_text(applied: str, marked: bool, pr: str, lead: str = "") -> str:
             "request ready again. Start no review by hand: it cannot run on a conflict.\n")
 
 
-def mark_ready(applied: str, env: Mapping[str, str], already: bool = False) -> str:
-    """The text for the pull request after the push (or after a label whose patch was on the branch already). A draft is marked ready, and the text says that the review starts only
+def mark_ready(applied: str, env: Mapping[str, str], already: bool = False) -> tuple[str, bool]:
+    """The text for the pull request after the push (or after a label whose patch was on the branch already), and whether the
+    owner must start the review (`True`: the label `review-start-needed` goes on). A conflict is no such case: its session starts the
+    review after the branch update. A draft is marked ready, and the text says that the review starts only
     after a run of it exists (agents/implementer.md step 6): a mark a few seconds after a push can start no workflow, and
-    the review watchdog skips a pull request with the label `merge`, so a missed review would wait with nobody told."""
+    the review watchdog skips a pull request with a label of an action of the owner, so a missed review would wait with nobody told."""
     pr, repo, branch = env.get("PR", ""), env.get("GITHUB_REPOSITORY", ""), env.get("BRANCH", "")
     lead = lead_text(applied, already)
     ask = f"{lead}. The pull request is not marked ready"
     view = gh("pr", "view", pr, "-R", repo, "--json", "isDraft", "--jq", ".isDraft")
     if view.returncode or view.stdout.strip() not in ("true", "false"):
-        return f"{ask} (it could not be read: {view.stderr.strip()[:200]}): mark it ready to start the review.\n"
+        return f"{ask} (it could not be read: {view.stderr.strip()[:200]}): mark it ready to start the review.\n", True
     if view.stdout.strip() == "false":
         if conflicts(pr, repo):
-            return conflict_text(applied, False, pr, lead)
-        return f"{ask}, because it is not a draft: mark it ready again (`gh pr ready {pr} --undo`, then `gh pr ready {pr}`) to start the review.\n"
+            return conflict_text(applied, False, pr, lead), False
+        return (f"{ask}, because it is not a draft: mark it ready again (`gh pr ready {pr} --undo`, then `gh pr ready {pr}`) "
+                "to start the review.\n"), True
     sha = applied.rsplit(" at ", 1)[-1]
     until(lambda: any(str(r.get("headSha", "")).startswith(sha) for r in runs(repo, "--branch", branch, "--json", "headSha")),
           seconds("READY_PUSH_WAIT_SECONDS", 60))
     if conflicts(pr, repo):  # a ready mark starts no review on a conflict, but the branch update takes a ready pull request only
         done = gh("pr", "ready", pr, "-R", repo)
         if done.returncode:
-            return f"{ask} (the ready mark failed: {done.stderr.strip()[:200]}): mark it ready: the pull request conflicts with main.\n"
-        return conflict_text(applied, True, pr, lead)
+            return f"{ask} (the ready mark failed: {done.stderr.strip()[:200]}): mark it ready: the pull request conflicts with main.\n", True
+        return conflict_text(applied, True, pr, lead), False
     for mark in (1, 2):
         if mark == 2:
             undo = gh("pr", "ready", pr, "-R", repo, "--undo")
@@ -279,11 +287,20 @@ def mark_ready(applied: str, env: Mapping[str, str], already: bool = False) -> s
         since = (datetime.now(UTC) - timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
         done = gh("pr", "ready", pr, "-R", repo)
         if done.returncode:
-            return f"{ask} (the ready mark failed: {done.stderr.strip()[:200]}): mark it ready to start the review.\n"
+            return f"{ask} (the ready mark failed: {done.stderr.strip()[:200]}): mark it ready to start the review.\n", True
         if until(lambda since=since: review_started(repo, branch, since), seconds("READY_CHECK_SECONDS", 100)):
-            return f"{lead}, and marked the pull request ready: the review starts.\n"
+            return f"{lead}, and marked the pull request ready: the review starts.\n", False
     return (f"{lead} and marked the pull request ready twice, but no review started. "
-            f"Start it by hand: `gh workflow run claude-code-review.yml -R {repo} -f pr={pr}` (leave the round empty).\n")
+            f"Start it by hand: `gh workflow run claude-code-review.yml -R {repo} -f pr={pr}` (leave the round empty).\n"), True
+
+
+def wait_for_review_start(repo: str, pr: str) -> None:
+    """The patch is on the branch and the owner must start the review: the label `review-start-needed` goes on, and the labels
+    of the wait for the patch go off. A failed call only warns: the comment on the pull request holds the owner's step."""
+    if gh("api", "-X", "POST", f"repos/{repo}/issues/{pr}/labels", "-f", f"labels[]={START_LABEL}").returncode:
+        print(f"::warning::the label {START_LABEL} could not be added: add it by hand", flush=True)
+    for name in PATCH_LABELS:
+        gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/{name}")
 
 
 def main(argv: list[str]) -> int:
@@ -291,7 +308,10 @@ def main(argv: list[str]) -> int:
     if argv[1] == "ready":
         marker = Path(argv[2] + ".applied")
         if marker.exists():
-            Path(argv[2]).write_text(mark_ready(marker.read_text().strip(), env, Path(argv[2] + ".already").exists()))
+            text, owner_starts = mark_ready(marker.read_text().strip(), env, Path(argv[2] + ".already").exists())
+            Path(argv[2]).write_text(text)
+            if owner_starts:
+                wait_for_review_start(env.get("GITHUB_REPOSITORY", ""), env.get("PR", ""))
         return 0
     comments = flat(json.loads(Path(argv[1]).read_text()))
     verdict, text = decide(comments, env.get("SENDER", ""), env.get("OWNER", ""), env.get("BEFORE", ""))

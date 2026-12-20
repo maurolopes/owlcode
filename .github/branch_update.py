@@ -34,14 +34,14 @@ is CONFLICTING. GitHub computes `mergeable` lazily after main moves, so a read a
 with nothing to update, a queue pull request that reads UNKNOWN makes the choice `pending`, and the workflow reads the pull
 requests again after a wait, up to a fixed number of reads (a run 4 s after a merge once read UNKNOWN as no conflict,
 and the next run came only at the next merge, so a conflict waited with no sign). The oldest auto-merge goes first. After it, an approved pull request
-that waits for the owner's merge (the label `merge`, no auto-merge, a `verdict` that passed or failed only to wait for the owner's label, since it changes a
+that waits for the owner's action (a label of ACTION_LABELS, no auto-merge, a `verdict` that passed or failed only to wait for the owner's label, since it changes a
 code owner's file) is checked the same way, the oldest first. Last comes a ready pull request whose head has no check
 `verdict` at all (OWL-160; its gates never ran, so failed checks do not matter): GitHub runs no `pull_request` workflow for a pull request that conflicts with its base, so a
 ready mark that came after a conflict gets no gates and no review, and nothing else sends it back. It is picked in
 the order of its number, when `mergeable` is CONFLICTING; a pull request with the label `decide` waits on the owner and is left
 out, unless the owner answered it: `owner-approved` newer than `decide` (OWL-235; GitHub starts no review while it
 conflicts, so the label is never read). It is picked after the owner's merges and before the lost ones, and `decide` comes
-off with the comment, as `merge` does; the comment says that the owner adds `owner-approved` again after the merge of main,
+off with the comment, as an action label does; the comment says that the owner adds `owner-approved` again after the merge of main,
 since the label must be newer than the new head. The review watchdog starts this workflow for the case that no merge starts (`review_watchdog.py`). The pick is a request for GitHub's merge of main, which GitHub
 refuses with a conflict: the workflow reports that refusal. A conflict takes the same path on either kind of pull request
 (the owner's call, 2026-11-23): back to its session. The pick's word `escalated` is what tells the workflow that
@@ -176,7 +176,7 @@ def held(run: dict[str, Any]) -> bool:
 
 def approved(pull: dict[str, Any]) -> bool:
     """Whether the newest check `verdict` of the head passed, or failed only to wait for the owner's label (the review approved
-    it: such a head waits in Merge and a conflict on it goes back to its session). GraphQL hides a private app's name (the reviewer app's check
+    it: such a head waits in Owner action and a conflict on it goes back to its session). GraphQL hides a private app's name (the reviewer app's check
     reads `app: null`, measured 2026-10-28), so only GitHub Actions' checks are left out: a workflow job named `verdict`
     would write one, and the ruleset would not count it."""
     return any(name == "verdict" and slug != "github-actions" and (run.get("conclusion") == "SUCCESS" or held(run))
@@ -249,7 +249,7 @@ def choose(reply: dict[str, Any], skip: Collection[int] = (), owner: str = "") -
         return not p["isDraft"] and bool(p.get("headRef")) and checks(p) not in FAILED and approved(p) and p["number"] not in skip
 
     queue = [p for p in pulls if ready(p) and p.get("autoMergeRequest")]
-    # the owner's merges: the label `merge` (a needs-decision or a round past the third carries `decide`, and has no
+    # the owner's actions: a label of ACTION_LABELS (a needs-decision or a round past the third carries `decide`, and has no
     # successful `verdict`)
     owners = [p for p in pulls if ready(p) and not p.get("autoMergeRequest") and escalated(p)]
     # the owner's answer to a `decide` (the label `owner-approved`, newer than `decide`): it waits for the owner's merge, so a
