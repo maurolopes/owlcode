@@ -79,6 +79,37 @@ def test_in_progress_idle_wants_a_pull_request_with_a_recent_push():
     assert found[0]["reason"] == "no open pull request" and found[1]["reason"] == "no push for 52 hours (#11)"
 
 
+def test_in_progress_idle_lists_a_draft_stack_whose_base_issue_is_closed_after_24_hours():
+    def stack(base: str, created: str) -> list[dict[str, str]]:
+        return [{"body": f"Draft stack on {base} (branch abc-9-x)", "created": created}]
+    issues = [issue("ABC-1", "In Review"),
+              issue("ABC-4", "In Progress", comments=stack("ABC-1", "2026-11-01T00:00:00Z")),
+              issue("ABC-5", "In Progress", comments=stack("ABC-9", "2026-11-12T13:00:00Z")),
+              issue("ABC-6", "In Progress", comments=stack("ABC-9", "2026-11-11T11:00:00Z")),
+              issue("ABC-7", "In Progress", comments=stack("ABC-9", "2026-11-01T00:00:00Z")
+                    + [{"body": "Draft stack ended on ABC-9: Escalated", "created": "2026-11-02T00:00:00Z"}])]
+    other = issue("ABC-8", "In Progress", comments=stack("XYZ-1", "2026-11-01T00:00:00Z"),
+                  blocked_by=[{"key": "XYZ-1", "state": "In Review"}])
+    done = issue("ABC-10", "In Progress", comments=stack("XYZ-2", "2026-11-01T00:00:00Z"),
+                 blocked_by=[{"key": "XYZ-2", "state": "Done"}])
+    assert keys(triage.in_progress_idle([other, done], [], NOW, CLOSED)) == ["ABC-10"], "a base in another team is open"
+    found = triage.in_progress_idle(issues, [], NOW, CLOSED)
+    assert keys(found) == ["ABC-6", "ABC-7"], "ABC-4 stacks on an open issue; ABC-5 is under 24 hours old"
+    assert found[0]["reason"] == "draft stack on ABC-9, which is closed: open the pull request"
+    assert found[1]["reason"] == "no open pull request"
+
+
+def test_in_progress_idle_gives_a_draft_stack_on_a_canceled_base_its_own_reason():
+    mark = [{"body": "Draft stack on ABC-9 (branch abc-9-x)", "created": "2026-11-01T00:00:00Z"}]
+    canceled = issue("ABC-1", "In Progress", comments=mark, blocked_by=[{"key": "ABC-9", "state": "Canceled"}])
+    done = issue("ABC-2", "In Progress", comments=mark, blocked_by=[{"key": "ABC-9", "state": "Done"}])
+    found = triage.in_progress_idle([canceled, done], [], NOW, CLOSED, ["Canceled"])
+    assert keys(found) == ["ABC-1", "ABC-2"]
+    assert found[0]["reason"] == ("draft stack on ABC-9, which was canceled: write `Draft stack ended on ABC-9` (the branch "
+                                  "holds its commits), go back to Todo and stop: the next run starts a new branch from main")
+    assert found[1]["reason"] == "draft stack on ABC-9, which is closed: open the pull request"
+
+
 def test_backlog_unblocked_lists_an_issue_whose_blockers_are_all_closed():
     issues = [issue("ABC-1", "Backlog", blocked_by=[{"key": "ABC-7", "state": "Done"}, {"key": "ABC-8", "state": "Canceled"}]),
               issue("ABC-2", "Backlog", blocked_by=[{"key": "ABC-7", "state": "Done"}, {"key": "ABC-9", "state": "In Review"}]),
@@ -119,6 +150,20 @@ def test_backlog_due_lists_a_trigger_date_that_is_past_and_not_one_of_today_or_l
               issue("ABC-6", "Backlog", description="Take it when: 2026-02-30\n")]
     found = due(issues)
     assert keys(found) == ["ABC-1"] and found[0]["reason"] == "its trigger names 2026-11-12, which is past"
+
+
+def test_backlog_due_reads_no_source_in_parentheses_and_no_lower_bound_date():
+    issues = [issue("ABC-1", "Backlog", description="Take it when: someone runs X by hand (the triage, 2026-11-08).\n"),
+              issue("ABC-2", "Backlog", description="Take it when: the owner runs the walkthrough ([ABC-7](https://linear.app/x/issue/ABC-7/s), phase b).\n"),
+              issue("ABC-3", "Backlog", description="Take it when: one of its checks fails again in the gates after 2026-11-03.\n"),
+              issue("ABC-4", "Backlog", description="Take it when: since 2026-11-01 the gates fail twice\n"),
+              issue("ABC-5", "Backlog", description="Take it when: 3 days after [ABC-7](https://linear.app/x/issue/ABC-7/s) is deployed.\n"),
+              issue("ABC-7", "Backlog", description="Take it when: X happens (the triage (2026-11-08), phase b)\n"),
+              issue("ABC-6", "Backlog", description="Take it when: 2026-11-10, or sooner at the owner's call (2026-11-01)\n")]
+    found = {c["key"]: c["reason"] for c in due(issues, {"ABC-7": "Done"})}
+    assert list(found) == ["ABC-5", "ABC-6"]
+    assert found["ABC-5"] == "its trigger names ABC-7, which is Done"
+    assert found["ABC-6"] == "its trigger names 2026-11-10, which is past"
 
 
 def test_backlog_due_lists_a_trigger_key_that_is_closed_and_asks_about_a_canceled_one():

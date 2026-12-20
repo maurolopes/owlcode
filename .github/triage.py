@@ -22,6 +22,11 @@ TRIGGER = "Take it when:"
 KEY = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2,7}-\d{1,6})(?![0-9])")
 DATE = re.compile(r"(?<![\w-])(\d{4}-\d{2}-\d{2})(?![\w-])")
 URL = re.compile(r"https?://\S+")
+# A markdown link's target, and a parenthesis group (it says where the line came from).
+LINK_TARGET = re.compile(r"(?<=\])\(([^()\s]*)\)")
+SOURCE = re.compile(r"\([^()]*\)")
+# A date right after "after" or "since" is a lower bound, not a due date.
+LOWER_BOUND = re.compile(r"\b(?:after|since)\s+\d{4}-\d{2}-\d{2}(?![\w-])", re.IGNORECASE)
 # A Linear issue link: the key sits after `/issue/`; the slug after it can look like a key (`ssh-2`), so it is no key
 LINEAR_LINK = re.compile(r"linear\.app/[^/\s]+/issue/([A-Za-z]{2,7}-\d{1,6})(?![0-9])")
 HANDS_OFF = "hands-off"
@@ -209,22 +214,54 @@ def last_push(pull: Mapping[str, Any]) -> datetime | None:
     return max(times) if times else None
 
 
+def draft_stack_mark(issue: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The newest comment that starts with "Draft stack", when it starts with "Draft stack on" (agents/implementer-cases.md
+    "A draft stack"): such an issue has a branch and, on purpose, no pull request yet. None for any other newest mark."""
+    marks = [c for c in issue.get("comments", []) if str(c.get("body") or "").startswith("Draft stack")]
+    return marks[-1] if marks and str(marks[-1].get("body") or "").startswith("Draft stack on") else None
+
+
 def draft_stack(issue: Mapping[str, Any]) -> bool:
-    """The newest comment that starts with "Draft stack" says "Draft stack on" (agents/implementer-cases.md "A draft stack"): such an
-    issue has a branch and, on purpose, no pull request yet."""
-    marks = [str(c.get("body") or "") for c in issue.get("comments", []) if str(c.get("body") or "").startswith("Draft stack")]
-    return bool(marks) and marks[-1].startswith("Draft stack on")
+    """The issue is a draft stack: `draft_stack_mark` finds its mark."""
+    return draft_stack_mark(issue) is not None
 
 
-def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], now: datetime) -> list[Case]:
+def draft_stack_base(issue: Mapping[str, Any]) -> str | None:
+    """The key that the newest "Draft stack on KEY" comment names, or None."""
+    mark = draft_stack_mark(issue)
+    named = KEY.search(str(mark.get("body"))[len("Draft stack on"):]) if mark else None
+    return named.group(1).upper() if named else None
+
+
+def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], now: datetime,
+                     closed: Collection[str] = (), canceled: Collection[str] = ()) -> list[Case]:
     """An issue in In Progress with no open pull request (the key in a branch name), or whose pull request had no push in
-    24 hours. A draft stack has no pull request on purpose: it is not listed."""
+    24 hours. A draft stack has no pull request on purpose: it is not listed, unless the issue that its newest "Draft stack
+    on KEY" comment names is closed and that comment is older than 24 hours: then its run must open its own pull request.
+    KEY is closed when the issue's `blocked_by` holds it in a state of `closed`, else when it is not among `issues` (the
+    open ones of the team: a base in another team that is no blocker reads as closed, so link the blocker). A base that
+    `blocked_by` holds in a state of `canceled` gets its own reason: the branch holds the base's commits, so the run
+    ends the stack and goes back to Todo, and the next run starts a new branch from main ("A draft stack" step 5)."""
+    issues = list(issues)
+    open_keys = {str(i["identifier"]).upper() for i in issues}
     found: list[Case] = []
     for issue in in_state(issues, "In Progress"):
         own = pull_requests_of(str(issue["identifier"]), pulls)
         if not own:
             if not draft_stack(issue):
                 found.append(case(issue, "no open pull request"))
+            else:
+                base = draft_stack_base(issue)
+                made = when((draft_stack_mark(issue) or {}).get("created"))
+                linked = {str(b["key"]).upper(): b.get("state") for b in issue.get("blocked_by", [])}
+                gone = linked[base] in closed if base in linked else base not in open_keys
+                if base and gone and made is not None and now - made > STALE_PUSH:
+                    if linked.get(base) in canceled:
+                        reason = (f"draft stack on {base}, which was canceled: write `Draft stack ended on {base}` (the branch "
+                                  "holds its commits), go back to Todo and stop: the next run starts a new branch from main")
+                    else:
+                        reason = f"draft stack on {base}, which is closed: open the pull request"
+                    found.append(case(issue, reason))
             continue
         pushes = [t for pull in own if (t := last_push(pull)) is not None]
         if pushes and now - max(pushes) > STALE_PUSH:
@@ -266,9 +303,19 @@ def backlog_untriggered(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
             if not issue.get("blocked_by") and not has_trigger(issue)]
 
 
+def without_source(text: str) -> str:
+    """The text with each parenthesis group (also a nested one) left out. A markdown link keeps its target, unless the
+    link is itself inside a group."""
+    text = LINK_TARGET.sub(r" \1 ", text)
+    while (new := SOURCE.sub(" ", text)) != text:
+        text = new
+    return text
+
+
 def trigger_lines(issue: Mapping[str, Any]) -> list[str]:
-    """The text of each `Take it when:` line of the issue, also the bold `**Take it when:**`."""
-    return [line.lstrip().lstrip("*").removeprefix(TRIGGER) for line in lines(issue)
+    """The text of each `Take it when:` line of the issue, also the bold `**Take it when:**`, with each parenthesis group
+    left out (`without_source`): it names the line's source (`(the triage, 2026-11-08)`, `(KEY, phase b)`), not its trigger."""
+    return [without_source(line.lstrip().lstrip("*").removeprefix(TRIGGER)) for line in lines(issue)
             if line.lstrip().lstrip("*").startswith(TRIGGER)]
 
 
@@ -288,12 +335,13 @@ def backlog_due(issues: Iterable[Mapping[str, Any]], states: Mapping[str, str], 
     """An issue in Backlog whose `Take it when:` line names a date that is past, or an issue (`states`: key to state name,
     for each key that the read found; a key that is not in it gives no case) in a closed state. A canceled issue can void
     the premise, so its reason asks a person to check it, as `backlog_unblocked` does. A date of today or later is no
-    case. Triggers of another kind (an event, a number) are the session's check."""
+    case, and neither is a date right after "after" or "since" (a lower bound). A date or a key inside parentheses is the
+    line's source, not its trigger: no case. Triggers of another kind (an event, a number) are the session's check."""
     found: list[Case] = []
     for issue in in_state(issues, "Backlog"):
         reasons = []
         for text in trigger_lines(issue):
-            reasons += [f"its trigger names {d}, which is past" for d in DATE.findall(text)
+            reasons += [f"its trigger names {d}, which is past" for d in DATE.findall(LOWER_BOUND.sub(" ", text))
                         if (day := _day(d)) is not None and day < today]
         for key in trigger_keys(issue):
             state = states.get(key)
@@ -419,7 +467,7 @@ def hands_off_stale(issues: Iterable[Mapping[str, Any]], mise_tasks: Collection[
 CHECKS: dict[str, str] = {
     "triage_unset": "an issue in Triage with no priority, or no size when it becomes a pull request",
     "area_count": "an open issue with no Area label, or more than one",
-    "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours",
+    "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours, or a draft stack whose base issue is closed (a canceled base: its own reason)",
     "backlog_unblocked": "an issue in Backlog whose blockers are all closed",
     "backlog_untriggered": "an issue in Backlog with no blocker and no `Take it when:` line",
     "backlog_due": "an issue in Backlog whose `Take it when:` line names a past date or a closed issue",
@@ -444,7 +492,7 @@ def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any
     found: dict[str, list[Case]] = {
         "triage_unset": triage_unset(issues),
         "area_count": area_count(issues, areas),
-        "in_progress_idle": in_progress_idle(issues, pulls, now),
+        "in_progress_idle": in_progress_idle(issues, pulls, now, closed, canceled),
         "backlog_unblocked": backlog_unblocked(issues, closed, canceled),
         "backlog_untriggered": backlog_untriggered(issues),
         "backlog_due": backlog_due(issues, {**{str(i["identifier"]): str(i["state"]) for i in issues}, **(trigger_states or {})},

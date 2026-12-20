@@ -77,8 +77,11 @@ from __future__ import annotations
 import argparse
 import difflib
 import fnmatch
+import grp
 import json
+import os
 import plistlib
+import pwd
 import re
 import shlex
 import subprocess
@@ -369,6 +372,28 @@ def as_agent(svc: Service, folder: Path, *args: str, config: Path | None = None,
 # sudo keeps the caller's working folder, and the agents' user cannot read the owner's checkout: the shell would print
 # "getcwd: cannot access parent directories" for each command. Each command of that user starts in `/`.
 AGENT_CWD = Path("/")
+
+
+def account_groups() -> tuple[str, list[str]]:
+    """The name of the account that runs this process and the names of its groups: read in-process, so no `sudo` runs.
+    `os.getgrouplist` has no limit of 16 groups, as `os.getgroups` has (OWL-218)."""
+    entry = pwd.getpwuid(os.getuid())
+    names: list[str] = []
+    for gid in os.getgrouplist(entry.pw_name, entry.pw_gid):
+        try:
+            names.append(grp.getgrgid(gid).gr_name)
+        except KeyError:
+            pass
+    return entry.pw_name, names
+
+
+def not_admin_line(account: Callable[[], tuple[str, list[str]]]) -> str:
+    """`owlcode up` needs sudo. For an account outside `admin` (the agents' account, which the phone reaches) this is
+    the line that stops it before any `sudo` call: the command would wait with no output. "" for an admin (OWL-218)."""
+    name, groups = account()
+    if "admin" in groups:
+        return ""
+    return f"owlcode up: {name} is not an admin, and owlcode up needs sudo: run it in your own account, at the Mac"
 
 
 def require_owner(svc: Service, run: Run) -> None:
@@ -1278,10 +1303,31 @@ def sudo_error(done: subprocess.CompletedProcess[str]) -> str:
     return lines[-1] if done.returncode != 0 and lines else ""
 
 
-def prime_sudo(run: Run) -> None:
+SUDO_LOCAL = Path("/etc/pam.d/sudo_local")
+TOUCH_ID_LINE = ("sudo: Touch ID is on for sudo (/etc/pam.d/sudo_local): touch the sensor, or click Cancel in its dialog "
+                 "on the Mac's screen to type your password here")
+
+
+def touch_id_on(sudo_local: Path) -> bool:
+    """True when `sudo_local` holds an active `auth ... pam_tid.so` line: a comment does not count (OWL-212)."""
+    try:
+        lines = sudo_local.read_text().splitlines()
+    except OSError:
+        return False
+    return any(line.split("#", 1)[0].split()[:1] == ["auth"] and "pam_tid.so" in line.split("#", 1)[0].split()
+               for line in lines)
+
+
+def prime_sudo(run: Run, out: Callable[[str], object] = print, sudo_local: Path | None = None) -> None:
     """Get the owner's sudo credential, in the owner's own terminal, before a `sudo -n` call (OWL-117). `sudo -v`
     may ask for the password there. `asks_nothing` never asks, so without this call a terminal with no cached
-    credential would refuse every call, and a second run would give the same refusal."""
+    credential would refuse every call, and a second run would give the same refusal. A cached credential asks and
+    prints nothing. With Touch ID on for sudo, `sudo -v` waits for a dialog on the Mac's screen with no time limit, and a
+    person at another device sees nothing: `out` says so first (OWL-212)."""
+    if run(["sudo", "-n", "-v"]).returncode == 0:
+        return
+    if touch_id_on(SUDO_LOCAL if sudo_local is None else sudo_local):
+        out(TOUCH_ID_LINE)
     done = run(["sudo", "-v"])
     if done.returncode != 0:
         raise Refused(f"sudo -v failed ({sudo_error(done) or done.stderr.strip() or 'exit ' + str(done.returncode)}): "
@@ -1304,10 +1350,10 @@ def asks_nothing(run: Run, cmd: Sequence[str], wrap: bool = True) -> subprocess.
     return done
 
 
-def locked_keychain(run: Run, user: str, commands: Sequence[Sequence[str]]) -> tuple[str, int]:
+def locked_keychain(run: Run, user: str, commands: Sequence[Sequence[str]], out: Callable[[str], object] = print) -> tuple[str, int]:
     """The first keychain that `commands` name and that `user` cannot use in this session, with the probe's exit code:
     `LOCKED` for a locked one, another code for a probe that failed (the lock state is not known). ("", 0) when none."""
-    prime_sudo(run)  # the first `sudo -n` call of `check`, `restart`, `set`, `profile` and `install` is a probe (OWL-117)
+    prime_sudo(run, out)  # the first `sudo -n` call of `check`, `restart`, `set`, `profile` and `install` is a probe (OWL-117)
     for keychain in dict.fromkeys(filter(None, map(check_keychain, commands))):
         probe = ["sudo", "-u", user, "-H", "/usr/bin/python3", "-I", "-c", LOCK_PROBE, keychain]
         code = asks_nothing(run, probe, wrap=False).returncode
@@ -1490,7 +1536,7 @@ def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
     # The probe runs in the owner's own security session, which `owlcode unlock` does not reach (it unlocks the service's
     # session): the line names the step of `restart` and `install`. On a locked keychain the install's own lines still
     # print; the service's `--check`, the `which gh` step and the app check, which read that keychain, do not run.
-    keychain, code = locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)])
+    keychain, code = locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)], out)
     locked = code == LOCKED
     if locked:
         out(f"wait the keychain of {svc.user} is locked in this session: run `owlcode up`")
@@ -1912,7 +1958,7 @@ def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callabl
     (each probe reads the lock state and never asks). A step that fails stops the command with its own line. It ends
     with the FAIL and `wait` lines of `check` only, or `ok   the loop is up: N products, M runs can start`."""
     require_owner(svc, run)
-    prime_sudo(run)  # one sudo password for every step below
+    prime_sudo(run, out)  # one sudo password for every step below
     uid = uid_of(svc, run)
     keychain = keychain_of(svc)
     if service_session_locked(svc, run, uid, keychain):
@@ -1946,6 +1992,7 @@ def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callabl
                           "keychain's password, then owlcode up again")
     else:
         out(f"ok   the keychain of {svc.user} is unlocked in your session")
+    prime_sudo(run, out)  # the credential may have expired at the password prompt above: `check` prints only FAIL and wait lines (OWL-212)
     lines: list[str] = []
     code = check(svc, run, lines.append)
     shown = [line for text in lines for line in text.splitlines() if line.startswith(("FAIL", "wait"))]
@@ -1964,7 +2011,8 @@ def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callabl
 
 
 def main(argv: Sequence[str] | None = None, run: Run = run_cmd, ask: Callable[[str], str] = input,
-         out: Callable[[str], None] = print, tty: Callable[[Sequence[str]], int] = run_tty) -> int:
+         out: Callable[[str], None] = print, tty: Callable[[Sequence[str]], int] = run_tty,
+         account: Callable[[], tuple[str, list[str]]] = account_groups) -> int:
     parser = argparse.ArgumentParser(description="Install the orchestrator as a service: the commits, two dry rounds, a yes.")
     parser.add_argument("action", nargs="?", choices=("install", "check", "restart", "unlock", "up", "set", "profile", "pause", "resume"),
                         default="install",
@@ -1980,6 +2028,9 @@ def main(argv: Sequence[str] | None = None, run: Run = run_cmd, ask: Callable[[s
     parser.add_argument("--checkout", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args(argv)
     try:
+        if args.action == "up" and (line := not_admin_line(account)):
+            print(line, file=sys.stderr)
+            return 1
         svc = load_service(args.config)
         if args.action == "check":
             return check(svc, run, out)

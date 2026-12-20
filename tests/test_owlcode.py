@@ -328,3 +328,28 @@ def test_notify_test_runs_the_installed_notify_test_as_the_service_s_user(tmp_pa
     assert "notify-test" in owlcode.FROM_ROOT
     with pytest.raises(owlcode.Refused, match="takes no argument"):
         owlcode.argv_for(["notify-test", "now"])
+
+
+def test_up_in_an_account_outside_admin_stops_before_the_launcher_with_the_line_and_exit_1(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    execs: list[list[str]] = []
+    monkeypatch.setattr(owlcode.os, "execvp", lambda f, argv: execs.append(list(argv)))
+    monkeypatch.setattr(owlcode.os, "chdir", lambda path: None)
+    monkeypatch.setattr(owlcode, "account_groups", lambda: ("agents", ["staff"]))
+    assert owlcode.main(["up"]) == 1
+    assert capsys.readouterr().err == ("owlcode up: agents is not an admin, and owlcode up needs sudo: "
+                                       "run it in your own account, at the Mac\n")
+    assert execs == []
+    monkeypatch.setattr(owlcode, "account_groups", lambda: ("owner", ["staff", "admin"]))
+    owlcode.main(["up"])
+    assert execs == [[*PY, INSTALL, "--", "up"]]
+    owlcode.main(["check"])  # only `up` is checked
+    assert len(execs) == 2
+
+
+def test_the_launcher_reads_the_account_name_and_every_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    monkeypatch.setattr(owlcode.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_name="owner", pw_gid=20))
+    monkeypatch.setattr(owlcode.os, "getgrouplist", lambda name, gid: [20, 80, 999])
+    monkeypatch.setattr(owlcode.grp, "getgrgid", lambda gid: SimpleNamespace(gr_name={20: "staff", 80: "admin"}[gid]))
+    assert owlcode.account_groups() == ("owner", ["staff", "admin"])

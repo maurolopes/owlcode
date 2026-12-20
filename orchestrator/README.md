@@ -197,7 +197,7 @@ fact. An expired or revoked key passes it, and shows at the first start (the pro
   Each of these calls is `sudo -n -u USER -H ...` in the owner's own terminal, so the owner's sudo credential holds
   (OWL-117; a call in a new session cannot use it). The credential comes from `sudo -v` before the lock probe of the service's keychain, the first `sudo -n` call of `install`,
   `check`, `restart`, `set` and `profile` (`prime_sudo`; silent while the credential is cached): it may ask for your password in your terminal, and a wrong password stops
-  the command. Only a key check loses its terminal, under sudo, in a small
+  the command. With Touch ID on for sudo (an active `pam_tid.so` line in `/etc/pam.d/sudo_local`), `prime_sudo` prints `sudo: Touch ID is on for sudo (/etc/pam.d/sudo_local): touch the sensor, or click Cancel in its dialog on the Mac's screen to type your password here` before `sudo -v`, which then waits for a dialog on the Mac's screen with no time limit, also for a shell that you reach from another device: click Cancel there (for example through Screen Sharing), or run the command at the Mac (OWL-212). Only a key check loses its terminal, under sudo, in a small
   `/usr/bin/python3 -I -c` wrapper (`NO_TERMINAL`: `setsid`, empty stdin, `execvp`); `test -d` and `LOCK_PROBE` run with
   no wrapper. A sudo that needs a password is one FAIL line with sudo's error, never the command's exit code:
 
@@ -352,7 +352,7 @@ reaches an installed config only through the install; and its `decide_prompt`, t
 value in the same diff and applies it on the same yes; the line "Values that differ" no longer lists it. A key that is an
 owner's choice (the user, the paths, the models, `session_host`) never goes on that list.
 
-**After a restart of the Mac.** `owlcode up` (sudo, from the owner's account) does the steps below in order, and `owlcode check` then
+**After a restart of the Mac.** `owlcode up` (sudo, from the owner's account, at the Mac: an account outside `admin`, such as the agents' account that the phone reaches, stops at once before any sudo, OWL-218) does the steps below in order, and `owlcode check` then
 shows no `wait` line. Before each password it prints one line that names the keychain (`The keychain of acme-abc:`). A step
 that is done already prints one `ok` line and asks nothing: each probe reads the lock state and never asks (`LOCK_PROBE`).
 A step that fails stops the command with its own line, and the next `owlcode up` starts at the step that is not done.
