@@ -3160,7 +3160,7 @@ def test_login_start_refuses_the_agents_user_and_a_non_admin(tmp_path: Path, ove
 
 
 @pytest.mark.parametrize("on", [True, False])
-def test_check_ends_with_the_login_start_line(tmp_path: Path, on: bool) -> None:
+def test_check_prints_the_login_start_line(tmp_path: Path, on: bool) -> None:
     config = tmp_path / "orchestrator.toml"
     config.write_text(EXAMPLE.read_text())
     home = tmp_path / "home"
