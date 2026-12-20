@@ -352,7 +352,9 @@ def owner_follow_ups(key: str) -> None:
     owner (`needs-decision`) or in a request for changes. This reads the reviewer app's last review of its own, takes the
     findings with `follow_up` true, and the round-1 `fix_now` findings that its `previous` leaves open, and files them as the reviewer does: `linear.py follow-up`, into the Area's collecting
     issue, priority low, in Triage (the fast lane's test is the reviewer's). An approve of the reviewer filed its own lines
-    already, so it files nothing. A review with no such line files nothing. A finding that needs the owner's choice has
+    already, so it files nothing. A review with no such line files nothing. A pull request whose issue carries `follow-up`
+    files no line (the depth rule): its `follow_up` lines need the owner's choice, so the one comment holds them, and its
+    open round-1 `fix_now` lines are not written. A finding that needs the owner's choice has
     `follow_up` true too (agents/reviewer.md "Follow-ups"): the verdict does not mark it, so it goes in as a line, and the
     owner moves it by hand. Nothing here stops the approve: a failure to
     file writes one comment on the pull request with the lines, so the owner sees them (agents/README.md "Follow-ups")."""
@@ -374,8 +376,14 @@ def owner_follow_ups(key: str) -> None:
     labels = list(issue.get("labels") or [])
     area = next(iter(issue.get("areas") or []), "")
     if FOLLOW_UP_LABEL in labels:
-        return  # the depth rule: the review of a follow-up's pull request writes no follow-up line (OWL-225)
-    if not area:
+        # the depth rule (OWL-225): a follow-up's pull request files no line. Its `follow_up` lines need the owner's choice
+        # (OWL-230), so they go in the one comment below; its open round-1 `fix_now` lines are not written.
+        lines = follow_up_lines(data)
+        if not lines:
+            return
+        why = (f"{key} carries `{FOLLOW_UP_LABEL}`: the depth rule files no line, and each line needs the owner's choice, "
+               "so it is its own issue in Decide")
+    elif not area:
         why = f"{key} has no Area label, or its text could not be read"
     else:
         origin = f"PR #{env('PR')}, round {data.get('round') or 1}, {str(data.get('commit') or env('HEAD'))[:7]}, depth 1"
