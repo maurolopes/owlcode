@@ -441,7 +441,8 @@ These rules bound them at both ends.
   request for changes writes its `follow_up` findings for the approve that follows. When that approve is the owner's label
   `owner-approved`, no model runs, so the job `report` (`review_report.py owner-approved`) reads the reviewer app's last
   review of its own and files those lines as the reviewer does: `linear.py follow-up`, priority low, in Triage. A review
-  with no such line, or an approve of the reviewer itself (it filed its lines), files nothing. A finding that needs the owner's choice has `follow_up` true too and the verdict does not mark it, so it
+  with no such line, an approve of the reviewer itself (it filed its lines), or a pull request whose issue carries
+  `follow-up` (the depth rule) files nothing. A finding that needs the owner's choice has `follow_up` true too and the verdict does not mark it, so it
   goes in as a line: the owner moves it by hand. A failure to file, or an
   issue with no Area, writes one comment on the pull request with the lines. The lines are not filed with the
   `needs-decision` itself: a fix round after the owner's answer can fix the same findings.
@@ -454,7 +455,7 @@ These rules bound them at both ends.
   2026-11-03, after a follow-up of a pull request held two small fixes of that pull request's own documents). A round 1 with a
   blocking or a `fix_now` finding asks for changes, and the implementer fixes both kinds in the fix
   round. Round 2 never marks `fix_now`: it checks that each one is fixed, and one still open becomes a line of the
-  follow-up, never a block and never `needs-decision`. The implementer leaves the follow-up lines, and the reviewer
+  follow-up (none when the pull request's issue carries `follow-up`: the depth rule), never a block and never `needs-decision`. The implementer leaves the follow-up lines, and the reviewer
   never argues the ones left alone. (Measured 2026-10-28: all 7 depth-1 follow-ups that would have taken the
   fast lane pointed at a file their pull request already changed; each cost a new issue, pull request and review.)
 - **One collecting issue per Area** (the owner's call, 2026-11-16: each follow-up issue came with its own pull
@@ -501,7 +502,7 @@ These rules bound them at both ends.
   2026-10-28 and again in December (OWL-159, OWL-184, OWL-189), each step an issue, a run, a gates run and a review.
   `.github/linear.py follow-up` refuses a `--from` line of depth 2 or more, so the rule holds in every harness. A finding
   that needs the owner's choice keeps its own issue in Decide at every depth (below). The cost: a non-blocking finding
-  of round 2 or 3 on a follow-up's pull request is not written.
+  of round 2 or 3, and a round 1 `fix_now` finding still open in round 2, on a follow-up's pull request is not written.
 - **Rule 2 and the depth rule bound the chain**. A follow-up has no follow-up of its own: the depth rule ends the chain
   at depth 1. Rule 2 keeps a fast-lane issue one step from an issue that the owner moved to Todo. The owner cancels a chain at any time
   (Todo to Canceled). (Until 2026-10-26 a follow-up had no
