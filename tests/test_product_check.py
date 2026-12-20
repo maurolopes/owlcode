@@ -127,3 +127,14 @@ def test_keep_leaves_the_tree(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     tree = Path(out.strip().splitlines()[-1].removeprefix("product check: the tree is "))
     assert (tree / "tests/test_ok.py").is_file()
     shutil.rmtree(tree.parent)
+
+
+def test_the_tree_commits_on_a_machine_whose_git_config_signs_commits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "gitconfig"
+    config.write_text("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    root = loop(tmp_path / "loop", {"tests/test_ok.py": PASSES})
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    assert product_check.build(root, tree) == ["tests/test_ok.py"]
+    assert (tree / ".git").is_dir()

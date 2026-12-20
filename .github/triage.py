@@ -209,22 +209,47 @@ def last_push(pull: Mapping[str, Any]) -> datetime | None:
     return max(times) if times else None
 
 
+def draft_stack_mark(issue: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The newest comment that starts with "Draft stack", when it starts with "Draft stack on" (agents/implementer-cases.md
+    "A draft stack"): such an issue has a branch and, on purpose, no pull request yet. None for any other newest mark."""
+    marks = [c for c in issue.get("comments", []) if str(c.get("body") or "").startswith("Draft stack")]
+    return marks[-1] if marks and str(marks[-1].get("body") or "").startswith("Draft stack on") else None
+
+
 def draft_stack(issue: Mapping[str, Any]) -> bool:
-    """The newest comment that starts with "Draft stack" says "Draft stack on" (agents/implementer-cases.md "A draft stack"): such an
-    issue has a branch and, on purpose, no pull request yet."""
-    marks = [str(c.get("body") or "") for c in issue.get("comments", []) if str(c.get("body") or "").startswith("Draft stack")]
-    return bool(marks) and marks[-1].startswith("Draft stack on")
+    """The issue is a draft stack: `draft_stack_mark` finds its mark."""
+    return draft_stack_mark(issue) is not None
 
 
-def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], now: datetime) -> list[Case]:
+def draft_stack_base(issue: Mapping[str, Any]) -> str | None:
+    """The key that the newest "Draft stack on KEY" comment names, or None."""
+    mark = draft_stack_mark(issue)
+    named = KEY.search(str(mark.get("body"))[len("Draft stack on"):]) if mark else None
+    return named.group(1).upper() if named else None
+
+
+def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], now: datetime,
+                     closed: Collection[str] = ()) -> list[Case]:
     """An issue in In Progress with no open pull request (the key in a branch name), or whose pull request had no push in
-    24 hours. A draft stack has no pull request on purpose: it is not listed."""
+    24 hours. A draft stack has no pull request on purpose: it is not listed, unless the issue that its newest "Draft stack
+    on KEY" comment names is closed and that comment is older than 24 hours: then its run must open its own pull request.
+    KEY is closed when the issue's `blocked_by` holds it in a state of `closed`, else when it is not among `issues` (the
+    open ones of the team: a base in another team that is no blocker reads as closed, so link the blocker)."""
+    issues = list(issues)
+    open_keys = {str(i["identifier"]).upper() for i in issues}
     found: list[Case] = []
     for issue in in_state(issues, "In Progress"):
         own = pull_requests_of(str(issue["identifier"]), pulls)
         if not own:
             if not draft_stack(issue):
                 found.append(case(issue, "no open pull request"))
+            else:
+                base = draft_stack_base(issue)
+                made = when((draft_stack_mark(issue) or {}).get("created"))
+                linked = {str(b["key"]).upper(): b.get("state") for b in issue.get("blocked_by", [])}
+                gone = linked[base] in closed if base in linked else base not in open_keys
+                if base and gone and made is not None and now - made > STALE_PUSH:
+                    found.append(case(issue, f"draft stack on {base}, which is closed: open the pull request"))
             continue
         pushes = [t for pull in own if (t := last_push(pull)) is not None]
         if pushes and now - max(pushes) > STALE_PUSH:
@@ -419,7 +444,7 @@ def hands_off_stale(issues: Iterable[Mapping[str, Any]], mise_tasks: Collection[
 CHECKS: dict[str, str] = {
     "triage_unset": "an issue in Triage with no priority, or no size when it becomes a pull request",
     "area_count": "an open issue with no Area label, or more than one",
-    "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours",
+    "in_progress_idle": "an issue in In Progress with no pull request, or no push in 24 hours, or a draft stack whose base issue is closed",
     "backlog_unblocked": "an issue in Backlog whose blockers are all closed",
     "backlog_untriggered": "an issue in Backlog with no blocker and no `Take it when:` line",
     "backlog_due": "an issue in Backlog whose `Take it when:` line names a past date or a closed issue",
@@ -444,7 +469,7 @@ def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any
     found: dict[str, list[Case]] = {
         "triage_unset": triage_unset(issues),
         "area_count": area_count(issues, areas),
-        "in_progress_idle": in_progress_idle(issues, pulls, now),
+        "in_progress_idle": in_progress_idle(issues, pulls, now, closed),
         "backlog_unblocked": backlog_unblocked(issues, closed, canceled),
         "backlog_untriggered": backlog_untriggered(issues),
         "backlog_due": backlog_due(issues, {**{str(i["identifier"]): str(i["state"]) for i in issues}, **(trigger_states or {})},
