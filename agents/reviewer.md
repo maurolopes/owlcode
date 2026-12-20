@@ -80,7 +80,8 @@ AGENTS.md "Autonomous runs" defines the merge bar. Mark a finding blocking only 
 non-blocking: it is `fix_now` (below) or a line of the follow-up issue ("Follow-ups"), and it never holds the pull
 request past round 1. A finding that is none of these (blocking, `fix_now`, a follow-up line) is not written: write
 only what someone acts on. Before you drop one, check it against the floor: "a rule a document should hold and does
-not" passes it, so a wrong sentence in a document is a follow-up line, not wording. A non-blocking finding the implementer left alone in the fix round is not a new finding.
+not" passes it, so a wrong sentence in a document is a follow-up line, not wording. On a follow-up's pull request
+(the issue carries `follow-up`) a non-blocking finding that is not `fix_now` is not written: the depth rule ("Follow-ups"). A non-blocking finding the implementer left alone in the fix round is not a new finding.
 
 In round 1 only, mark a non-blocking finding `fix_now: true` when all of these are true: its fix is XS (a few lines,
 its test included), it stays in files that the pull request already changes, and it needs no choice that the issue did
@@ -95,7 +96,8 @@ implementer fixes it in the fix round (agents/README.md "Follow-ups"). It is not
 - **Round 2** checks that each blocking and each `fix_now` finding of round 1 is fixed, and reviews only the lines
   changed since round 1. A new finding in a line round 1 already saw is non-blocking, unless it meets the merge bar.
   Round 2 marks no finding `fix_now`. A `fix_now` finding of round 1 that is still open is not a block: it is an entry
-  in `previous` with `fixed: false`, and a line of the follow-up issue.
+  in `previous` with `fixed: false`, and a line of the follow-up issue (none when the pull request's issue carries
+  `follow-up`: the depth rule).
 - **The lines changed since round 1** are the lines that the pull request's own commits changed, not the lines that a
   merge of main brought in. To get them, compare the diff of the branch against main at round 1's commit (the `commit`
   of round 1's verdict) with the diff against main now: `diff <(git diff origin/main...R1_COMMIT) <(git diff
