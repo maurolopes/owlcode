@@ -128,6 +128,36 @@ def test_the_whole_run_applies_commits_and_pushes_in_a_scratch_repository(tmp_pa
     assert run("git", "log", "--oneline", "feat", cwd=remote).stdout.count("\n") == 2
 
 
+def test_a_patch_that_is_on_the_branch_already_pushes_nothing_and_goes_on_to_the_ready_mark(tmp_path: Path):
+    """OWL-231: the owner adds the label again after a failed mark. `git apply` would fail; the script says so and marks."""
+    remote, work = tmp_path / "remote.git", tmp_path / "work"
+    run = lambda *a, cwd=work: subprocess.run(a, cwd=cwd, check=True, capture_output=True, text=True)  # noqa: E731
+    run("git", "init", "--bare", "-b", "feat", str(remote), cwd=tmp_path)
+    run("git", "clone", str(remote), str(work), cwd=tmp_path)
+    (work / ".github/workflows").mkdir(parents=True)
+    (work / ".github/workflows/x.yml").write_text("a\n")
+    run("git", "add", "."); run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "base")
+    run("git", "push", "origin", "HEAD:feat")
+    comments = tmp_path / "comments.json"
+    comments.write_text(json.dumps([[comment(fenced(GOOD))]]))
+    env = {"PATH": os.environ["PATH"], "SENDER": "o", "OWNER": "o", "BRANCH": "feat", "HOME": str(tmp_path), "IMPLEMENTER_LOGIN": APP}
+    script = str(REPO / ".github/apply_workflow_patch.py")
+    for _ in range(2):  # the first label applies; the second finds the patch on the branch
+        done = subprocess.run(["python3", script, str(comments), str(tmp_path / "r.md")], cwd=work, env=env, capture_output=True, text=True, check=False)
+        assert done.returncode == 0, done.stderr
+    assert "The patch is already on the branch" in (tmp_path / "r.md").read_text()
+    assert run("git", "log", "--oneline", "feat", cwd=remote).stdout.count("\n") == 2, "the second label pushed nothing"
+    assert (tmp_path / "r.md.applied").exists() and (tmp_path / "r.md.already").exists()
+    short = run("git", "rev-parse", "--short", "HEAD").stdout.strip()
+    (tmp_path / "r.md.applied").write_text(f".github/workflows/x.yml at {short}\n")
+    sub = subprocess.run(["python3", script, "ready", str(tmp_path / "r.md")], env=fake_gh(tmp_path, review_after=1),
+                         capture_output=True, text=True, check=False)
+    assert sub.returncode == 0, sub.stderr
+    assert (tmp_path / "r.md").read_text().startswith("The patch is already on the branch (")
+    assert "marked the pull request ready: the review starts." in (tmp_path / "r.md").read_text()
+    assert "pr ready 7 -R o/r\n" in (tmp_path / "gh.log").read_text()
+
+
 def test_a_refusal_through_main_writes_the_reason_and_pushes_nothing(tmp_path: Path):
     comments = tmp_path / "comments.json"
     comments.write_text(json.dumps([[comment(fenced(GOOD))]]))
@@ -339,9 +369,9 @@ def test_the_ready_step_holds_the_implementer_app_s_token_not_github_s():
     assert token["with"]["permission-pull-requests"] == "write"
     assert token["with"]["permission-actions"] == "read", "the ready step reads the runs"
     # OWL-172: a product's ready mark failed with "Resource not accessible by integration" for the three permissions above.
-    # Read is tried first, write only if a patch still fails with it; the cause is not measured yet (the owner's answer
-    # on the issue, 2026-12-09).
-    assert token["with"]["permission-contents"] == "read"
+    # OWL-231: it still failed with `read` (measured 2026-12-20), so the owner's answer of OWL-172 ("write only if a patch
+    # still fails with read") applies.
+    assert token["with"]["permission-contents"] == "write"
     assert job["timeout-minutes"] >= 8, "60 s for the push's runs, 100 s for each of two marks, and the other steps"
     assert "result.md.applied" in token["if"] and "result.md.applied" in ready["if"]
     assert job["steps"].index(ready) < len(job["steps"]) - 1, "the comment step comes after the ready step"
