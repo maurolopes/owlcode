@@ -3803,6 +3803,19 @@ def test_the_old_keys_of_the_state_escalated_are_refused_and_the_new_ones_load(t
             orch.load_config(path)
 
 
+def test_a_read_states_list_that_names_escalated_is_refused(tmp_path: Path) -> None:
+    """OWL-232: `owlcode install` renames the member, and the loader refuses the old state's name and names the install as the fix."""
+    line = '"Approved", "Merge", "Decide"'
+    assert line in EXAMPLE_TEXT, "the example holds the new state"
+    path = tmp_path / "read-states.toml"
+    path.write_text(EXAMPLE_TEXT.replace(line, '"Approved", "Escalated", "Decide"'))
+    with pytest.raises(orch.ConfigError, match=r"read_states names Escalated.*`owlcode install` renames it"):
+        orch.load_config(path)
+    path.write_text(EXAMPLE_TEXT.replace('read_states = ["Todo"', 'read_states = 5  # ["Todo"', 1))
+    with pytest.raises(orch.ConfigError, match="must be a list of names"):
+        orch.load_config(path)
+
+
 def test_the_herdr_host_lists_and_closes_workspaces_and_a_failed_close_raises() -> None:
     calls: list[list[str]] = []
     reply = '{"result":{"type":"workspace_list","workspaces":[{"workspace_id":"w7","label":"ABC-7 ·","agent_status":"done"}]}}'

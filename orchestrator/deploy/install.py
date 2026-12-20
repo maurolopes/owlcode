@@ -597,6 +597,15 @@ RETIRED = (
 RENAMED = (("inference_profile", "ollama", "pi-ollama", "the profile ollama is now pi-ollama"),)
 
 
+def _table_of(lines: list[str], index: int) -> str:
+    """The name of the table that the line at `index` is in (an empty name for the top of the file)."""
+    current = ""
+    for line in lines[:index]:
+        if header := TABLE_LINE.match(line):
+            current = header.group(1).strip()
+    return current
+
+
 def _drop_key(lines: list[str], table: str, key: str) -> tuple[list[str], list[str]]:
     """The lines without the key's own line and the indented comment lines under it; and the lines that went."""
     current = ""
@@ -658,7 +667,7 @@ def _note(lines: list[str], mark: str, note: str) -> list[str]:
 def retire_keys(installed: str) -> tuple[str, list[str], int]:
     """The installed text without the retired keys, the lines that show each edit (`-` and `+`, as a diff does), and
     the number of edits. A retired `inference_profile = "ollama"` becomes "pi-ollama", and `session_host` "paseo". Every other
-    line stays. The result is parsed again, and only these edits differ: else nothing is written (a value on many lines)."""
+    line stays. A `"Escalated"` in `[linear] read_states` becomes "Merge". The result is parsed again, and only these edits differ: else nothing is written (a value on many lines)."""
     try:
         data = tomllib.loads(installed)
     except tomllib.TOMLDecodeError as e:
@@ -691,6 +700,18 @@ def retire_keys(installed: str) -> tuple[str, list[str], int]:
             lines[head] = pattern.sub(lambda m, v=value: str(m.group(1)) + v, before, count=1)  # type: ignore[misc]
             data[edit] = tomllib.loads(f"v = {value}")["v"]
             shown += _note([before], "-", f"renamed: {why}") + [f"+{lines[head]}"]
+        count += 1
+    members = _section(data, "linear").get("read_states")
+    if isinstance(members, list) and "Escalated" in members:  # OWL-128: the state's old name, a member of a list, not a key
+        ref = "the state Escalated is now Merge"
+        names.append(f"[linear] read_states names Escalated ({ref})")
+        head = next((i for i, line in enumerate(lines) if (found := KEY_LINE.match(line)) and found.group(1) == "read_states"
+                     and _table_of(lines, i) == "linear"), None)
+        if head is not None:
+            before = lines[head]
+            lines[head] = re.sub(r'"Escalated"', '"Merge"', before)  # a value on many lines stays: the parse check below stops it
+            shown += _note([before], "-", f"renamed: {ref}") + [f"+{lines[head]}"]
+        data["linear"]["read_states"] = ["Merge" if m == "Escalated" else m for m in members]
         count += 1
     text = "\n".join(lines) + "\n" if count else installed
     try:

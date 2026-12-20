@@ -427,6 +427,10 @@ def load_config(path: Path) -> Config:
     for table, old, new_key in (("linear", "escalated", "merge"), ("github", "escalated_label", "merge_label")):
         if old in (data.get(table) or {}):
             raise ConfigError(f"{path}: [{table}] {old} is retired: set {new_key} instead (`owlcode install` removes the key and adds {new_key})")
+    listed = (data.get("linear") or {}).get("read_states")
+    if isinstance(listed, list) and "Escalated" in listed:  # `owlcode install` renames the member (deploy/install.py `retire_keys`)
+        raise ConfigError(f"{path}: [linear] read_states names Escalated, which is the state Merge now (OWL-128): "
+                          "`owlcode install` renames it, else the orchestrator never reads the issues in Merge")
     if moved := [name for name in CELLS if name in (data.get("run_settings") or {})]:  # a copy made before the [profiles.NAME] tables
         raise ConfigError(f"{path}: [run_settings] {', '.join(moved)} moved to the [profiles.NAME] tables: "
                           f"`owlcode install` removes them and adds inference_profile and the tables of {EXAMPLE}")
