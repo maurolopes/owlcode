@@ -229,12 +229,14 @@ def draft_stack_base(issue: Mapping[str, Any]) -> str | None:
 
 
 def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], now: datetime,
-                     closed: Collection[str] = ()) -> list[Case]:
+                     closed: Collection[str] = (), canceled: Collection[str] = ()) -> list[Case]:
     """An issue in In Progress with no open pull request (the key in a branch name), or whose pull request had no push in
     24 hours. A draft stack has no pull request on purpose: it is not listed, unless the issue that its newest "Draft stack
     on KEY" comment names is closed and that comment is older than 24 hours: then its run must open its own pull request.
     KEY is closed when the issue's `blocked_by` holds it in a state of `closed`, else when it is not among `issues` (the
-    open ones of the team: a base in another team that is no blocker reads as closed, so link the blocker)."""
+    open ones of the team: a base in another team that is no blocker reads as closed, so link the blocker). A base that
+    `blocked_by` holds in a state of `canceled` gets its own reason: the branch holds the base's commits, so the run
+    ends the stack and starts a new branch from main, as "A draft stack" step 5 says."""
     issues = list(issues)
     open_keys = {str(i["identifier"]).upper() for i in issues}
     found: list[Case] = []
@@ -249,7 +251,12 @@ def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mappin
                 linked = {str(b["key"]).upper(): b.get("state") for b in issue.get("blocked_by", [])}
                 gone = linked[base] in closed if base in linked else base not in open_keys
                 if base and gone and made is not None and now - made > STALE_PUSH:
-                    found.append(case(issue, f"draft stack on {base}, which is closed: open the pull request"))
+                    if linked.get(base) in canceled:
+                        reason = (f"draft stack on {base}, which was canceled: write `Draft stack ended on {base}`, "
+                                  "go back to Todo and start a new branch from main")
+                    else:
+                        reason = f"draft stack on {base}, which is closed: open the pull request"
+                    found.append(case(issue, reason))
             continue
         pushes = [t for pull in own if (t := last_push(pull)) is not None]
         if pushes and now - max(pushes) > STALE_PUSH:
@@ -469,7 +476,7 @@ def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any
     found: dict[str, list[Case]] = {
         "triage_unset": triage_unset(issues),
         "area_count": area_count(issues, areas),
-        "in_progress_idle": in_progress_idle(issues, pulls, now, closed),
+        "in_progress_idle": in_progress_idle(issues, pulls, now, closed, canceled),
         "backlog_unblocked": backlog_unblocked(issues, closed, canceled),
         "backlog_untriggered": backlog_untriggered(issues),
         "backlog_due": backlog_due(issues, {**{str(i["identifier"]): str(i["state"]) for i in issues}, **(trigger_states or {})},
