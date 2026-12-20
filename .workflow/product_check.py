@@ -204,7 +204,7 @@ def build(root: Path, into: Path) -> list[str]:
     environ = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "owner", "GIT_AUTHOR_EMAIL": "owner@example.org",
                "GIT_COMMITTER_NAME": "owner", "GIT_COMMITTER_EMAIL": "owner@example.org"}
     for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "--no-verify", "-m", "ABC-1: the product"]):
-        subprocess.run(["git", "-C", str(into), "-c", "core.hooksPath=/dev/null", *args], env=environ, check=True,
+        subprocess.run(["git", "-C", str(into), "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args], env=environ, check=True,
                        capture_output=True)
     return tests
 
