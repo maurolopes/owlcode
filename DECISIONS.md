@@ -51,7 +51,9 @@ say so and ask the owner first.
     2026-10-28: a finding left "in the review's text" was read by nobody, and that bucket hid two round-2 findings that
     each said a document was wrong). The record is Linear, and nothing about a review goes into a file on the branch.
   - **The ruleset and the code owners.** The ruleset `main` requires each product's gates and the check `verdict` (not
-    an up-to-date branch: pull requests merge in parallel, below), with the owner on the bypass list. The ruleset does not
+    an up-to-date branch: pull requests merge in parallel, below), with the owner on the bypass list in the mode `pull_request`: the owner merges a pull request by hand past the rules, and a direct
+    push to main is refused for everyone (OWL-237, 2026-12-20: the mode `always` let any token of the owner's account push
+    to main, and prompt injection reaches the owner's sessions). The ruleset does not
     require the code owners' review: the check `verdict` is the guard of the owner's files, and the owner's label
     `owner-approved` or merge passes it (the owner's call, 2026-12-08, below). `.github/CODEOWNERS` names the owner for the guards (the files that check the agents' work, run beside
     a key, or ship; since 2026-12-06 only the workflows and the guard's own files, and the rest is guarded: the entry

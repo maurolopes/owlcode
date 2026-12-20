@@ -105,7 +105,8 @@ loop's numbers ("What to measure"). A product can add its own skills.
    that review's verdict moves the issue out of Owner action, as from In Review: an approve back
    to Owner action (`report`: a code owner's file, or a guarded file whose guard check did not pass), a request-changes to In Progress, a needs-decision to Decide (the
    owner's call, 2026-10-28; Decide since DECISIONS.md "Two states wait on the owner"). The owner is on the
-   ruleset's bypass list, so a merge by hand is always possible and recorded as a bypass. The workflow skips the move to
+   ruleset's bypass list with the mode `pull_request`, so a merge by hand is always possible and recorded as a bypass,
+   and a direct push to main is refused for everyone (OWL-237). The workflow skips the move to
    Owner action when the pull request merged already, so Linear's Done stays. Linear moves the
    issue to Done on the merge.
 6. **The owner deploys** main, with the deploy that the product's AGENTS.md names.
@@ -589,7 +590,9 @@ What keeps an agent from merging its own work, or from changing the rules that w
   code owner's file and of a guarded file whose guard check did not pass: the reviewer's approve gives it not passed until the
   owner's label stands for the head), the status checks of the product's gates and `verdict`
   green (the branch need not be up to date: the owner's call, 2026-11-02), merge commits only, no force-push, no deletion. The owner (the repository admin
-  role) is on the bypass list: a merge by hand is always possible.
+  role) is on the bypass list with the mode `pull_request`: a merge by hand of a pull request is always possible, and a
+  direct push to main is refused for everyone, the owner too (OWL-237: the mode `always` let any token of the owner's
+  account push to main, and the owner's sessions hold that login).
 - **The check `verdict`, not an approval.** GitHub counts an approval only from an account with push access, and the
   reviewer's app has none (measured 2026-10-25: its approve left the pull request at REVIEW_REQUIRED). So the
   review workflow reports the verdict as the check `verdict` on the reviewed head (`.github/verdict.py`): success for an
@@ -894,11 +897,11 @@ Since 2026-10-24, with no orchestrator: the owner starts the implementer by hand
 the session runs as the agent's macOS user (`.workflow/agent_user.py`, README.md "The agents' macOS user"), in a pane of
 the owner's herdr on the SSH machine of that user, and pushes with the implementer app's token. The owner's rule
 (2026-11-03): no language model with tool access runs unattended in the owner's own macOS account, which holds the
-server's SSH key, Bitwarden and a login that bypasses the ruleset; a plain orchestrator with no model may run there. The
+server's SSH key, Bitwarden and a login that merges a pull request past the ruleset; a plain orchestrator with no model may run there. The
 orchestrator to build runs as the agent's user and opens each session as a pane on that user's herdr server, so the owner
 sees every session and answers its questions (DECISIONS.md "Delivery"). An issue with the Area `workflow` runs
 there too, like any other; the owner's label `apply-workflow-patch` pushes a workflow file from the run's patch, and the owner merges a code owner's file. The reviewer runs on GitHub Actions on the ready mark; GitHub merges on the approve. A pull request that changes a code
-owner's file, or a guarded file whose guard check did not pass, waits for the owner, who merges it with the bypass (on a pull request opened in the owner's own account,
+owner's file, or a guarded file whose guard check did not pass, waits for the owner, who merges it with the bypass, through a pull request only (on a pull request opened in the owner's own account,
 GitHub also refuses the owner's approve: the author cannot approve).
 The implementer session ends its turn after the ready mark and the check that a review started; it reads its pull
 request no more (the owner's call, 2026-11-16: the reads every minute missed changes, stopped at a 40-minute

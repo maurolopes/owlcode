@@ -1330,6 +1330,7 @@ def pending_start(issue: Mapping[str, Any], now: float, window: int) -> tuple[st
 
 
 NO_CLAIM = "No session claimed this issue after "  # the first words of the note on an issue whose starts all failed
+TOO_BIG_REASON = "L: split first"  # the plan's row `yours` for an issue in Todo of size `too_big_size` (OWL-241)
 UNCLAIMED_REASON = "no session claimed it after 2 starts"  # the plan's row `yours`
 
 
@@ -1935,6 +1936,9 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
         elif waits_on_owner(i, cfg) and key not in deciding and (owner := owner_wait(i, None, cfg)):
             yours.append({"key": key, "pr": None, "reason": owner[0]})
     yours += [{"key": key, "pr": None, "reason": UNCLAIMED_REASON} for key in sorted(unclaimed) if key in by_key]
+    yours += [{"key": str(i["identifier"]), "pr": None, "reason": TOO_BIG_REASON} for i in sorted(issues, key=_order)
+              if i.get("state") == cfg.todo and i.get("size") == cfg.too_big_size
+              and not set(i.get("labels") or []) & set(cfg.skip_labels)]
     with_pr = open_pr_keys(issues, prs)
     started = [e.key for e in events if e.kind in STARTS]
     holders = [k for k in running if k in by_key] + [k for k in started if k not in running]
