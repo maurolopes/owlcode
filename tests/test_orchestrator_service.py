@@ -731,8 +731,8 @@ def test_check_prints_each_property_of_the_install_and_passes_when_all_hold(tmp_
     code, said = _check(tmp_path, CheckFake())
     assert code == 0
     rows = said[-1].splitlines()
-    assert len(rows) == 14 and all(r.startswith("ok  ") for r in rows)
-    assert rows[11:] == ["ok   ABC: the user agents exists", "ok   ABC: the home /Users/agents of agents is mode 700",
+    assert len(rows) == 15 and all(r.startswith("ok  ") for r in rows)
+    assert rows[12:] == ["ok   ABC: the user agents exists", "ok   ABC: the home /Users/agents of agents is mode 700",
                          "ok   ABC: the user agents holds no other team's clone"], "the product's agents' user (OWL-62)"
     assert "process 4242 runs as agents" in rows[0]
     assert f"the job is loaded from {PLIST}" in rows[1]
@@ -1043,7 +1043,7 @@ def test_restart_runs_a_dry_round_then_the_uid_then_kickstart_then_the_check(tmp
     dry = fake.calls[at["dry"]]
     assert dry[:4] == ["sudo", "-u", "agents", "-H"] and "/usr/local/lib/orchestrator/orchestrator.py" in dry[-1]
     assert fake.calls[at["kick"]] == ["sudo", "launchctl", "kickstart", "-k", "user/503/com.example.owlcode"]
-    assert any("orchestrator.crash.log" in s for s in said) and said[-1].count("ok  ") == 14
+    assert any("orchestrator.crash.log" in s for s in said) and said[-1].count("ok  ") == 15
     # the local review's settings follow an edit of the config, written before the dry round, so the copy that the
     # dry round runs reads them; a session that starts after this restart gets the model that the config names now
     assert json.loads(fake.inputs["/usr/local/lib/orchestrator/local-review.json"])["claude"] == {
@@ -1814,7 +1814,7 @@ def test_check_reports_the_plist_s_lookup_of_each_second_key(tmp_path: Path) -> 
     code = installer.main(["check", "--config", str(config)], run=CheckFake(plist_text=healthy), out=said.append)
     rows = said[-1].splitlines()
     key = next(r for r in rows if "DEF_LINEAR_API_KEY" in r)
-    assert code == 0 and len(rows) == 18 and key.startswith("ok  ") and "the plist gives the service DEF_LINEAR_API_KEY" in key
+    assert code == 0 and len(rows) == 19 and key.startswith("ok  ") and "the plist gives the service DEF_LINEAR_API_KEY" in key
     assert "(the keychain item def-linear-key)" in key
     old = plistlib.dumps({"Label": "x", "KeepAlive": True, "ProgramArguments": ["python", "--check", "security find-generic-password -w", "--", "run"]}).decode()
     said.clear()
@@ -3099,6 +3099,25 @@ def test_main_sends_the_wait_notice_only_with_a_notify_option(monkeypatch: pytes
     monkeypatch.setattr(service, "execute", lambda cmd: None)
     assert service.main(["--check", "/bin/check", "--why", "why", *notify, "--", "orchestrator"]) == 0
     assert sent == lines
+
+
+def test_check_compares_the_plist_s_notify_with_the_config_s_notify_command(tmp_path: Path) -> None:
+    """OWL-214: `owlcode restart` keeps the plist, so an edit of `notify_command` with no install leaves the wait on the old command."""
+    config = tmp_path / "orchestrator.toml"
+    config.write_text('notify_command = "/Users/orch/bin/notify"\n' + EXAMPLE.read_text())
+    service_ = installer.load_service(config)
+
+    def rows_for(args: list[str]) -> list[str]:
+        said: list[str] = []
+        plist = plistlib.dumps({"Label": "x", "KeepAlive": True, "ProgramArguments": ["python", *args, "--check", "security find-generic-password -w", "--", "run"]}).decode()
+        installer.main(["check", "--config", str(config)], run=CheckFake(plist_text=plist), out=said.append)
+        return [r for r in said[-1].splitlines() if "--notify" in r]
+
+    assert service_.notify_command == "/Users/orch/bin/notify"
+    assert rows_for(["--notify", "/Users/orch/bin/notify"])[0].startswith("ok  ")
+    old = rows_for(["--notify", "/Users/orch/bin/old"])[0]
+    assert old.startswith("FAIL") and "run `owlcode install`" in old
+    assert rows_for([])[0].startswith("FAIL")
 
 
 # -- owlcode login-start (OWL-220) -----------------------------------------------------------------------------------------

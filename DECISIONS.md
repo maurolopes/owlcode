@@ -392,6 +392,14 @@ say so and ask the owner first.
   `credentials.modify` under a lock on the file, and the refresh re-reads the entry first and skips when another
   session renewed it (measured in pi 1.5.2's source, `dist/core/auth-storage.js` and `pi-ai/dist/auth/resolve.js`), so
   no `max_runs` limit and no lock of ours. Its local review runs on the same provider, with `gpt-6.1-sol`.
+- **The wait's notify command may keep its token in a file** (2026-12-20, the owner's call, OWL-214). The service's wait
+  after a restart of the Mac runs with a locked keychain, so the `notify_command` cannot read a keychain item then. It may
+  read its secret from a file of mode 600 in the service's user's home. The file holds only the notice service's token,
+  and that token can only send to the owner: never a Linear key, a GitHub key or another key of the loop. This is a
+  second exception to "no key in a file on the owner's machine", beside the pi sign-in above. The cost: while the
+  service's user is the agents' user, a run as that user can read the file; after the move to the orchestrator's user no
+  run is there. Without the exception the wait after a restart is silent for a notice service that needs a token
+  (OWL-213).
 - **LithosAI is one more inference provider, and its thinking levels are its own** (2026-11-22, the owner's call). The
   profile `pi-lithosai` runs pi on LithosAI's OpenAI-compatible Chat Completions API (`https://api.lithosai.cloud/v1`)
   with a key of the agents' own: the Keychain item `lithosai-key`, optional since the owner may switch later, and
