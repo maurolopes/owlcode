@@ -3,6 +3,7 @@ loop with fakes for the two reads. No network, no `gh`."""
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import importlib.util
 import json
@@ -2934,6 +2935,51 @@ def test_check_knows_the_files_that_the_install_copies() -> None:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     assert set(orch.INSTALLED_FILES) == set(module.FILES)
+    assert module.FILES["orchestrator/hosts.py"] == "hosts.py"  # beside the installed orchestrator.py, which loads it (OWL-226)
+
+
+def test_the_installed_copy_loads_hosts_py_from_its_own_folder_only(tmp_path: Path) -> None:
+    """The service runs `python -I` on the installed copy, and -I keeps the script's folder out of sys.path. `sibling` loads
+    hosts.py from the folder of the resolved `__file__`: never from the working folder, sys.path or the environment (OWL-226)."""
+    copy, work = tmp_path / "lib", tmp_path / "work"
+    copy.mkdir()
+    work.mkdir()
+    for name in ("orchestrator.py", "hosts.py"):
+        (copy / name).write_text((REAL_REPO / "orchestrator" / name).read_text())
+    (work / "hosts.py").write_text("raise SystemExit('the planted hosts.py loaded')\n")
+    probe = tmp_path / "probe.py"
+    probe.write_text("import importlib.util, sys\n"
+                     "sys.path.insert(0, '.')\n"  # the working folder first: the load reads no sys.path
+                     f"spec = importlib.util.spec_from_file_location('orchestrator_copy', {str(copy / 'orchestrator.py')!r})\n"
+                     "module = importlib.util.module_from_spec(spec)\n"
+                     "sys.modules[spec.name] = module\n"
+                     "spec.loader.exec_module(module)\n"
+                     "print(sys.modules['orchestrator_hosts'].__file__, module.ProcessHost.__module__)\n")
+    env = {**os.environ, "PYTHONPATH": str(work)}
+
+    def run(*argv: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, "-I", *argv], cwd=work, env=env, capture_output=True, text=True, check=False)
+
+    loaded = run(str(probe))
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.split() == [str((copy / "hosts.py").resolve()), "orchestrator_hosts"]
+    script = run("-u", str(copy / "orchestrator.py"), "--help")  # as the service starts it
+    assert script.returncode == 0 and script.stdout.startswith("usage: orchestrator.py"), script.stderr
+    (copy / "hosts.py").unlink()
+    alone = run("-u", str(copy / "orchestrator.py"), "--help")  # with no hosts.py beside it, the planted one does not stand in
+    assert alone.returncode != 0 and str(copy / "hosts.py") in alone.stderr and "planted" not in alone.stdout + alone.stderr
+
+
+def test_orchestrator_py_takes_one_list_of_names_from_hosts_py_and_hosts_py_imports_nothing_of_it() -> None:
+    """mypy reads the names from the import under TYPE_CHECKING, and the run gets them from `HOST_NAMES`: one list."""
+    source = REAL_REPO / "orchestrator"
+    imports = [node for node in ast.walk(ast.parse((source / "orchestrator.py").read_text())) if isinstance(node, ast.ImportFrom)]
+    assert sorted(a.name for node in imports if node.module == "hosts" for a in node.names) == sorted(orch.HOST_NAMES)
+    assert all(getattr(orch, name) is getattr(orch._hosts, name) for name in orch.HOST_NAMES)
+    own = ast.parse((source / "hosts.py").read_text())
+    named = {a.name for node in ast.walk(own) if isinstance(node, ast.Import) for a in node.names}
+    named |= {node.module or "" for node in ast.walk(own) if isinstance(node, ast.ImportFrom)}
+    assert not {name for name in named if "orchestrator" in name}
 
 
 def test_read_log_tail_and_installed_commits(tmp_path: Path) -> None:

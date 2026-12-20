@@ -95,6 +95,7 @@ from typing import Any
 # What the service runs, as paths in the checkout -> paths in the installed folder.
 FILES = {
     "orchestrator/orchestrator.py": "orchestrator.py",
+    "orchestrator/hosts.py": "hosts.py",  # orchestrator.py loads it from its own folder only (`sibling`)
     "orchestrator/model-catalog.json": "model-catalog.json",
     "orchestrator/deploy/service.py": "service.py",
     ".github/linear.py": ".github/linear.py",  # the config's `linear.script` is ".github/linear.py", from the installed folder
