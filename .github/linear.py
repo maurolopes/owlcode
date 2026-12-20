@@ -63,8 +63,10 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
     python3 .github/linear.py triage-set KEY [--priority urgent|high|medium|low] [--size XS|S|M|L]
                                                                the priority and size of an issue in Triage; refused in any
                                                                other state (the triage: agents/planner.md)
-    python3 .github/linear.py setup TEAM [--dry-run]           the team's states, labels, git automations and triage inbox as
-                                                               agents/README.md "Setting up a product" asks; safe to run again
+    python3 .github/linear.py setup TEAM [--dry-run] [--verbose]
+                                                               the team's states, labels, git automations and triage inbox as
+                                                               agents/README.md "Setting up a product" asks; safe to run again;
+                                                               prints the changes, then `No change: N items` (--verbose lists them)
 
 The API key is in the environment, never a file (AGENTS.md "How to work here": no key in a file on the owner's machine;
 on a runner it is the Actions secret): the variable of the team that the command names, by its TEAM or by its issue
@@ -947,14 +949,16 @@ class Linear:
                 "states": sorted(team.get("states", {}).get("nodes", []), key=lambda s: float(s.get("position") or 0)),
                 "automations": [n for n in team.get("gitAutomationStates", {}).get("nodes", []) if not n.get("targetBranch")]}
 
-    def setup_labels(self, key: str, team_id: str, dry: bool) -> list[str]:
+    def setup_labels(self, key: str, team_id: str, dry: bool) -> tuple[list[str], list[str]]:
         """The labels of "The issue states": `follow-up`, `fast-lane`, `hands-off`, `restart`, the difficulty labels
         `needs-judgment` and `intricate`, the decider's `decided` and the owner's `overturned`, and the group Area with one label per area
-        inside it. A label counts when it is the team's or the workspace's; an area's label only inside the group."""
+        inside it. A label counts when it is the team's or the workspace's; an area's label only inside the group.
+        Returns the lines of what changes (or needs the owner) and the lines of what stays."""
         names = [*LABELS, AREA, *AREAS]
         existing = [n for n in self.post(LABELS_QUERY, {"names": names}).get("issueLabels", {}).get("nodes", [])
                     if n.get("team") is None or n["team"].get("key") == key]
         lines: list[str] = []
+        same: list[str] = []
         group: str | None = None
         no_group = False  # the name Area is taken by a label that is not the group: no area label can go in
         for name in names:
@@ -963,7 +967,7 @@ class Linear:
                     and (n.get("parent") or {}).get("name") == parent]
             where = f" (in {AREA})" if parent else ""
             if fits:
-                lines.append(f"label {name}{where}: exists" + (" (the workspace's)" if fits[0].get("team") is None else ""))
+                same.append(f"label {name}{where}: exists" + (" (the workspace's)" if fits[0].get("team") is None else ""))
                 if name == AREA:
                     group = str(fits[0]["id"])
                 continue
@@ -989,18 +993,19 @@ class Linear:
                 raise Failed(f"issueLabelCreate refused for {name}")
             if name == AREA:
                 group = str(made["issueLabel"]["id"])
-        return lines
+        return lines, same
 
-    def setup(self, key: str, dry: bool) -> list[str]:
+    def setup(self, key: str, dry: bool) -> tuple[list[str], list[str]]:
         """Make the team what agents/README.md "Setting up a product" asks for: the states, the labels, the git automations,
         the triage inbox. Each step reads first and changes only what differs, so a second run changes nothing. The lines
-        say what exists and what changes; `dry` sends no mutation."""
+        say what changes (the first list) and what stays (the second); `dry` sends no mutation."""
         team = self.team_setup(key)
         lines: list[str] = []
+        same: list[str] = []
         ids = {str(s["name"]).casefold(): str(s["id"]) for s in team["states"]}
         for name, kind in STATES:
             if name.casefold() in ids:
-                lines.append(f"state {name}: exists")
+                same.append(f"state {name}: exists")
                 continue
             if name == MERGE and OLD_MERGE.casefold() in ids:
                 # the state that holds the owner's action on a pull request keeps its issues: renamed, and put after Approved
@@ -1030,13 +1035,15 @@ class Linear:
             if not made.get("success"):
                 raise Failed(f"workflowStateCreate refused for {name}")
             ids[name.casefold()] = str(made["workflowState"]["id"])
-        lines += self.setup_labels(key, team["id"], dry)
+        label_lines, label_same = self.setup_labels(key, team["id"], dry)
+        lines += label_lines
+        same += label_same
         rules = {str(r["event"]): r for r in team["automations"]}
         for event, wanted in AUTOMATIONS.items():
             rule = rules.get(event)
             current = (rule.get("state") or {}).get("name") if rule else None
             if str(current or "").casefold() == (wanted or "").casefold():
-                lines.append(f"automation {event}: {wanted or 'none'} (unchanged)")
+                same.append(f"automation {event}: {wanted or 'none'} (unchanged)")
                 continue
             lines.append(f"automation {event}: {current or 'none'} -> {wanted or 'none'}")
             if dry:
@@ -1053,14 +1060,14 @@ class Linear:
             if not self.post(mutation, {"input": rule_input}).get("gitAutomationStateCreate", {}).get("success"):
                 raise Failed(f"gitAutomationStateCreate refused for {event}")
         if team["triage"]:
-            lines.append("triage: on")
+            same.append("triage: on")
         else:
             lines.append("triage: off -> on")
             if not dry:
                 mutation = "mutation TeamUpdate($id: String!, $input: TeamUpdateInput!) { teamUpdate(id: $id, input: $input) { success } }"
                 if not self.post(mutation, {"id": team["id"], "input": {"triageEnabled": True}}).get("teamUpdate", {}).get("success"):
                     raise Failed("teamUpdate refused for the triage inbox")
-        return lines
+        return lines, same
 
 
 def parser() -> argparse.ArgumentParser:
@@ -1130,6 +1137,7 @@ def parser() -> argparse.ArgumentParser:
     setup = sub.add_parser("setup", help="the team's states, labels, git automations and triage inbox as the loop needs them")
     setup.add_argument("team")
     setup.add_argument("--dry-run", action="store_true", help="read the team and print the changes; change nothing")
+    setup.add_argument("--verbose", action="store_true", help="also list the items that stay")
     return top
 
 
@@ -1196,8 +1204,15 @@ def run(argv: list[str], post: Post | None = None, environ: Mapping[str, str] | 
             print("set")
         elif args.command == "setup":
             key = args.team.upper()
-            for line in api.setup(key, args.dry_run):
-                print(line)
+            changes, same = api.setup(key, args.dry_run)
+            if changes:
+                print("Will change:" if args.dry_run else "Changed:")
+                for line in changes:
+                    print(line)
+            print(f"No change: {len(same)} items")
+            if args.verbose:
+                for line in same:
+                    print(line)
             if args.dry_run:
                 print("dry run: nothing changed")
             else:

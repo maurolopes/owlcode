@@ -519,19 +519,18 @@ def test_setup_makes_the_states_labels_automations_and_inbox_the_loop_needs(caps
     fake = Fake()
     assert linear.run(["setup", "abc"], post=fake) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "state Decide: new (unstarted)", "the state of an open choice (DECISIONS.md \"Two states wait on the owner\")"
-    out = out[1:]
-    assert out[:6] == ["state Todo: exists", "state In Progress: exists", "state In Review: new (started)", "state Approved: new (started)",
-                       "state Merge: new (started)", "state Done: exists"]
-    assert out[6:14] == ["label follow-up: exists (the workspace's)", "label fast-lane: new", "label hands-off: new", "label restart: new",
+    assert out[0] == "Changed:" and out[1] == "state Decide: new (unstarted)", \
+        "the state of an open choice (DECISIONS.md \"Two states wait on the owner\")"
+    out = out[2:]
+    assert out[:3] == ["state In Review: new (started)", "state Approved: new (started)", "state Merge: new (started)"]
+    assert out[3:10] == ["label fast-lane: new", "label hands-off: new", "label restart: new",
                          "label needs-judgment: new", "label intricate: new", "label decided: new", "label overturned: new"], \
         "another team's label is not this team's; the difficulty labels and the decider's two labels are team labels"
-    assert out[14:22] == ["label Area: new", *(f"label {a} (in Area): new"
+    assert out[10:18] == ["label Area: new", *(f"label {a} (in Area): new"
                                                for a in ("backend", "frontend", "workflow", "infra", "orchestrator", "docs", "business"))]
-    out = out[:10] + out[22:]
-    assert out[10:15] == ["automation draft: none -> In Progress", "automation start: In Progress -> In Review", "automation review: In Progress -> none",
-                         "automation mergeable: none (unchanged)", "automation merge: Done (unchanged)"]
-    assert out[15] == "triage: off -> on" and out[16].startswith("team ABC now: states Todo, In Progress, Done, Canceled; triage off; no Triage state yet")
+    assert out[18:21] == ["automation draft: none -> In Progress", "automation start: In Progress -> In Review", "automation review: In Progress -> none"]
+    assert out[21:23] == ["triage: off -> on", "No change: 6 items"], "3 states, the workspace's label and 2 automations stay"
+    assert out[23].startswith("team ABC now: states Todo, In Progress, Done, Canceled; triage off; no Triage state yet")
     made = [(name, v) for name, v in fake.calls if name == "StateCreate"]
     assert [v["input"]["name"] for _, v in made] == ["Decide", "In Review", "Approved", "Merge"]
     assert [v["input"]["position"] for _, v in made] == [2, 3, 4, 5], "Decide after Todo; the rest after In Progress, in the order the loop walks them"
@@ -572,7 +571,9 @@ def test_setup_dry_run_lists_the_rename_and_sends_none(capsys):
     fake = Fake(team=old_team())
     assert linear.run(["setup", "ABC", "--dry-run"], post=fake) == 0
     out = capsys.readouterr().out.splitlines()
-    assert "state Merge: renamed from Escalated" in out and not any("Escalated: " in line and "renamed" not in line for line in out)
+    assert out[0] == "Will change:" and "state Merge: renamed from Escalated" in out[:3]
+    assert not any("Escalated: " in line and "renamed" not in line for line in out)
+    assert not any(line.endswith(": exists") for line in out), "what stays is only counted"
     assert [name for name, _ in fake.calls] == ["Setup", "Labels"], "a dry run sends no mutation"
     fresh = Fake()
     assert linear.run(["setup", "ABC", "--dry-run"], post=fresh) == 0
@@ -590,12 +591,19 @@ def test_setup_changes_nothing_on_a_ready_team_and_on_a_dry_run(capsys):
     fake = Fake(team=READY, labels=done)
     assert linear.run(["setup", "ABC"], post=fake) == 0
     out = capsys.readouterr().out
-    assert "new" not in out and "->" not in out and "triage: on" in out and out.endswith("; triage on\n")
+    assert "new" not in out and "->" not in out and "Changed:" not in out and out.startswith("No change: 29 items\n")
+    assert out.endswith("; triage on\n") and "exists" not in out.split("team ABC now")[0], "no unchanged line without --verbose"
     assert [name for name, _ in fake.calls] == ["Setup", "Labels", "Setup"], "reads only"
+    fake = Fake(team=READY, labels=done)
+    assert linear.run(["setup", "ABC", "--verbose"], post=fake) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "No change: 29 items" and "state Todo: exists" in out and "triage: on" in out and "label backend (in Area): exists" in out, \
+        "--verbose lists the items that stay"
+    assert sum(1 for line in out[1:] if "exists" in line or "unchanged" in line or line == "triage: on") == 29
     fake = Fake()
     assert linear.run(["setup", "ABC", "--dry-run"], post=fake) == 0
     out = capsys.readouterr().out
-    assert "state In Review: new (started)" in out and out.endswith("dry run: nothing changed\n")
+    assert out.startswith("Will change:\n") and "state In Review: new (started)" in out and out.endswith("dry run: nothing changed\n")
     assert "label decided: new" in out.splitlines() and "label overturned: new" in out.splitlines(), \
         "a dry run on a fresh team lists the decider's labels (agents/decider.md)"
     assert [name for name, _ in fake.calls] == ["Setup", "Labels"], "a dry run sends no mutation"
