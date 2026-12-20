@@ -183,6 +183,7 @@ class Service:
     projects: tuple[ProjectUser, ...] = ()  # each product and its agents' user, the first product first
     clone: str = ""  # `[service] clone`: the clone of the loop's repository that `--check` fetches, the one clone that user may hold
     app_client_id: str = ""  # [service] app_client_id: the orchestrator's own GitHub App (OWL-70); "" when none is set
+    notify_command: str = ""  # the config's top-level `notify_command`; service.py gets it as `--notify` (OWL-213); "" when none is set
 
     @property
     def stage(self) -> Path:
@@ -327,7 +328,7 @@ def load_service(config: Path) -> Service:
     return Service(str(table["user"]), Path(table["install_dir"]), Path(table["python"]), str(table["label"]),
                    Path(table["log_file"]), str(table["keychain_check"]), config, keys, project_users(data, config),
                    str(table.get("clone") or ""),
-                   str(table.get("app_client_id") or ""))
+                   str(table.get("app_client_id") or ""), str(data.get("notify_command") or ""))
 
 
 Run = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -400,7 +401,7 @@ def plist_for(svc: Service) -> bytes:
     type, restarted whenever it ends. service.py and orchestrator.py append their lines to the log file themselves
     (`--log`); launchd's own output goes to the crash log."""
     service = ["/usr/bin/python3", "-I", str(svc.install_dir / "service.py"), "--period", "60", "--user", svc.user,
-               "--why", WHY.format(user=svc.user),
+               "--why", WHY.format(user=svc.user), *(["--notify", svc.notify_command] if svc.notify_command else []),
                "--log", str(svc.log_file), "--check", svc.keychain_check, "--",
                "/usr/bin/python3", "-I", str(svc.install_dir / "agent_user.py"), "run", "--",
                *with_keys(svc, svc.install_dir, [str(svc.python), "-I", "-u", str(svc.install_dir / "orchestrator.py"),

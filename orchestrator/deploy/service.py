@@ -16,6 +16,13 @@ and nothing reads the agents' keys; `install.py check` fails while the job is lo
 
     service.py --period 60 --user NAME --why "the agent's keychain is locked in the service's session ..." --log FILE --check "security find-generic-password ... -w ..." -- CMD ARGS...
 
+The owner's notice (OWL-213): `--notify COMMAND` is the config's `notify_command`, which `install.py` writes into these
+arguments, because this script reads no config. While the check fails, the command gets one line on its standard input
+with the rules of `orchestrator.py`'s notice (OWL-141): `halted: WHY` when the wait starts, then `still halted, AGE: WHY` once
+a day at the first try from 09:00 of the local time (a start after 09:00 sends no late line for that day). A try
+sends no line of its own. The command has 10 s and the environment `PATH`, `HOME`, `USER`, `LANG` and `TMPDIR` only; a
+failure is one log line, never a stop. When the check passes, the orchestrator sends the next line.
+
 Each team's Linear key: a Linear key reaches one workspace, so a team in a second workspace has a key of its own,
 in a variable that its `linear_key_env` names. `agent_user.py run` gives the process only LINEAR_API_KEY, and it clears the
 key variables of its caller. So the service runs this script a second time inside `agent_user.py run`, with no `--check` (it
@@ -40,6 +47,9 @@ import time
 from datetime import datetime, timezone
 from collections.abc import Callable, MutableMapping, Sequence
 
+NOTIFY_SECONDS = 10  # the same limit as orchestrator.py's notice
+NOTIFY_ENV = ("PATH", "HOME", "USER", "LANG", "TMPDIR")
+DAILY_HOUR = 9  # the daily line goes out at the first try of the local time from this hour
 WAITING = "waiting:"  # orchestrator.py --check reads this word
 VARIABLE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 
@@ -48,14 +58,64 @@ def stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def age_text(seconds: float) -> str:
+    """`5 min`, `3 h` (from 60 min), `1 d` (from 24 h)."""
+    minutes = max(0, int(seconds // 60))
+    return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h" if minutes < 1440 else f"{minutes // 1440} d"
+
+
+class WaitNotice:
+    """The owner's lines while the check fails: `halted: WHY` once at the first try, `still halted, AGE: WHY` at the first
+    try from 09:00 of each later day. `send` takes one line and never raises."""
+
+    def __init__(self, send: Callable[[str], None], clock: Callable[[], float] = time.time) -> None:
+        self.send, self.clock = send, clock
+        self.began: float | None = None
+        self.daily_on = ""
+
+    def step(self, why: str) -> None:
+        now = self.clock()
+        local = datetime.fromtimestamp(now).astimezone()
+        today = local.strftime("%Y-%m-%d")
+        if self.began is None:
+            self.began = now
+            self.daily_on = today if local.hour >= DAILY_HOUR else ""  # a start after 09:00 sends no late line for that day
+            self.send(f"halted: {why}")
+        elif local.hour >= DAILY_HOUR and self.daily_on != today:
+            self.daily_on = today
+            self.send(f"still halted, {age_text(now - self.began)}: {why}")
+
+
+def notify_sender(command: str, out: Callable[[str], None],
+                  run: Callable[..., subprocess.CompletedProcess[str]] | None = None) -> Callable[[str], None]:
+    """A sender that runs `command` with the line on its standard input and `NOTIFY_ENV` only (no Linear key). A failure
+    is one log line."""
+    def send(line: str) -> None:
+        env = {name: os.environ[name] for name in NOTIFY_ENV if name in os.environ}
+        try:
+            code = (run or subprocess.run)(shlex.split(command), input=line + "\n", capture_output=True, text=True, timeout=NOTIFY_SECONDS,
+                       check=False, env=env).returncode
+        except subprocess.TimeoutExpired:
+            out(f"{stamp()} notify failed: timed out after {NOTIFY_SECONDS} s")
+        except (OSError, ValueError) as e:
+            out(f"{stamp()} notify failed: {type(e).__name__}")
+        else:
+            if code:
+                out(f"{stamp()} notify failed: exit {code}")
+    return send
+
+
 def wait_then_run(check: Sequence[str], command: Sequence[str], period: float, why: str,
                   run: Callable[[Sequence[str]], int], sleep: Callable[[float], None],
-                  execute: Callable[[Sequence[str]], None], out: Callable[[str], None]) -> None:
+                  execute: Callable[[Sequence[str]], None], out: Callable[[str], None],
+                  notice: WaitNotice | None = None) -> None:
     """Run `check` until it exits 0, one waiting line per try, then hand the process to `command`."""
     while True:
         code = run(check)
         if code == 0:
             break
+        if notice:
+            notice.step(why)
         out(f"{stamp()} {WAITING} {why} (the check exited {code}); next try in {int(period)} s")
         sleep(period)
     out(f"{stamp()} starting the orchestrator")
@@ -124,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", help="the check, one shell-quoted string; with none, nothing is waited for")
     parser.add_argument("--env-from", action="append", default=[], metavar="VAR=LOOKUP",
                         help="put the output of the keychain command LOOKUP into the environment as VAR; repeatable")
+    parser.add_argument("--notify", help="the owner's notice command (the config's notify_command): one line on its standard input while the check fails")
     parser.add_argument("--why", default="the check fails", help="what a failed check means, for the waiting line")
     parser.add_argument("--period", type=float, default=60.0)
     parser.add_argument("--user", help="run only as this user; as another user, write one line and idle")
@@ -145,7 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     if opts.env_from:
         env_from(opts.env_from, lookup_key, os.environ, out)
     if opts.check:
-        wait_then_run(shlex.split(opts.check), command, opts.period, opts.why, run_quiet, time.sleep, execute, out)
+        notice = WaitNotice(notify_sender(opts.notify, out)) if opts.notify else None
+        wait_then_run(shlex.split(opts.check), command, opts.period, opts.why, run_quiet, time.sleep, execute, out, notice)
     else:
         execute(command)  # no line: the outer step wrote "starting the orchestrator", and a `check` or a dry round must print only its own lines
     return 0  # not reached: execute replaced the process
