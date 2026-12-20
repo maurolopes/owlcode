@@ -712,6 +712,7 @@ def test_a_rerun_lifts_the_code_owners_guard_only_for_the_owners_label_on_github
         assert MERGE not in calls and "pr merge 7 -R owner/repo --disable-auto" in calls and ADD_LABEL in calls, case
         assert issue_calls(calls)[-1] == "linear state ABC-9 Owner action", case
         assert calls.index("pr merge 7 -R owner/repo --disable-auto") < calls.index(ADD_LABEL), "auto-merge goes off first"
+        assert all(calls.index(c) < calls.index(ADD_LABEL) for c in REMOVE_LABELS), "an earlier action label (rerun-needed) goes off before the new one"
     run, calls = rerun_merge(tmp_path / "lift", [open_, owned, label("maurolopes")])
     assert run.returncode == 0 and MERGE in calls and ADD_LABEL not in calls, run.stdout
     assert "auto-merge also for these files (mise.toml)" in run.stdout

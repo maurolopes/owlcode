@@ -170,7 +170,7 @@ call, 2026-12-05, OWL-87):
 | Key | Permissions | The calls that need them |
 |---|---|---|
 | A project's agents' user (`linear-key` in its keychain, `agent_user.py user`): its teams are the product's and the loop's, because a run files the loop issue that its work needs | Read and Write | Read: every read (`linear.py list`, `issue`). Write: the run's moves and labels (`issueUpdate`), its comments (`commentCreate`), its new issues (`issueCreate`), its blocked-by links (`issueRelationCreate`) and its projects (`projectCreate`) |
-| The service (each team's Linear key in the orchestrator's keychain) | Read, Create comments and Issues (`issues:create`); no Write | Read: each round's reads. Create comments: the run line and the comment of an escalation or a halt (`commentCreate`). Issues: the moves to Merge and to Done (`issueUpdate`) and the halt notice (`issueCreate`) |
+| The service (each team's Linear key in the orchestrator's keychain) | Read, Create comments and Issues (`issues:create`); no Write | Read: each round's reads. Create comments: the run line and the comment of an escalation or a halt (`commentCreate`). Issues: the moves to Owner action and to Done (`issueUpdate`) and the halt notice (`issueCreate`) |
 | The service with `queue_issue` | the service's, and maybe Write | the edit of the queue comment (`commentUpdate`). Not measured: when the queue comment does not change, add Write to the service's key |
 
 A run whose key lacks the loop's team sees `linear.py: no team NAME`, and `list` of that team gives `[]`. Add the team to

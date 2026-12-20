@@ -244,6 +244,7 @@ def owners_wait(env: Mapping[str, str], issue: Issue, owned: list[str], waits: s
         off = gh("pr", "merge", pr, "-R", repo, "--disable-auto")
         if off.returncode:
             return fail(off)
+    remove_action_labels(repo, pr)  # the rerun answered an earlier wait (a failed gate, a refused merge); this is a new one
     add_label(repo, pr, APPROVAL_LABEL)
     files = "\n".join(f"- {name}" for name in owned)
     start = f"The gates passed on a rerun at {head[:7]}, but the check verdict waits for the owner's label owner-approved."

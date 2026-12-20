@@ -56,7 +56,7 @@
         the change touches its section "Autonomous runs" or a `## ` heading, read against the AGENTS.md of the current
         folder, main's. A pull
         request that changes one gets no auto-merge and no passed check `verdict` on the reviewer app's approve, and its
-        issue goes to Merge; the owner merges it, or the owner's label `owner-approved` alone passes the check and
+        issue goes to Owner action; the owner merges it, or the owner's label `owner-approved` alone passes the check and
         turns on auto-merge for the head the owner labeled (OWL-168)
     python3 .github/verdict.py guarded CODEOWNERS [--agents PATH] < FILES
         the guarded changes of FILES that are not the owner's (the owner's call, 2026-12-06): the list `guarded` beside
