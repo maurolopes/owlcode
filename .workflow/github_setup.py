@@ -24,8 +24,10 @@ What it does, each step safe to run again:
    recommend it (the owner's call, 2026-12-08): the check `verdict` is the guard of those files, and the owner's label
    `owner-approved` alone merges them, which the code owner review would hold for a second step. Without the flag the
    step turns an existing code owner review off, and prints that it does. Nobody is on the bypass
-   list (so no agent's GitHub App can push to main) unless --bypass-admin puts the repository admin role there: the
-   owner can then always merge by hand, recorded as a bypass. Rulesets on a private repository need a paid plan
+   list (so no agent's GitHub App can push to main) unless --bypass-admin puts the repository admin role there with the
+   mode `pull_request`: the owner can then merge a pull request by hand past the rules, recorded as a bypass, and a
+   direct push to main is refused for everyone. An admin role on the list with another mode (`always`) is corrected to
+   `pull_request`, with the flag or without it (OWL-237). Rulesets on a private repository need a paid plan
    (GitHub Pro for a personal account). When the ruleset exists, the script reads it in full and changes only its own
    rules (deletion, non_fast_forward, pull_request, required_status_checks). Without --check, the required checks stay
    as they are; --check replaces them; --no-checks removes them. Other rules and other bypass actors stay as they are,
@@ -105,7 +107,13 @@ AREA_LABELS: dict[str, tuple[str, str]] = {
 LABEL_TEXT_MAX = 100
 AREA_COLOR = "4ea7fc"
 
-ADMIN = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}  # the repository admin role: the owner
+# The repository admin role: the owner. The mode `pull_request` lets the admin merge a pull request past the rules, and
+# GitHub refuses a direct push to main. The mode `always` lets any token of the owner's account push to main (OWL-237).
+ADMIN = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}
+
+
+def _is_admin(actor: dict[str, Any]) -> bool:
+    return actor.get("actor_type") == ADMIN["actor_type"] and actor.get("actor_id") == ADMIN["actor_id"]
 
 
 def merges(auto_merge: bool) -> dict[str, Any]:
@@ -218,6 +226,7 @@ def merge_ruleset(current: dict[str, Any] | None, checks: list[str], no_checks: 
     Without `checks` and without `no_checks`, the current required checks stay. `checks` replaces them; `no_checks`
     removes the rule. A rule type outside MANAGED, other bypass actors and the extra branch patterns stay as they are;
     `bypass_admin` adds the repository admin role to the bypass list (and never removes it: the owner does that by hand).
+    An admin role already on the list gets the mode `pull_request`, with `bypass_admin` or without it.
     """
     wanted = ruleset(checks, approvals, dismiss_stale, code_owners, bypass_admin)
     if current is None:
@@ -250,8 +259,9 @@ def merge_ruleset(current: dict[str, Any] | None, checks: list[str], no_checks: 
     include = list(ref.get("include", []))
     if "~DEFAULT_BRANCH" not in include:
         include.append("~DEFAULT_BRANCH")
-    bypass = list(current.get("bypass_actors", []))
-    if bypass_admin and not any(a.get("actor_type") == ADMIN["actor_type"] and a.get("actor_id") == ADMIN["actor_id"] for a in bypass):
+    # The admin role on the list always gets the mode `pull_request`, with the flag or without it (OWL-237).
+    bypass = [{**a, "bypass_mode": ADMIN["bypass_mode"]} if _is_admin(a) else a for a in current.get("bypass_actors", [])]
+    if bypass_admin and not any(_is_admin(a) for a in bypass):
         bypass.append(dict(ADMIN))
     return {"name": RULESET, "target": "branch", "enforcement": "active",
             "bypass_actors": bypass,
@@ -290,7 +300,14 @@ def ruleset_changes(current: dict[str, Any] | None, wanted: dict[str, Any]) -> l
     if _rule(old_rules, CHECKS) and _rule(new_rules, CHECKS) and old_checks == new_checks and \
             _canon(_rule(old_rules, CHECKS) or {}) != _canon(_rule(new_rules, CHECKS) or {}):
         lines.append(f"changes rule {CHECKS}")
-    if sorted(map(_canon, cur.get("bypass_actors", []))) != sorted(map(_canon, wanted["bypass_actors"])):
+    old_bypass, new_bypass = list(cur.get("bypass_actors", [])), list(wanted["bypass_actors"])
+    old_admin = next((a for a in old_bypass if _is_admin(a)), None)
+    new_admin = next((a for a in new_bypass if _is_admin(a)), None)
+    if old_admin and new_admin and old_admin.get("bypass_mode") != new_admin.get("bypass_mode"):
+        lines.append(f"the admin role bypasses through a pull request only (was: {old_admin.get('bypass_mode')})")
+        # The mode is said; the rest of the list is compared with the admin's mode set to the wanted one.
+        old_bypass = [{**a, "bypass_mode": new_admin.get("bypass_mode")} if _is_admin(a) else a for a in old_bypass]
+    if sorted(map(_canon, old_bypass)) != sorted(map(_canon, new_bypass)):
         lines.append("changes the bypass list")
     return lines
 
@@ -507,7 +524,7 @@ def main(argv: list[str] | None = None) -> int:
                              "a GitHub App's approve never counts: gate an agent reviewer with --check verdict")
     parser.add_argument("--dismiss-stale", action="store_true", help="a push dismisses the approvals of --approvals")
     parser.add_argument("--code-owners", action="store_true", help="a review from the code owners (CODEOWNERS) is required")
-    parser.add_argument("--bypass-admin", action="store_true", help="the repository admin role on the bypass list: the owner can always merge")
+    parser.add_argument("--bypass-admin", action="store_true", help="the repository admin role on the bypass list, through a pull request only: the owner can merge by hand")
     parser.add_argument("--auto-merge", action="store_true", help="allow auto-merge in the repository (a tool may queue a merge)")
     parser.add_argument("--app", action="append", default=[], metavar="SLUG",
                         help="a GitHub App to install on the repository (repeat): the product's implementer and reviewer apps")
