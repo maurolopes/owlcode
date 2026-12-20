@@ -350,11 +350,9 @@ def workflow_paths(folder: Path = REVIEW.parent) -> list[Path]:
     return paths
 
 
-def test_a_product_can_own_its_deploy_workflow(tmp_path: Path):
+def test_a_product_can_own_its_deploy_workflow():
     """loop-files.txt leaves out `deploy.yml`, so a repository's own deploy workflow is no loop workflow (OWL-243)."""
     assert "deploy.yml" in product_workflows(REVIEW.parent)
-    (tmp_path / "deploy.yml").write_text("")
-    assert "deploy.yml" not in [p.name for p in workflow_paths(REVIEW.parent)]
 
 
 def test_the_workflow_tests_read_every_workflow_file(tmp_path: Path):

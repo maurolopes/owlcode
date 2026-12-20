@@ -41,7 +41,7 @@ agents/
 # The product check runs the loop's listed tests in a product-shaped tree: the loop's own gates run it (OWL-208).
 !.workflow/product_check.py
 
-# The scripts and the workflows of the review loop (gates.yml, caches.yml, race-hunt.yml and leak.yml are the product's own: they stay out,
+# The scripts and the workflows of the review loop (gates.yml, caches.yml, race-hunt.yml, leak.yml and deploy.yml are the product's own: they stay out,
 # and so do the scripts that only they run). code-changed.sh and gates-needed.sh stay out too: each product writes its own, since they
 # sort the product's paths into docs, code and the gates that a change needs. The loop calls code-changed.sh (the pre-push
 # hook, the review); only the product's own gates-plan.sh calls gates-needed.sh.
