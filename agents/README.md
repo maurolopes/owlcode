@@ -198,12 +198,13 @@ and the closes of a host that is no longer `session_host`.
 ## The issue states
 
 Triage, Backlog (parked: work that waits for a condition, or an open blocker; a condition gets a measurable `Take it when:` line, and with no trigger the owner gives one or cancels the issue; an open blocker is named by its link: `planner.md` "The issue"; a flake issue that the hunt cannot make fail again is parked this way, never canceled: "A flake that did not repeat" below), Todo, In Progress,
-In Review, Merge, Approved, Done (merged), Canceled (the owner dropped the issue), Decide, and Linear's own Duplicate.
-Decide and Merge wait on the owner (DECISIONS.md "Two states wait on the owner"): Decide holds an issue with an open
+In Review, Merge, Owner action, Approved, Done (merged), Canceled (the owner dropped the issue), Decide, and Linear's own Duplicate.
+Decide, Merge and Owner action wait on the owner (DECISIONS.md "Two states wait on the owner"): Decide holds an issue with an open
 choice (a new issue's section "Decision", a run's question, a `needs-decision` verdict, a pull request still blocked
-after the last round), Merge an action of the owner on a pull request. Only
+after the last round), Merge and Owner action an action of the owner on a pull request (Owner action replaces Merge: the next
+paragraph, OWL-238; until part 3 removes Merge, both exist and every reader accepts both). Only
 the owner moves an issue from Triage to Todo or to Backlog, and from Backlog to Todo (in a triage, the owner's answer in
-the session is the move: `planner.md` "The triage"), and only the owner answers an issue in Decide or Merge, but for one case: the decider answers an issue in Decide
+the session is the move: `planner.md` "The triage"), and only the owner answers an issue in Decide, Merge or Owner action, but for one case: the decider answers an issue in Decide
 whose choice passes the three tests of `decider.md` and is on no item of its list. The owner
 answers an issue in Decide on the issue and moves it to Todo, Backlog or Canceled: that move is the answer. The
 decider's answer is one comment (`Decider's answer, DATE: ...`), the label `decided` and the move to Todo: that move is

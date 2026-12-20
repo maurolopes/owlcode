@@ -192,7 +192,9 @@ def test_a_products_areas_come_from_the_file_that_linear_py_reads(tmp_path, monk
     areas.write_text(json.dumps({"backend": "A long text " * 20, "billing": "x" * 300}))
     got = setup.area_labels({"LINEAR_AREAS_FILE": str(areas)})
     assert [n for n, _, _ in got] == ["backend", "billing"] and all(len(t) <= setup.LABEL_TEXT_MAX for _, _, t in got)
-    assert got[0][1] == "26b5ce", "a default area keeps its color"
+    assert got[0][1] == "26b5ce" and got[1][1] == setup.AREA_COLOR, "a default area keeps its color"
+    areas.write_text(json.dumps({"backend": "My server"}))
+    assert setup.area_labels({"LINEAR_AREAS_FILE": str(areas)}) == [("backend", "26b5ce", "My server")], "the file's text, also for a default name"
     areas.write_text("[]")
     with pytest.raises(setup.Failed, match="no JSON object"):
         setup.area_labels({"LINEAR_AREAS_FILE": str(areas)})

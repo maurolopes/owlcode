@@ -323,6 +323,12 @@ def test_a_conflict_takes_off_the_label_of_the_action_that_the_pull_request_has(
     assert run.returncode == 0, run.stdout + run.stderr
     assert "api -X DELETE repos/owner/repo/issues/3/labels/patch-needed" in calls
     assert not any("labels/merge" in c or "labels/workflow" in c for c in calls)
+    # a read of the labels that fails, or that finds no label of an action, leaves the old rule: the label `merge` goes off
+    for case, read in (("failed", ("issues/3/labels?per_page=100", "", 1)), ("none", ("issues/3/labels?per_page=100", "workflow\n", 0))):
+        run, calls = run_update(tmp_path / case, [conflict, *view, read, ("issues/3/comments", "", 0)], pulls, more={"LINEAR_API_KEY": "key"},
+                                files=files)
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "api -X DELETE repos/owner/repo/issues/3/labels/merge" in calls and not any("labels/patch-needed" in c for c in calls), case
 
 
 def test_a_conflict_on_a_pull_request_that_waits_for_the_owners_merge_goes_back_to_its_session(tmp_path: Path):

@@ -346,7 +346,8 @@ def loop_numbers(prs: Sequence[Mapping[str, Any]], owner: str, reviewer: str = R
                  + fmt(median_p90(waits)) if whole else "none"))
     # merge dwell: the hours that a label of the owner's wait was on, summed over the pull requests
     rows.append(("merge dwell", f"{sum(merge_minutes(pr) for pr in prs) / 60:.0f} h in all"))
-    # the dwell of each label: the five labels of the state Owner action (OWL-238) each have a row once a pull request carried them
+    # the dwell of each label of OWNER_MERGE_LABELS (`merge`, `escalated` and the five of the state Owner action, OWL-238): a row once a
+    # pull request carried the label
     each = [owner_dwell(pr) for pr in prs]
     for name in OWNER_MERGE_LABELS:
         if any(name in d for d in each):

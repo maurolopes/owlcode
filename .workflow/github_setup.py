@@ -439,8 +439,7 @@ def area_labels(environ: Mapping[str, str]) -> list[tuple[str, str, str]]:
         raise Failed("LINEAR_AREAS_FILE holds no JSON object of area name to text")
     out = []
     for name, text in found.items():
-        color, short = AREA_LABELS.get(name, (AREA_COLOR, text))
-        out.append((str(name), color, short if name in AREA_LABELS else short[:LABEL_TEXT_MAX]))
+        out.append((str(name), AREA_LABELS.get(name, (AREA_COLOR, ""))[0], text[:LABEL_TEXT_MAX]))
     return out
 
 
