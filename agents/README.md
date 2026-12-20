@@ -93,7 +93,11 @@ loop's numbers ("What to measure"). A product can add its own skills.
    `branch-update` checks such a pull request for a conflict too (the label `merge`, no auto-merge, a `verdict` that
    passed or that failed to wait for the owner's label), after the auto-merge ones, so the owner finds it ready to merge. A conflict on it goes back to its
    session as on any other approved pull request (the owner's call, 2026-11-23): one comment per head, the label
-   `merge` off and the issue to In Progress, so the orchestrator wakes the session that opened the pull request. A ready
+   `merge` off and the issue to In Progress, so the orchestrator wakes the session that opened the pull request. A pull request with the label
+   `decide` that the owner answered with `owner-approved` (the label's `labeled` event newer than `decide`'s) is checked
+   the same way, after those ones (OWL-235: GitHub starts no review while it conflicts, so the label is never read): the
+   conflict comment, `decide` off and the issue to In Progress, and the comment says that the owner removes `owner-approved`
+   and adds it again after the merge of main, so that the label is newer than the new head. A ready
    pull request with no check `verdict` at all whose head conflicts with main (GitHub starts no gates and no review for it)
    is picked last, and takes the same path (OWL-160). The
    owner's merge is no new round. A merge of
