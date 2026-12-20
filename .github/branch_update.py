@@ -4,7 +4,7 @@ the next approved pull request that conflicts with main is found, and goes back 
 
     python3 .github/branch_update.py query
         the GraphQL query that reads the open pull requests into main (for `gh api graphql -f query=...`)
-    python3 .github/branch_update.py choose PULLS [--skip N ...]
+    python3 .github/branch_update.py choose PULLS [--skip N ...] [--owner LOGIN]
         what to do, from the query's reply in the file PULLS: `update N SHA` (ask GitHub to merge main into pull request N,
         whose head is SHA, which GitHub refuses with a conflict: the workflow then reports it), `update N SHA escalated`
         when it waits for the owner's merge (the same request, and the word says that there is no auto-merge to turn off;
@@ -78,8 +78,8 @@ QUERY = """query($owner: String!, $name: String!) {
         labels(first: 20) { nodes { name } }
         timelineItems(last: 50, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
           nodes {
-            ... on LabeledEvent { __typename createdAt label { name } }
-            ... on UnlabeledEvent { __typename createdAt label { name } }
+            ... on LabeledEvent { __typename createdAt label { name } actor { login } }
+            ... on UnlabeledEvent { __typename createdAt label { name } actor { login } }
           }
         }
         autoMergeRequest { enabledAt }
@@ -210,20 +210,21 @@ def escalated(pull: dict[str, Any]) -> bool:
     return labelled(pull, "merge")
 
 
-def answered(pull: dict[str, Any]) -> bool:
+def answered(pull: dict[str, Any], owner: str = "") -> bool:
     """Whether the owner answered a pull request with the label `decide`: it has `owner-approved` too, and the last event of
     `owner-approved` is a `labeled` that is newer than the last `labeled` of `decide` (GitHub's timeline, as `verdict-rerun`
-    reads the issue events). Such a pull request waits for the owner's merge, not for an answer (OWL-235). ISO times
+    reads the issue events). The newest `owner-approved` event must be the repository `owner`'s (as `verdict.py` `owner_label_stands`); an empty owner gives False.
+    Such a pull request waits for the owner's merge, not for an answer (OWL-235). ISO times
     of one format compare as text."""
     if not (labelled(pull, "decide") and labelled(pull, "owner-approved")):
         return False
-    last: dict[str, tuple[str, str]] = {}  # the label's newest event: (time, type)
+    last: dict[str, tuple[str, str, str]] = {}  # the label's newest event: (time, type, actor)
     for item in ((pull.get("timelineItems") or {}).get("nodes") or []):
         name = ((item or {}).get("label") or {}).get("name")
-        if name in ("decide", "owner-approved") and (item.get("createdAt") or "") >= last.get(name, ("", ""))[0]:
-            last[name] = (item.get("createdAt") or "", item.get("__typename") or "")
+        if name in ("decide", "owner-approved") and (item.get("createdAt") or "") >= last.get(name, ("", "", ""))[0]:
+            last[name] = (item.get("createdAt") or "", item.get("__typename") or "", str((item.get("actor") or {}).get("login") or ""))
     mine, theirs = last.get("owner-approved"), last.get("decide")
-    return mine is not None and mine[1] == "LabeledEvent" and (theirs is None or mine[0] > theirs[0])
+    return bool(owner) and mine is not None and mine[1] == "LabeledEvent" and mine[2].casefold() == owner.casefold() and (theirs is None or mine[0] > theirs[0])
 
 
 def unknown(pull: dict[str, Any]) -> bool:
@@ -231,7 +232,7 @@ def unknown(pull: dict[str, Any]) -> bool:
     return pull.get("mergeable") == "UNKNOWN"
 
 
-def choose(reply: dict[str, Any], skip: Collection[int] = ()) -> str:
+def choose(reply: dict[str, Any], skip: Collection[int] = (), owner: str = "") -> str:
     """`update N SHA`, `update N SHA escalated`, `update N SHA lost [auto|escalated]`, `update N SHA answered`, `pending N ...` or "" for the query's reply; `skip` holds
     the pull requests this run tried already. No word: auto-merge goes off. `escalated`: the label goes off
     (no auto-merge). `lost`: the pull request has no verdict; then `auto` or `escalated` say what goes off, none says nothing does.
@@ -249,7 +250,7 @@ def choose(reply: dict[str, Any], skip: Collection[int] = ()) -> str:
     # the owner's answer to a `decide` (the label `owner-approved`, newer than `decide`): it waits for the owner's merge, so a
     # conflict sends it back too (OWL-235). GitHub starts no review for it while it conflicts, so the label is never read
     replied = [p for p in pulls if not p["isDraft"] and bool(p.get("headRef")) and p["number"] not in skip
-               and not p.get("autoMergeRequest") and answered(p)]
+               and not p.get("autoMergeRequest") and answered(p, owner)]
     # a ready pull request whose conflict came before its review: GitHub runs no workflow for it, so it has no gates, no
     # review and no check `verdict` (OWL-160). It waits for no merge, so a conflict sends it back too. `decide` waits on the owner
     lost = [p for p in pulls if not p["isDraft"] and bool(p.get("headRef")) and p["number"] not in skip and not has_verdict(p)
@@ -342,7 +343,7 @@ def conflict(repo: str, pr: str, head: str, kind: Collection[str], env: Mapping[
              "than the new head." if "answered" in kind else "")
     note = " Auto-merge is off until the next approve." if auto else ""
     # a lost pull request has no verdict: the rounds count from the earlier reviews, so no round is named
-    after = ("the review runs as the rules of its rounds say" if lost else "the review runs again as round 1")
+    after = ("the review runs as the rules of its rounds say" if lost or "answered" in kind else "the review runs again as round 1")
     comments = gh("api", f"repos/{repo}/issues/{pr}/comments?per_page=100", "--paginate", "--jq", ".[].body")
     if not comments.code and words in comments.out:
         say(f"::notice::PR #{pr}: the conflict on {head} has its comment already")
@@ -374,7 +375,7 @@ def update(env: Mapping[str, str]) -> int:
     `mergeable` lazily after main moves (UNKNOWN until then): a pick `pending` reads the pull requests again, WAIT seconds
     apart, READS times at most."""
     repo = env["GITHUB_REPOSITORY"]
-    owner, name = repo.split("/", 1)
+    owner, name = repo.split("/", 1)  # the owner of the repository is the one whose label answers a `decide`
     limit, wait = int(env.get("READS") or 6), float(env.get("WAIT") or 10)
     skip: list[int] = []
     reads = 1
@@ -382,7 +383,7 @@ def update(env: Mapping[str, str]) -> int:
         read = gh("api", "graphql", "-F", f"owner={owner}", "-F", f"name={name}", "-f", f"query={QUERY}")
         if read.code:
             return read.code
-        pick = choose(json.loads(read.out), skip)
+        pick = choose(json.loads(read.out), skip, owner)
         if pick.startswith("pending"):
             waiting = pick.removeprefix("pending ")
             if reads >= limit:
@@ -430,10 +431,12 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) >= 2 and argv[0] == "choose":
         rest = argv[2:]
-        if len(rest) % 2 or any(flag != "--skip" for flag in rest[::2]):
-            print("usage: branch_update.py choose PULLS [--skip N ...]", file=sys.stderr)
+        if len(rest) % 2 or any(flag not in ("--skip", "--owner") for flag in rest[::2]):
+            print("usage: branch_update.py choose PULLS [--skip N ...] [--owner LOGIN]", file=sys.stderr)
             return 2
-        print(choose(json.loads(Path(argv[1]).read_text()), {int(n) for n in rest[1::2]}))
+        owners = [v for f, v in zip(rest[::2], rest[1::2], strict=True) if f == "--owner"]
+        print(choose(json.loads(Path(argv[1]).read_text()), {int(v) for f, v in zip(rest[::2], rest[1::2], strict=True) if f == "--skip"},
+                     owners[-1] if owners else ""))
         return 0
     print(__doc__, file=sys.stderr)
     return 2
