@@ -152,7 +152,7 @@ lines).
   more than 1 minute", "3 real interview rounds were prepared", "7 days after the deploy that holds pull request #N": a
   live step that compares a window before and after a deploy, implementer-cases.md "A live step"). "When friction shows" and "only if observed" are no
   trigger. An issue that waits for an open blocker names the blocker instead. When no measurable trigger exists, do not
-  park the issue: ask the owner to give it a trigger or to cancel it. Canceled is for work that the owner will not do
+  park the issue: ask the owner to give it a trigger or to cancel it. The trigger goes outside parentheses and its source inside (`Take it when: 200 accounts (the triage, 2026-11-08).`): `backlog_due` reads no date or key inside parentheses. Canceled is for work that the owner will not do
   (obsolete, not needed, not worth it); a parked issue is not canceled.
 - **State:** Triage, but for an issue with an open choice: it goes to Decide when it is filed, with its section
   "Decision" (DECISIONS.md "Two states wait on the owner"). One feature is one issue: no second issue holds its
@@ -251,7 +251,7 @@ harness's own Linear connection: the steps below name the action, not the tool. 
    - an issue in Backlog whose blockers are all closed (`triage-checks`); when a blocker was canceled, the reason says so:
      that is a question for the owner (keep, rewrite or cancel the issue), never a move to Todo;
    - an issue in Backlog whose `Take it when:` line names a date that is past, or an issue (a key or a Linear link) that
-     is closed (`triage-checks`: `backlog_due`; a canceled one asks the owner to keep, rewrite or cancel the issue). The
+     is closed, outside parentheses and not after "after" or "since" (`triage-checks`: `backlog_due`; a canceled one asks the owner to keep, rewrite or cancel the issue). The
      owner's answer is the move: the check moves nothing;
    - for each other trigger of an issue in Backlog (an event, a number): check whether it holds now with what the session
      can read (the repository, GitHub, Linear), and list the ones that hold. A trigger that needs the owner's data is

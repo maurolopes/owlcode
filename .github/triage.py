@@ -22,6 +22,11 @@ TRIGGER = "Take it when:"
 KEY = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2,7}-\d{1,6})(?![0-9])")
 DATE = re.compile(r"(?<![\w-])(\d{4}-\d{2}-\d{2})(?![\w-])")
 URL = re.compile(r"https?://\S+")
+# A markdown link's target, and a parenthesis group (it says where the line came from).
+LINK_TARGET = re.compile(r"(?<=\])\(([^()\s]*)\)")
+SOURCE = re.compile(r"\([^()]*\)")
+# A date right after "after" or "since" is a lower bound, not a due date.
+LOWER_BOUND = re.compile(r"\b(?:after|since)\s+\d{4}-\d{2}-\d{2}(?![\w-])", re.IGNORECASE)
 # A Linear issue link: the key sits after `/issue/`; the slug after it can look like a key (`ssh-2`), so it is no key
 LINEAR_LINK = re.compile(r"linear\.app/[^/\s]+/issue/([A-Za-z]{2,7}-\d{1,6})(?![0-9])")
 HANDS_OFF = "hands-off"
@@ -291,9 +296,19 @@ def backlog_untriggered(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
             if not issue.get("blocked_by") and not has_trigger(issue)]
 
 
+def without_source(text: str) -> str:
+    """The text with each parenthesis group (also a nested one) left out. A markdown link keeps its target, unless the
+    link is itself inside a group."""
+    text = LINK_TARGET.sub(r" \1 ", text)
+    while (new := SOURCE.sub(" ", text)) != text:
+        text = new
+    return text
+
+
 def trigger_lines(issue: Mapping[str, Any]) -> list[str]:
-    """The text of each `Take it when:` line of the issue, also the bold `**Take it when:**`."""
-    return [line.lstrip().lstrip("*").removeprefix(TRIGGER) for line in lines(issue)
+    """The text of each `Take it when:` line of the issue, also the bold `**Take it when:**`, with each parenthesis group
+    left out (`without_source`): it names the line's source (`(the triage, 2026-11-08)`, `(KEY, phase b)`), not its trigger."""
+    return [without_source(line.lstrip().lstrip("*").removeprefix(TRIGGER)) for line in lines(issue)
             if line.lstrip().lstrip("*").startswith(TRIGGER)]
 
 
@@ -313,12 +328,13 @@ def backlog_due(issues: Iterable[Mapping[str, Any]], states: Mapping[str, str], 
     """An issue in Backlog whose `Take it when:` line names a date that is past, or an issue (`states`: key to state name,
     for each key that the read found; a key that is not in it gives no case) in a closed state. A canceled issue can void
     the premise, so its reason asks a person to check it, as `backlog_unblocked` does. A date of today or later is no
-    case. Triggers of another kind (an event, a number) are the session's check."""
+    case, and neither is a date right after "after" or "since" (a lower bound). A date or a key inside parentheses is the
+    line's source, not its trigger: no case. Triggers of another kind (an event, a number) are the session's check."""
     found: list[Case] = []
     for issue in in_state(issues, "Backlog"):
         reasons = []
         for text in trigger_lines(issue):
-            reasons += [f"its trigger names {d}, which is past" for d in DATE.findall(text)
+            reasons += [f"its trigger names {d}, which is past" for d in DATE.findall(LOWER_BOUND.sub(" ", text))
                         if (day := _day(d)) is not None and day < today]
         for key in trigger_keys(issue):
             state = states.get(key)
