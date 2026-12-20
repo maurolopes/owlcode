@@ -12,6 +12,7 @@ import plistlib
 import pwd
 import re
 import subprocess
+from types import SimpleNamespace
 import sys
 import tomllib
 import time
@@ -2704,9 +2705,12 @@ def test_up_in_an_admin_account_goes_on_as_before(tmp_path: Path) -> None:
     assert said[-1].startswith("ok   the loop is up")
 
 
-def test_account_groups_names_the_process_account_and_its_groups() -> None:
-    name, groups = installer.account_groups()
-    assert name and isinstance(groups, list)
+def test_account_groups_reads_the_name_and_every_group_of_the_process_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = SimpleNamespace(pw_name="owner", pw_gid=20)
+    monkeypatch.setattr(installer.pwd, "getpwuid", lambda uid: entry)
+    monkeypatch.setattr(installer.os, "getgrouplist", lambda name, gid: [20, 80, 999] if (name, gid) == ("owner", 20) else [])
+    monkeypatch.setattr(installer.grp, "getgrgid", lambda gid: SimpleNamespace(gr_name={20: "staff", 80: "admin"}[gid]))
+    assert installer.account_groups() == ("owner", ["staff", "admin"]), "a gid with no group entry is left out"
 
 
 def test_up_runs_the_four_steps_in_order_and_names_each_keychain_before_its_password(tmp_path: Path) -> None:

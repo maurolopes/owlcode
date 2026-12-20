@@ -375,10 +375,16 @@ AGENT_CWD = Path("/")
 
 
 def account_groups() -> tuple[str, list[str]]:
-    """The name of the account that runs this process and the names of its groups: read in-process, so no `sudo` runs (OWL-218)."""
-    name = pwd.getpwuid(os.getuid()).pw_name
-    ids = {*os.getgroups(), pwd.getpwuid(os.getuid()).pw_gid}
-    return name, [grp.getgrgid(i).gr_name for i in ids if i in {g.gr_gid for g in grp.getgrall()}]
+    """The name of the account that runs this process and the names of its groups: read in-process, so no `sudo` runs.
+    `os.getgrouplist` has no limit of 16 groups, as `os.getgroups` has (OWL-218)."""
+    entry = pwd.getpwuid(os.getuid())
+    names: list[str] = []
+    for gid in os.getgrouplist(entry.pw_name, entry.pw_gid):
+        try:
+            names.append(grp.getgrgid(gid).gr_name)
+        except KeyError:
+            pass
+    return entry.pw_name, names
 
 
 def not_admin_line(account: Callable[[], tuple[str, list[str]]]) -> str:
