@@ -228,11 +228,13 @@ def draft_stack_base(issue: Mapping[str, Any]) -> str | None:
     return named.group(1).upper() if named else None
 
 
-def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], now: datetime) -> list[Case]:
+def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], now: datetime,
+                     closed: Collection[str] = ()) -> list[Case]:
     """An issue in In Progress with no open pull request (the key in a branch name), or whose pull request had no push in
     24 hours. A draft stack has no pull request on purpose: it is not listed, unless the issue that its newest "Draft stack
-    on KEY" comment names is closed (not among `issues`, which are the open ones) and that comment is older than 24 hours:
-    then its run must open its own pull request."""
+    on KEY" comment names is closed and that comment is older than 24 hours: then its run must open its own pull request.
+    KEY is closed when the issue's `blocked_by` holds it in a state of `closed`, else when it is not among `issues` (the
+    open ones of the team: a base in another team that is no blocker reads as closed, so link the blocker)."""
     issues = list(issues)
     open_keys = {str(i["identifier"]).upper() for i in issues}
     found: list[Case] = []
@@ -244,7 +246,9 @@ def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mappin
             else:
                 base = draft_stack_base(issue)
                 made = when((draft_stack_mark(issue) or {}).get("created"))
-                if base and base not in open_keys and made is not None and now - made > STALE_PUSH:
+                linked = {str(b["key"]).upper(): b.get("state") for b in issue.get("blocked_by", [])}
+                gone = linked[base] in closed if base in linked else base not in open_keys
+                if base and gone and made is not None and now - made > STALE_PUSH:
                     found.append(case(issue, f"draft stack on {base}, which is closed: open the pull request"))
             continue
         pushes = [t for pull in own if (t := last_push(pull)) is not None]
@@ -465,7 +469,7 @@ def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any
     found: dict[str, list[Case]] = {
         "triage_unset": triage_unset(issues),
         "area_count": area_count(issues, areas),
-        "in_progress_idle": in_progress_idle(issues, pulls, now),
+        "in_progress_idle": in_progress_idle(issues, pulls, now, closed),
         "backlog_unblocked": backlog_unblocked(issues, closed, canceled),
         "backlog_untriggered": backlog_untriggered(issues),
         "backlog_due": backlog_due(issues, {**{str(i["identifier"]): str(i["state"]) for i in issues}, **(trigger_states or {})},

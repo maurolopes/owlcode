@@ -88,7 +88,12 @@ def test_in_progress_idle_lists_a_draft_stack_whose_base_issue_is_closed_after_2
               issue("ABC-6", "In Progress", comments=stack("ABC-9", "2026-11-11T11:00:00Z")),
               issue("ABC-7", "In Progress", comments=stack("ABC-9", "2026-11-01T00:00:00Z")
                     + [{"body": "Draft stack ended on ABC-9: Escalated", "created": "2026-11-02T00:00:00Z"}])]
-    found = triage.in_progress_idle(issues, [], NOW)
+    other = issue("ABC-8", "In Progress", comments=stack("XYZ-1", "2026-11-01T00:00:00Z"),
+                  blocked_by=[{"key": "XYZ-1", "state": "In Review"}])
+    done = issue("ABC-10", "In Progress", comments=stack("XYZ-2", "2026-11-01T00:00:00Z"),
+                 blocked_by=[{"key": "XYZ-2", "state": "Done"}])
+    assert keys(triage.in_progress_idle([other, done], [], NOW, CLOSED)) == ["ABC-10"], "a base in another team is open"
+    found = triage.in_progress_idle(issues, [], NOW, CLOSED)
     assert keys(found) == ["ABC-6", "ABC-7"], "ABC-4 stacks on an open issue; ABC-5 is under 24 hours old"
     assert found[0]["reason"] == "draft stack on ABC-9, which is closed: open the pull request"
     assert found[1]["reason"] == "no open pull request"
