@@ -12,7 +12,7 @@ the checkout of the head under review: review/ (pr.json, issue.json, guarded.txt
     trusted      main's copies of the scripts and of the rules (AGENTS.md, DECISIONS.md, agents/) that the review applies
     facts        the merge with main, code or docs, the issue and the round (outputs branch, merge, code, key,
                  round), and the guarded changes that the reviewer checks (review/guarded.txt)
-    label-off    a round removes the labels `escalated` and `decide` from the pull request
+    label-off    a round removes the labels `merge` and `decide` from the pull request
     manual       the owner's run by hand with round 1 posts the comment that starts the count again
     past-third   a round past the third gets the owner's four actions and no review
     gates        whether the gates workflow is on (output on)
@@ -208,7 +208,7 @@ def facts() -> int:
     code = diff_into("code-changed.sh")
     # the issue, from the key in the branch name or the title (Linear's own link)
     key = text(main_script("linear.py", "key-from", branch, title))
-    # the issue's stays in Decide or Escalated: main's verdict.py reads the owner's answers from them and the reviews
+    # the issue's stays in Decide or Merge: main's verdict.py reads the owner's answers from them and the reviews
     (HERE / "escalated.json").write_text("")
     if key and linear_key:
         with open("review/issue.json", "w") as out:
@@ -228,7 +228,7 @@ def facts() -> int:
         with open(HERE / name, "w") as out:
             gh("api", repo_api(f"{path}?per_page=100"), "--paginate", "--jq", ".[]", stdout=out)
     manual_runs(reviewer)
-    # when the owner last answered the issue in Decide or Escalated: an exit to In Progress that a request-changes did not cause is
+    # when the owner last answered the issue in Decide or Merge: an exit to In Progress that a request-changes did not cause is
     # an answer too, which Linear merged with the claim after it
     answered = main_script("verdict.py", "answered", str(HERE / "escalated.json"), str(HERE / "reviews.jsonl"),
                            "--reviewer", reviewer, "--comments", str(HERE / "comments.jsonl"), "--updater", env("UPDATER"),
@@ -253,16 +253,16 @@ def facts() -> int:
 
 
 # The labels of the states that wait on the owner (DECISIONS.md "Two states wait on the owner"): a round takes them off
-OWNER_LABELS = ("escalated", "decide")
+OWNER_LABELS = ("merge", "decide")
 
 
 def label_off() -> int:
     """A round starts after the owner's answer or after a fix round: the pull request no longer waits on the owner, so the
-    labels `escalated` and `decide` go first. A failure only warns, and the review goes on."""
+    labels `merge` and `decide` go first. A failure only warns, and the review goes on."""
     pr = env("PR")
     labels = gh("api", repo_api(f"issues/{pr}/labels?per_page=100"), "--jq", ".[].name", check=False)
     if labels.returncode != 0:
-        say("::warning::the labels of the pull request could not be read: remove the labels escalated and decide by hand"
+        say("::warning::the labels of the pull request could not be read: remove the labels merge and decide by hand"
             " if they are there")
         return 0
     found = text(labels).split("\n")

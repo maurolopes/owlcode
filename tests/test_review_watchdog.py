@@ -135,7 +135,7 @@ def test_the_owners_approve_on_github_gets_one_note_and_no_dispatch():
     """The owner's answer (2026-11-04): the label owner-approved stays the one signal; the watchdog says so, once
     per head, and never adds it."""
     assert choose(pull(7, reviews=(approve(7),))) == [(7, "approve-note")]
-    assert choose(pull(7, reviews=(approve(7),), labels=("escalated",))) == [(7, "approve-note")], "escalated too"
+    assert choose(pull(7, reviews=(approve(7),), labels=("merge",))) == [(7, "approve-note")], "escalated too"
     assert choose(pull(7, reviews=(approve(7),), comments=(said(7, "approve-note"),))) == [], "once per head"
     assert choose(pull(7, reviews=(approve(7),), labels=("owner-approved",))) == [(7, "dispatch")], \
         "the label is there: its own run should have written the check"
@@ -153,15 +153,15 @@ def test_only_the_head_branchs_own_commit_counts():
 
 
 def test_a_ready_escalated_pull_request_with_no_verdict_gets_its_review_once_per_head():
-    """OWL-163: a pull request kept the label `escalated` of its workflow patch, its head had no check `verdict`, and the
+    """OWL-163: a pull request kept the label `merge` of its workflow patch, its head had no check `verdict`, and the
     watchdog left it alone. Only `decide` waits on the owner; the owner's Approve still gets its note first."""
-    assert choose(pull(7, labels=("escalated",))) == [(7, "dispatch")]
-    assert choose(pull(7, labels=("escalated",), comments=(said(7, "dispatch"),))) == [(7, "second-miss")], "once per head"
-    assert choose(pull(7, labels=("escalated",), comments=(said(7, "dispatch"), said(7, "second-miss")))) == []
-    assert choose(pull(7, labels=("escalated",), verdict=True)) == [], "a head with its check waits on the owner"
-    assert choose(pull(7, labels=("escalated",), draft=True)) == [], "a workflow patch waits in draft"
+    assert choose(pull(7, labels=("merge",))) == [(7, "dispatch")]
+    assert choose(pull(7, labels=("merge",), comments=(said(7, "dispatch"),))) == [(7, "second-miss")], "once per head"
+    assert choose(pull(7, labels=("merge",), comments=(said(7, "dispatch"), said(7, "second-miss")))) == []
+    assert choose(pull(7, labels=("merge",), verdict=True)) == [], "a head with its check waits on the owner"
+    assert choose(pull(7, labels=("merge",), draft=True)) == [], "a workflow patch waits in draft"
     assert choose(pull(7, labels=("decide",))) == [], "a round past the third: the label decide, no review, no verdict"
-    assert choose(pull(7, labels=("escalated", "decide"))) == []
+    assert choose(pull(7, labels=("merge", "decide"))) == []
 
 
 def test_each_pull_request_is_chosen_on_its_own():
@@ -289,7 +289,7 @@ def test_a_failed_verdict_is_left_alone_when_the_review_gave_its_verdict_or_the_
         return choose(*pulls, runs=runs, jobs=read)
     assert pick(failed_head(reviews=(verdict_review(7, "CHANGES_REQUESTED"),))) == [], "a BOT review of the head: a verdict"
     assert pick(failed_head(reviews=(verdict_review(7, head="f" * 40),))) == [(7, "redispatch")], "a review of an older head"
-    assert pick(failed_head(labels=("escalated",))) == [] and pick(failed_head(labels=("decide",))) == []
+    assert pick(failed_head(labels=("merge",))) == [] and pick(failed_head(labels=("decide",))) == []
     assert pick(failed_head(draft=True)) == []
     assert pick(failed_head(), runs=(run(7),)) == [], "a review runs"
     assert pick(failed_head(), runs=(failed,), read={"1": jobs("report")}) == [], "the job review passed: not this case"
@@ -772,7 +772,7 @@ def test_a_ready_pull_request_with_a_conflict_and_no_verdict_is_sent_back_once_p
     conflict = {"mergeable": "CONFLICTING"}
     assert choose(pull(7, **conflict)) == [(7, "conflict")], "no `dispatch`: a review cannot run"
     assert choose(pull(7, reviews=(approve(7),), **conflict)) == [(7, "conflict")], "no `approve-note` on a head with a conflict"
-    assert choose(pull(7, labels=("escalated",), **conflict)) == [(7, "conflict")], "the branch update takes the label off"
+    assert choose(pull(7, labels=("merge",), **conflict)) == [(7, "conflict")], "the branch update takes the label off"
     assert choose(pull(7, comments=(said(7, "conflict"),), **conflict)) == [], "once per head"
     assert choose(pull(7, comments=(said(7, "conflict", head="f" * 40),), **conflict)) == [(7, "conflict")], "a new head again"
     assert choose(pull(7, comments=(said(7, "conflict", login=OWNER),), **conflict)) == [(7, "conflict")], "only the bot's comment counts"
@@ -957,7 +957,7 @@ def test_the_newest_run_of_a_check_decides_whether_it_is_done():
 def test_a_pull_request_that_is_no_candidate_gets_nothing():
     runs = {GATES: [], LEAK: []}
     assert [a["action"] for a in recheck(gated(7), runs=runs)] == ["recheck"]
-    assert recheck(gated(7, labels=("escalated",)), runs=runs) == [], "it waits on the owner"
+    assert recheck(gated(7, labels=("merge",)), runs=runs) == [], "it waits on the owner"
     assert recheck(gated(7, labels=("decide",)), runs=runs) == []
     assert recheck(gated(7, verdict=False), runs=runs) == [], "no passed check `verdict`: the other passes of the watchdog"
     assert recheck(gated(7, auto=False), runs=runs) == [], "auto-merge off: nothing merges it anyway"
@@ -1260,7 +1260,7 @@ def test_without_the_implementer_apps_token_the_pass_comments_and_tries_no_merge
 
 
 def test_a_pull_request_that_is_no_candidate_gets_no_merge_try():
-    """Each case misses one condition of the issue's list: a missing or red required check, a draft, `escalated`, `decide`,
+    """Each case misses one condition of the issue's list: a missing or red required check, a draft, `merge`, `decide`,
     auto-merge off, no passed verdict, and a head that the rollup does not belong to."""
     red = stuck(7)
     red["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][0]["conclusion"] = "FAILURE"
@@ -1275,7 +1275,7 @@ def test_a_pull_request_that_is_no_candidate_gets_no_merge_try():
     elsewhere["commits"]["nodes"][0]["commit"]["oid"] = f"{99:040d}"
     for name, case in (("a missing check", stuck(7, passed=("leak", "verdict"))), ("a red check", red), ("a check not done", waiting),
                        ("a newer run that waits", newer), ("a cancelled check", cancelled), ("a draft", stuck(7, draft=True)),
-                       ("escalated", stuck(7, labels=("escalated",))), ("decide", stuck(7, labels=("decide",))),
+                       ("merge", stuck(7, labels=("merge",))), ("decide", stuck(7, labels=("decide",))),
                        ("auto-merge off", stuck(7, auto=False)), ("no verdict", stuck(7, verdict=False)),
                        ("another head's rollup", elsewhere)):
         assert merge_names(case) == [], name

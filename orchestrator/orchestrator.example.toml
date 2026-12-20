@@ -262,10 +262,10 @@ halt_notice_area = "orchestrator"   # Area label of the hands-off setup notice i
 team = "ABC"
 # linear_key_env = "LINEAR_API_KEY"   # optional: the variable of this team's Linear key; this is the default (see [[product]] below)
 script = ".github/linear.py"        # the module that reads Linear (its `Linear` class and `http_post`), a path from the working folder
-read_states = ["Todo", "In Progress", "In Review", "Approved", "Escalated", "Decide"]   # Decide: an open choice; its issue waits on the owner, as in Escalated
+read_states = ["Todo", "In Progress", "In Review", "Approved", "Merge", "Decide"]   # Decide: an open choice; its issue waits on the owner, as in Merge
 todo = "Todo"
 in_progress = "In Progress"
-escalated = "Escalated"
+merge = "Merge"
 canceled = "Canceled"                      # an issue the owner dropped: its open pull request closes (cancel_grace_minutes)
 stack_states = ["In Review", "Approved"]   # a blocker in one of these, with its pull request open, lets an issue start as a draft stack
 closed_states = ["Done", "Canceled", "Duplicate"]
@@ -275,10 +275,10 @@ skip_labels = ["hands-off"]   # the owner's own work: the orchestrator never sta
 restart_label = "restart"
 too_big_size = "L"
 areas = ["backend", "frontend", "workflow", "infra", "orchestrator", "docs", "business"]   # the label group Area (.github/linear.py AREAS)
-# With its pull request open, an issue here still runs (its session waits) and holds its Area. Escalated and Decide are not here (the
+# With its pull request open, an issue here still runs (its session waits) and holds its Area. Merge and Decide are not here (the
 # owner's call, 2026-11-10): an issue there waits for the owner, often overnight, and would stop its Area's queue.
 # The cost is a possible conflict with the next pull request of the Area: `branch-update` finds it after a merge and sends
-# the pull request back for a merge of main. An issue in Escalated or Decide with its pull request open still holds its related links.
+# the pull request back for a merge of main. An issue in Merge or Decide with its pull request open still holds its related links.
 review_states = ["In Review", "Approved"]
 
 [github]
@@ -289,7 +289,7 @@ conflict_comment = "The branch update found a merge conflict with main."   # the
                                            # comment on a pull request (.github/verdict.py CONFLICT)
 conflict_author = "acme-implementer"        # its author: the implementer app's login, as `gh pr list` gives it (its slug).
                                            # A `[[product]]` with its own app pair names its own (see below)
-escalated_label = "escalated"              # the label on the pull request of an issue in Escalated (agents/README.md "The issue states")
+merge_label = "merge"                   # the label on the pull request of an issue in Merge (agents/README.md "The issue states")
 
 # More products: one `[[product]]` table for each team after the first; the team and the repo above are the first
 # product's (the tables above). Each names its Linear `team`, its `repo` and `run_cwd` (the agents' clone, where its runs open), and may name `areas`,

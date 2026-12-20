@@ -19,24 +19,24 @@
 # approve, `report` also turns on GitHub's auto-merge with the implementer app's token (its merge then starts the
 # workflows), except when the pull request changes a file of .github/CODEOWNERS, an owner's key of limits.toml
 # or AGENTS.md's section "Autonomous runs": then it turns off an earlier auto-merge, and moves
-# the issue to Escalated (the check `verdict` is not passed until the owner's label `owner-approved` stands for the head, OWL-168; the label alone merges). The labels `escalated` and `decide` mark an open pull request whose
-# issue waits on the owner, in Escalated or in Decide: `report` adds `escalated` with each move to Escalated (the owner's
+# the issue to Merge (the check `verdict` is not passed until the owner's label `owner-approved` stands for the head, OWL-168; the label alone merges). The labels `merge` and `decide` mark an open pull request whose
+# issue waits on the owner, in Merge or in Decide: `report` adds `merge` with each move to Merge (the owner's
 # files) and `decide` on a needs-decision, a fourth ready signal adds `decide`, and a review that starts a round removes
 # both first. A failure to add or remove one only warns. A job that
 # writes a check runs no code from the branch: it checks out main. The review job runs the branch's files only as text:
 # main's copies of the scripts, Python in isolated mode, no project settings for the model.
 # A pull request with no issue key in its branch or its title gets a failed check from `start` and no review.
 # The round is 1, 2 or 3 (agents/README.md "Review rounds"), counted from the reviewer app's earlier verdicts on the
-# pull request since the owner last answered the issue in Decide or Escalated; a fourth ready signal gets a comment and no review.
+# pull request since the owner last answered the issue in Decide or Merge; a fourth ready signal gets a comment and no review.
 # `workflow_dispatch` runs a review by hand and may set the round (after the owner's answer: 1). The job `carry` also starts
 # one this way, the push that starts a review: a real commit after the approved one (round 1), or a push whose head
-# before the push has no check `verdict` (the round counts from the earlier verdicts, as for a ready mark); the reviewer's move out of Escalated after that review starts no count: verdict.py `answered` knows it by the request-changes during the stay.
+# before the push has no check `verdict` (the round counts from the earlier verdicts, as for a ready mark); the reviewer's move out of Merge after that review starts no count: verdict.py `answered` knows it by the request-changes during the stay.
 # The owner's Approved on GitHub is the label `owner-approved` (the owner's call, 2026-10-30): GitHub never lets the
 # author approve, and the owner is the git author of every pull request. When the repository owner adds it, `start` (main's
 # verdict.py checks the account) posts an approve for the owner with the reviewer app's token, on the head the owner
 # labeled. `review` runs no model then. `report` writes the check from that approve as from the
 # reviewer's, moves the issue to Approved and turns on auto-merge, also for a code owner's file: the owner saw the head, so
-# the label is also the owner's merge (the reviewer app's approve of such a file still waits in Escalated). A
+# the label is also the owner's merge (the reviewer app's approve of such a file still waits in Merge). A
 # later push gets the rules of any approve in `carry`. A label from anyone else gets a notice in the run's log and nothing.
 name: Claude Code Review
 # A run by hand names its pull request and round: the runs API gives no inputs, so verdict.py
@@ -207,9 +207,9 @@ jobs:
         run: python3 -I /tmp/trusted/review_steps.py facts
 
       # A round starts after the owner's answer or after a fix round: the pull request no longer waits on the owner, so the
-      # labels `escalated` and `decide` go first. So does the owner's Approved: `report` adds `escalated` again for a
+      # labels `merge` and `decide` go first. So does the owner's Approved: `report` adds `merge` again for a
       # code owner's file. A failure only warns, and the review goes on.
-      - name: A round removes the labels escalated and decide
+      - name: A round removes the labels merge and decide
         if: github.event.action == 'labeled' || steps.facts.outputs.round <= 3
         continue-on-error: true
         env:
@@ -489,13 +489,13 @@ jobs:
       # The owner's call, 2026-10-25 (DECISIONS.md "Delivery"): an approve turns on GitHub's auto-merge, and GitHub merges when
       # the ruleset lets the pull request through. A change to a file of .github/CODEOWNERS, to an owner's key of limits.toml
       # or to AGENTS.md's section "Autonomous runs" gets the check `verdict` not passed on the reviewer's approve, and no
-      # auto-merge: the check is the guard of these files (OWL-168). Its issue goes to Escalated, the one state that waits
+      # auto-merge: the check is the guard of these files (OWL-168). Its issue goes to Merge, the one state that waits
       # on the owner, with the files. The owner's label `owner-approved` lifts that (OWNER_APPROVED: `start` took the label
       # as the repository owner's, by main's verdict.py): the owner saw the head, so the label alone is the owner's merge:
-      # the check passes and auto-merge goes on as for any approve. A later real commit gets no check from the label (`carry`), and its review's approve waits in Escalated
+      # the check passes and auto-merge goes on as for any approve. A later real commit gets no check from the label (`carry`), and its review's approve waits in Merge
       # again: the step before the check turns that auto-merge off. The files are read
       # first, so a failed read stops the step before any merge. A Linear failure (an outage, a false key from the branch's
-      # name) only warns, and the check `verdict` is already written. The move to Escalated skips a pull request
+      # name) only warns, and the check `verdict` is already written. The move to Merge skips a pull request
       # that merged already: Linear's Done must stay. An auto-merge that an earlier approve turned on (before a code
       # owner's file joined the pull request) is turned off: GitHub keeps it after a push by an account with write access, so
       # it would merge on this approve. GitHub refuses the auto-merge with "Base branch was modified" when another
@@ -503,9 +503,9 @@ jobs:
       # on "is in clean (unstable, has_hooks) status" and on a 502, 503 or 504 from GitHub too, and before each new try
       # it reads the pull request: a 503 came after GitHub turned auto-merge on (measured), so a merge or an auto-merge
       # that is on ends the step with success. When every try fails, and on any other refusal, the pull request gets the
-      # label escalated and its issue goes to Escalated with a comment that quotes GitHub's last answer, since
+      # label merge and its issue goes to Merge with a comment that quotes GitHub's last answer, since
       # branch-update queues only a pull request with auto-merge on. The step then fails.
-      - name: Auto-merge on an approve; the owner's files wait in Escalated
+      - name: Auto-merge on an approve; the owner's files wait in Merge
         if: steps.check.outputs.conclusion == 'success'
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}

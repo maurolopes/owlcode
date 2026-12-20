@@ -51,7 +51,7 @@ loop's numbers ("What to measure"). A product can add its own skills.
    one formal review: approve or request changes, inline comments for the findings, the verdict JSON and the follow-up
    list in the review's body. On approve it files the follow-up issue ("Follow-ups") and moves the issue to Approved; the workflow then turns on
    auto-merge, or, when the pull request changes a code owner's file or a guarded file whose guard check did not pass,
-   moves the issue to Escalated instead (step 5). In
+   moves the issue to Merge instead (step 5). In
    round 1 it requests changes for a blocking finding or for a `fix_now` one ("Follow-ups"), and in round 2 for a
    blocking one. On request changes it moves the issue to In Progress. When blocking findings remain after round 3, or
    a finding is the owner's call, or the issue's "Needs the owner" names a step of the owner before the merge (a check of the result that the run made, never a choice), the step is not done yet (no `owner-approved` label, no comment of the owner that
@@ -80,29 +80,29 @@ loop's numbers ("What to measure"). A product can add its own skills.
    combination, but it needs a repository owned by an organization.) A real commit after the approved one (a push while the review ran, or later) gets a new review as round 1 too: `carry`, or `report` for a push while the review ran, comments and starts it (the owner's call, 2026-11-01). **GitHub merges:** the approve turned on
    auto-merge with the implementer app's token, so the merge starts the workflows, and the ruleset `main` lets the merge through when the required checks (the product's gates and `verdict`) are green
    (the branch need not be up to date). A pull request that changes a file of `.github/CODEOWNERS` gets the check `verdict`
-   not passed on the reviewer's approve, and no auto-merge: the workflow moves its issue to Escalated with the files
+   not passed on the reviewer's approve, and no auto-merge: the workflow moves its issue to Merge with the files
    (the ruleset has no code owner review: `verdict` is the guard, the owner's call, 2026-12-08). A pull request that changes a
    guarded file (`.github/guarded`, "The guards") gets the check and auto-merge only when the verdict's guard check says `weakens: no`
-   for each such file (agents/reviewer.md "A guarded file"); else it waits in Escalated as for a code owner's file, and
+   for each such file (agents/reviewer.md "A guarded file"); else it waits in Merge as for a code owner's file, and
    the comment names each file with the reviewer's reason. The owner's label
    `owner-approved` alone is that merge: on the labeled head the check passes and auto-merge goes on, also for a code owner's file or a guarded file. The same holds for the rerun of `verdict-rerun`, and a branch update carries any approve of such a pull request as a failed check, since a label stands for one head: the owner removes the label and adds it again.
   When the pull request changes a file under `.github/workflows/` and GitHub can merge at once (`mergeStateStatus` CLEAN, UNSTABLE or HAS_HOOKS), neither
    job calls `gh pr merge`: GitHub would merge it at once as the app, which has no permission `workflows`, and refuse. The job posts one
    comment ("Ready to merge...") and goes on as after an auto-merge, and the owner merges on GitHub. With a required check still pending,
    auto-merge goes on as always. The workflow
-   `branch-update` checks such a pull request for a conflict too (the label `escalated`, no auto-merge, a `verdict` that
+   `branch-update` checks such a pull request for a conflict too (the label `merge`, no auto-merge, a `verdict` that
    passed or that failed to wait for the owner's label), after the auto-merge ones, so the owner finds it ready to merge. A conflict on it goes back to its
    session as on any other approved pull request (the owner's call, 2026-11-23): one comment per head, the label
-   `escalated` off and the issue to In Progress, so the orchestrator wakes the session that opened the pull request. A ready
+   `merge` off and the issue to In Progress, so the orchestrator wakes the session that opened the pull request. A ready
    pull request with no check `verdict` at all whose head conflicts with main (GitHub starts no gates and no review for it)
    is picked last, and takes the same path (OWL-160). The
    owner's merge is no new round. A merge of
    main into it is carried like any other; a real commit after its approve gets a new review as round 1, and
-   that review's verdict moves the issue out of Escalated, as from In Review: an approve back
-   to Escalated (`report`: a code owner's file, or a guarded file whose guard check did not pass), a request-changes to In Progress, a needs-decision to Decide (the
+   that review's verdict moves the issue out of Merge, as from In Review: an approve back
+   to Merge (`report`: a code owner's file, or a guarded file whose guard check did not pass), a request-changes to In Progress, a needs-decision to Decide (the
    owner's call, 2026-10-28; Decide since DECISIONS.md "Two states wait on the owner"). The owner is on the
    ruleset's bypass list, so a merge by hand is always possible and recorded as a bypass. The workflow skips the move to
-   Escalated when the pull request merged already, so Linear's Done stays. Linear moves the
+   Merge when the pull request merged already, so Linear's Done stays. Linear moves the
    issue to Done on the merge.
 6. **The owner deploys** main, with the deploy that the product's AGENTS.md names.
 
@@ -194,27 +194,27 @@ and the closes of a host that is no longer `session_host`.
 ## The issue states
 
 Triage, Backlog (parked: work that waits for a condition, or an open blocker; a condition gets a measurable `Take it when:` line, and with no trigger the owner gives one or cancels the issue; an open blocker is named by its link: `planner.md` "The issue"; a flake issue that the hunt cannot make fail again is parked this way, never canceled: "A flake that did not repeat" below), Todo, In Progress,
-In Review, Escalated, Approved, Done (merged), Canceled (the owner dropped the issue), Decide, and Linear's own Duplicate.
-Decide and Escalated wait on the owner (DECISIONS.md "Two states wait on the owner"): Decide holds an issue with an open
+In Review, Merge, Approved, Done (merged), Canceled (the owner dropped the issue), Decide, and Linear's own Duplicate.
+Decide and Merge wait on the owner (DECISIONS.md "Two states wait on the owner"): Decide holds an issue with an open
 choice (a new issue's section "Decision", a run's question, a `needs-decision` verdict, a pull request still blocked
-after the last round), Escalated an action of the owner on a pull request. Only
+after the last round), Merge an action of the owner on a pull request. Only
 the owner moves an issue from Triage to Todo or to Backlog, and from Backlog to Todo (in a triage, the owner's answer in
-the session is the move: `planner.md` "The triage"), and only the owner answers an issue in Decide or Escalated, but for one case: the decider answers an issue in Decide
+the session is the move: `planner.md` "The triage"), and only the owner answers an issue in Decide or Merge, but for one case: the decider answers an issue in Decide
 whose choice passes the three tests of `decider.md` and is on no item of its list. The owner
 answers an issue in Decide on the issue and moves it to Todo, Backlog or Canceled: that move is the answer. The
 decider's answer is one comment (`Decider's answer, DATE: ...`), the label `decided` and the move to Todo: that move is
 the answer too. For any other choice the decider writes its recommendation (`For the owner, DATE: ...`), and the issue
 stays in Decide for the owner. Two moves
-out of Escalated are not the owner's. One is the verdict of a new review that `carry` started after a real commit
+out of Merge are not the owner's. One is the verdict of a new review that `carry` started after a real commit
 ("The loop" step 5): it answers nothing, it reviews code the earlier approve no longer covers. The other is
 `verdict-rerun`'s move to Approved after a rerun that `gates-retry` started with no person (a setup failure, or
 a `web` job with only flaky tests: the branch is not at fault), described below. So its move to In Progress does not start the review rounds again: they count from the comment of `carry`
 ("Review rounds"). The review workflow knows that move by its request-changes: the reviewer's last verdict while
-the issue was in Escalated. Any other move from Escalated to In Progress is the owner's answer: Linear merges two close
+the issue was in Merge. Any other move from Merge to In Progress is the owner's answer: Linear merges two close
 moves by one account into one history entry, and every Linear key here is the owner's, so the owner's move to Todo and
-the claim right after it show as one move to In Progress. So no agent moves an issue from Escalated to In
+the claim right after it show as one move to In Progress. So no agent moves an issue from Merge to In
 Progress, except the reviewer through its request-changes: a new such move would count as an answer. The review workflow's move to Approved on the owner's label `owner-approved` is the owner's
-answer, which the workflow carries to Linear ("The guards"), and so is the owner's rerun of failed gates on an approved head that `verdict-rerun` carries (move to Approved; the workflow takes the label `escalated` off): it starts the review rounds again, as any answer
+answer, which the workflow carries to Linear ("The guards"), and so is the owner's rerun of failed gates on an approved head that `verdict-rerun` carries (move to Approved; the workflow takes the label `merge` off): it starts the review rounds again, as any answer
 does. A rerun that `gates-retry` started (a setup failure or a `web` job with only flaky tests, once, attempt 1 only) is carried the same way when it passes, and it also starts the rounds again. An agent creates
 an issue in Todo only in the fast lane ("The fast lane"), and in Decide when it holds an open choice (its section
 "Decision": `planner.md` "The issue", State); every other issue it creates starts in Triage. The implementer
@@ -249,10 +249,10 @@ Todo: `planner.md` "The triage", step 5). The answer is a line that starts with 
 answer, DATE:`, in the section or in a comment; an issue in Todo whose section has no such line goes back to Decide and
 gets no run (orchestrator/README.md "An open choice gets no run"). A larger feature is a Linear project whose description is its specification (`planner.md`).
 
-On GitHub, the label `escalated` marks each open pull request whose issue is in Escalated, and the label `decide` each
+On GitHub, the label `merge` marks each open pull request whose issue is in Merge, and the label `decide` each
 one whose issue is in Decide (the same names as the states). The owner's filters for the pull requests that wait on them
-are `is:pr is:open label:decide` and `is:pr is:open label:escalated`; the skill `queue` (`/queue`) reads the same pull
-requests and the issues in Decide and Escalated, and prints each one's reason and its one action. A review request
+are `is:pr is:open label:decide` and `is:pr is:open label:merge`; the skill `queue` (`/queue`) reads the same pull
+requests and the issues in Decide and Merge, and prints each one's reason and its one action. A review request
 cannot do this for every pull request: one opened in a session in the owner's own account has the owner as its author,
 and GitHub refuses a review request to the author. (One that the agent's user opens has the implementer app as its
 author and the owner as the git author of its commits: measured 2026-11-03.) The review workflow adds it when an approved pull request changes a code owner's file or a guarded file whose guard check did not pass, after a
@@ -293,25 +293,25 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 | Triage | Backlog | The owner | The owner parks the issue: it waits for a condition or for an open blocker |
 | Backlog | Todo | The owner | The condition holds, or the last blocker closed |
 | Todo | In Progress | The implementer | At its start, before the first change: the move claims the issue, so no second run takes it (Linear's "Draft PR" automation moves it too, later). Before the move, the orchestrator's run line with its start token holds the issue for 10 minutes against every other starter ("Until then the claims have windows") |
-| In Progress | Todo | The implementer | It found a task that must come first (the issue is now blocked by it; not for a change of the loop's files, which goes to Backlog: "Setting up a product"), or its base is on another issue's open pull request (the run linked the issue as blocked by that issue: implementer-cases.md "A task that must come first"), or it is a draft stack whose blocker went to Decide, Escalated or Canceled (implementer-cases.md "A draft stack"), or the issue is harder than its difficulty labels say and it added the missing label before its first push (implementer-cases.md "Harder than its labels") |
+| In Progress | Todo | The implementer | It found a task that must come first (the issue is now blocked by it; not for a change of the loop's files, which goes to Backlog: "Setting up a product"), or its base is on another issue's open pull request (the run linked the issue as blocked by that issue: implementer-cases.md "A task that must come first"), or it is a draft stack whose blocker went to Decide, Merge or Canceled (implementer-cases.md "A draft stack"), or the issue is harder than its difficulty labels say and it added the missing label before its first push (implementer-cases.md "Harder than its labels") |
 | In Progress | Backlog | The implementer | A flake issue whose test the hunt cannot make fail again: the trigger line and one comment on what it tried ("A flake that did not repeat"); or a product's issue that needs a change of the loop's files first, with the trigger line of "Setting up a product" |
 | In Progress | In Review | Linear, on the ready mark | The pull request is marked ready for review: always the implementer's last step before the review, after every fix is pushed (Linear's "PR opened" automation; the implementer moves it itself when that did not fire) |
 | In Review | In Progress | The reviewer | The verdict is `request-changes` |
-| Approved or Escalated | In Progress | The workflow `gates-failed` | The review approved the head (the check `verdict` passed), but a required gate of that head ended with no pass: it failed, was cancelled or timed out, or was skipped (GitHub counts a skipped required check as passed, so a gate job never skips as a whole: "The guards"). The check `verdict` holds only the review, so the approve stands and the ruleset holds the red gate. Nobody watches the pull request after its approve, so the workflow comments once for the head with verdict.py's `FAILED_GATES` words and the head's hash, turns off the head's auto-merge when it is on (the owner's call, 2026-12-08, OWL-164: an agent's label starts a new run of the gates, and its pass must not merge a head whose gate failed; the owner's rerun does), takes the label `escalated` off a pull request that waited for the owner's merge, and moves the issue. It starts on the end of a gates run that did not pass and on the end of a review, and reads every open pull request: the approve and the failed gate come in any order. A merged or closed pull request keeps its issue |
-| In Progress or Escalated | Approved | The workflow `verdict-rerun`, on the owner's rerun or on the rerun of `gates-retry` | The implementer moved the issue to Escalated and waited (`implementer-cases.md` "Failed gates on an approved head"), or the owner reran the gates before an implementer run escalated it (the issue is still in In Progress). The owner reran the failed gates and they passed on the same head that the reviewer approved, and the last comment that starts the rounds again is the failed gates' one (`gates-failed`'s: the check `verdict` itself holds only the review, so it passed already, and the workflow writes it again). The rerun is the owner's answer (or `gates-retry`'s rerun of a setup failure or of a `web` job with only flaky tests, which needs no answer), which the workflow carries to Linear, like `owner-approved`: the job takes the label `escalated` off the pull request, writes the check `verdict` from that approve, with no new review and no new round, moves the issue to Approved and turns on auto-merge (a code owner's file, or a guarded file whose guard check in the approve did not pass: the same, when the owner's label `owner-approved` stands; else no auto-merge, the label `escalated` goes on, and the issue goes to Escalated or stays there for the owner's merge, as `report` does). The label stands when GitHub's issue events show its last event is `labeled` by the repository owner and newer than the first gates run of the head: never a review's or a comment's text (verdict.py `labeled`). The workflow exists only once its file `.github/workflows/verdict-rerun.yml` is on main (the implementer's app cannot push a workflow); before that, this row does not happen (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
+| Approved or Merge | In Progress | The workflow `gates-failed` | The review approved the head (the check `verdict` passed), but a required gate of that head ended with no pass: it failed, was cancelled or timed out, or was skipped (GitHub counts a skipped required check as passed, so a gate job never skips as a whole: "The guards"). The check `verdict` holds only the review, so the approve stands and the ruleset holds the red gate. Nobody watches the pull request after its approve, so the workflow comments once for the head with verdict.py's `FAILED_GATES` words and the head's hash, turns off the head's auto-merge when it is on (the owner's call, 2026-12-08, OWL-164: an agent's label starts a new run of the gates, and its pass must not merge a head whose gate failed; the owner's rerun does), takes the label `merge` off a pull request that waited for the owner's merge, and moves the issue. It starts on the end of a gates run that did not pass and on the end of a review, and reads every open pull request: the approve and the failed gate come in any order. A merged or closed pull request keeps its issue |
+| In Progress or Merge | Approved | The workflow `verdict-rerun`, on the owner's rerun or on the rerun of `gates-retry` | The implementer moved the issue to Merge and waited (`implementer-cases.md` "Failed gates on an approved head"), or the owner reran the gates before an implementer run escalated it (the issue is still in In Progress). The owner reran the failed gates and they passed on the same head that the reviewer approved, and the last comment that starts the rounds again is the failed gates' one (`gates-failed`'s: the check `verdict` itself holds only the review, so it passed already, and the workflow writes it again). The rerun is the owner's answer (or `gates-retry`'s rerun of a setup failure or of a `web` job with only flaky tests, which needs no answer), which the workflow carries to Linear, like `owner-approved`: the job takes the label `merge` off the pull request, writes the check `verdict` from that approve, with no new review and no new round, moves the issue to Approved and turns on auto-merge (a code owner's file, or a guarded file whose guard check in the approve did not pass: the same, when the owner's label `owner-approved` stands; else no auto-merge, the label `merge` goes on, and the issue goes to Merge or stays there for the owner's merge, as `report` does). The label stands when GitHub's issue events show its last event is `labeled` by the repository owner and newer than the first gates run of the head: never a review's or a comment's text (verdict.py `labeled`). The workflow exists only once its file `.github/workflows/verdict-rerun.yml` is on main (the implementer's app cannot push a workflow); before that, this row does not happen (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
 | In Review | Approved | The reviewer | The verdict is `approve` (with the `gates` workflow off, the gates it ran are green: below) |
 | In Review | Decide | The reviewer | The verdict is `needs-decision`, also for a clean review when the issue's "Needs the owner" names a step before the merge that is not done yet (a check of the result, never a choice; after `owner-approved` or the owner's comment, a new round 1 gives its normal verdict; the review workflow adds the label `decide`) |
-| Approved | Escalated | The review workflow | The approved pull request changes a code owner's file, or a guarded file whose entry in the verdict's `guards` is `yes`, `unsure` or missing: its check `verdict` fails with the title "Waits for the owner's label" and it gets no auto-merge: it waits for the owner's label `owner-approved` (or a merge by hand) on GitHub (the workflow adds the label `escalated`; for a guarded file the comment names each file with the reviewer's reason) |
-| Approved | Escalated | The review workflow's job `report`, and the workflow `verdict-rerun`'s job `rerun` | GitHub refused to turn on auto-merge on every try, with "Base branch was modified" (another pull request merged at the same time), with "is in clean status", "is in unstable status" or "is in has_hooks status" (GitHub could merge the pull request at once; the next try merges it at once, OWL-104), or with a 502, 503 or 504 answer (GitHub's own failure); the job `report` tries 5 times, 10 s apart. Before each try it checks the workflow-file case (a workflow file and a state that merges at once: a comment, and no merge by the app), and before each new try it reads the pull request: auto-merge on or a merge already (a 5xx answer can come after GitHub did the work) ends the step with success, with no label and no move; after the last of the 5 failed tries, or at once after any other answer, the workflow adds the label `escalated` and comments on the issue; `rerun`, after it moved the issue to Approved, does the same as `report` (OWL-109): the same 5 tries, the same workflow-file check before each try, the same read before each new try, and for any other answer the label, the move to Escalated and a failed step at once. The owner runs the failed job again, turns on auto-merge or merges on GitHub |
+| Approved | Merge | The review workflow | The approved pull request changes a code owner's file, or a guarded file whose entry in the verdict's `guards` is `yes`, `unsure` or missing: its check `verdict` fails with the title "Waits for the owner's label" and it gets no auto-merge: it waits for the owner's label `owner-approved` (or a merge by hand) on GitHub (the workflow adds the label `merge`; for a guarded file the comment names each file with the reviewer's reason) |
+| Approved | Merge | The review workflow's job `report`, and the workflow `verdict-rerun`'s job `rerun` | GitHub refused to turn on auto-merge on every try, with "Base branch was modified" (another pull request merged at the same time), with "is in clean status", "is in unstable status" or "is in has_hooks status" (GitHub could merge the pull request at once; the next try merges it at once, OWL-104), or with a 502, 503 or 504 answer (GitHub's own failure); the job `report` tries 5 times, 10 s apart. Before each try it checks the workflow-file case (a workflow file and a state that merges at once: a comment, and no merge by the app), and before each new try it reads the pull request: auto-merge on or a merge already (a 5xx answer can come after GitHub did the work) ends the step with success, with no label and no move; after the last of the 5 failed tries, or at once after any other answer, the workflow adds the label `merge` and comments on the issue; `rerun`, after it moved the issue to Approved, does the same as `report` (OWL-109): the same 5 tries, the same workflow-file check before each try, the same read before each new try, and for any other answer the label, the move to Merge and a failed step at once. The owner runs the failed job again, turns on auto-merge or merges on GitHub |
 | In Progress | Decide | The implementer | It has a question only the owner can answer, or the harness refused a tool call (`implementer.md` "Asking the owner"; it adds the label `decide` to the pull request when there is one) |
-| In Review | Escalated | The implementer | A second ready mark also started no review (`implementer.md` "When you are done" step 6; it adds the label `escalated` to the pull request). The owner's action (the owner's call, the triage of 2026-11-09): look at the Actions tab first, since the review watchdog may have started the review already. When no review runs, start it by hand with the round left empty, `gh workflow run claude-code-review.yml -f pr=N`, so the workflow counts the round from the earlier reviews; then move the issue back to In Review. Never a third ready mark and never `round=1`: both can count the round wrong |
+| In Review | Merge | The implementer | A second ready mark also started no review (`implementer.md` "When you are done" step 6; it adds the label `merge` to the pull request). The owner's action (the owner's call, the triage of 2026-11-09): look at the Actions tab first, since the review watchdog may have started the review already. When no review runs, start it by hand with the round left empty, `gh workflow run claude-code-review.yml -f pr=N`, so the workflow counts the round from the earlier reviews; then move the issue back to In Review. Never a third ready mark and never `round=1`: both can count the round wrong |
 | Decide | Todo | The decider | The choice passes the three tests of `decider.md` and is on no item of its list: one comment `Decider's answer, DATE: ...`, the label `decided`, then the move. A choice that fails a test stays in Decide with the decider's `For the owner, DATE: ...` comment, for the owner's row below |
-| Decide or Escalated | Todo, Backlog or Canceled | The owner | The owner answered on the issue: Todo to have the answer implemented, Backlog to park it (with its trigger line), Canceled to drop it (the orchestrator closes the open pull request 10 minutes later, `cancel_grace_minutes`, unless the issue is `hands-off`; with no orchestrator running, the owner closes it on GitHub; Done means merged) |
-| Decide or Escalated | Approved | The review workflow, on the owner's label | The owner accepts the pull request as it is: the owner adds the label `owner-approved` to the pull request on GitHub ("The guards"). The workflow posts an approve for the owner on the labeled head, writes the check `verdict` from it, moves the issue to Approved and turns on auto-merge, also for a code owner's file or a guarded file (the label alone is the owner's merge: the check `verdict` passes on that head, OWL-168). A move to Approved in Linear alone gives the pull request no check `verdict` (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
-| Approved, Escalated or In Review | In Progress | The workflow `branch-update` | GitHub refused the branch update of a pull request that conflicts with main: the workflow comments on the pull request and turns its auto-merge off, and takes the label `escalated` off a pull request that waits for the owner's merge. From In Review: a ready pull request whose head has no check `verdict` (GitHub started no review for the conflict; OWL-160), once per head |
-| Approved or Escalated | In Progress, Approved, Escalated or Decide | The reviewer | A real commit came after the approve, so `carry` (or `report`, for a push while the review ran) started a new review as round 1: the issue stays in Approved, or in Escalated for a pull request that waits for the owner's merge, while it runs, and the verdict moves it as from In Review |
+| Decide or Merge | Todo, Backlog or Canceled | The owner | The owner answered on the issue: Todo to have the answer implemented, Backlog to park it (with its trigger line), Canceled to drop it (the orchestrator closes the open pull request 10 minutes later, `cancel_grace_minutes`, unless the issue is `hands-off`; with no orchestrator running, the owner closes it on GitHub; Done means merged) |
+| Decide or Merge | Approved | The review workflow, on the owner's label | The owner accepts the pull request as it is: the owner adds the label `owner-approved` to the pull request on GitHub ("The guards"). The workflow posts an approve for the owner on the labeled head, writes the check `verdict` from it, moves the issue to Approved and turns on auto-merge, also for a code owner's file or a guarded file (the label alone is the owner's merge: the check `verdict` passes on that head, OWL-168). A move to Approved in Linear alone gives the pull request no check `verdict` (a pull request that changes a workflow file and that GitHub can merge at once gets one comment and no merge call: the owner merges it) |
+| Approved, Merge or In Review | In Progress | The workflow `branch-update` | GitHub refused the branch update of a pull request that conflicts with main: the workflow comments on the pull request and turns its auto-merge off, and takes the label `merge` off a pull request that waits for the owner's merge. From In Review: a ready pull request whose head has no check `verdict` (GitHub started no review for the conflict; OWL-160), once per head |
+| Approved or Merge | In Progress, Approved, Merge or Decide | The reviewer | A real commit came after the approve, so `carry` (or `report`, for a push while the review ran) started a new review as round 1: the issue stays in Approved, or in Merge for a pull request that waits for the owner's merge, while it runs, and the verdict moves it as from In Review |
 | In Progress | Decide | The review workflow | A fourth ready mark without the owner's answer (three rounds at most): no review, the label `decide`, and a comment on the pull request and the issue with the owner's four actions and what to type for each: move the issue to Todo and, until an orchestrator exists, start the run with `/implement KEY`; run the review by hand with round 1 after a fix of the owner's own; add the label `owner-approved`; or move the issue to Canceled and close the pull request |
-| Approved or Escalated | Done | Linear, on the merge | GitHub's auto-merge merged the pull request (one that waits for the owner's merge only after the owner's label), or the owner merged it |
+| Approved or Merge | Done | Linear, on the merge | GitHub's auto-merge merged the pull request (one that waits for the owner's merge only after the owner's label), or the owner merged it |
 
 No move in this table comes from a review of a pull request that merged or closed: each step that moves an issue
 from a review (the reviewer's own move, the review workflow's job `report` and a fourth ready mark, the workflows `gates-failed` and
@@ -378,7 +378,7 @@ each round. You run nothing as the agents' user. With no command set, the review
 
 ## Review rounds
 
-Rounds are counted since the owner last answered the issue in Decide or Escalated (its move from there to Todo,
+Rounds are counted since the owner last answered the issue in Decide or Merge (its move from there to Todo,
 Backlog, Approved or Canceled, or to In Progress when no request-changes and no CONFLICT comment of the branch update came during the stay: `verdict.py answered`), or since the
 pull request was first reviewed: the reviewer's earlier verdicts on the pull request after that
 moment, plus one. So the owner's answer starts the count again: the next review is round 1, of the whole pull request,
@@ -570,7 +570,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   to Approved and turns on auto-merge, as for the reviewer's approve. For a code owner's file or a guarded file too: the owner saw the
   head, so the label is also the owner's merge, and the issue stays in Approved until GitHub merges. Only
   `start`'s output `owner` (main's `verdict.py owner` took the label) lifts the guard in `report`, and in `verdict-rerun` main's `verdict.py labeled` does, on GitHub's issue events; a later real commit gets no check
-  from the label, and its review's approve waits in Escalated again. Main's
+  from the label, and its review's approve waits in Merge again. Main's
   `verdict.py owner` checks the account: the one that added the label and the one that started the run must both be the
   repository owner. A label from anyone else, an app included, gets a notice in the run's log and nothing more. The
   approve covers the labeled head only: a later push gets the rules of any approve in `carry`. To approve a
@@ -599,7 +599,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   `verdict-rerun`). The reviewer makes the check in the same review: no second model runs. A repository with no
   `.github/guarded` has no guarded change, and its CODEOWNERS works as before. `orchestrator/deploy/` (the orchestrator's service) and `.workflow/agent_user.py` merge on the verdict like the rest of `orchestrator/`: they run only when the owner runs them, and the owner checks them then, through the launcher `.workflow/approved_run.py` (guarded), which shows what changed since the owner's last yes and asks one yes (the owner's call, 2026-11-23). A skill's other files check nothing, so
   they merge on the verdict. A new file in `agents/`, `.claude/`, `.agents/` or `.pi/` is guarded until the list says otherwise. An issue that needs a file under
-  `.github/workflows/` goes to Escalated with the run's patch of that file (implementer-cases.md "A workflow patch"). The workflow's prose
+  `.github/workflows/` goes to Merge with the run's patch of that file (implementer-cases.md "A workflow patch"). The workflow's prose
   (`agents/README.md`, `implementer.md`, `implementer-cases.md`, `planner.md`) and
   DECISIONS.md check nothing and run nowhere: they merge on the verdict (the owner's call, 2026-10-28: 4 of the
   10 pull requests the owner merged by hand that night changed no guard). `limits.toml` is guarded only when a change alters or removes the value of a key, or
@@ -669,7 +669,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   A head that conflicts with main (`mergeable` is CONFLICTING) comes first: GitHub runs no workflow for it, so no review
   can start. The watchdog comments once per head and starts the workflow `branch-update` by `workflow_dispatch`, which
   sends the pull request back to its session (OWL-160); it writes no `approve-note` on such a head. A pull request with
-  `decide` and no such approve waits on the owner: nothing. The label `escalated` does not stop it (OWL-163): a ready
+  `decide` and no such approve waits on the owner: nothing. The label `merge` does not stop it (OWL-163): a ready
   pull request with no check `verdict` waits for a review that never started. Else it starts the review again by
   `workflow_dispatch`, once per head, and says so in a comment; when that review leaves no check either, one comment for
   the owner, and no more starts. Each comment holds a marker for the head, which is the watchdog's only state. It runs
@@ -688,7 +688,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   round. Otherwise (attempt 2, no such run, another job failed too, or a rerun that did not start within 10 minutes) it
   writes one comment for the owner, once per head. A review can also fail in its job `review` with no verdict (a usage
   limit of the model: two reviews on 2026-12-06), and then the job `report` writes a failed check `verdict`, which the
-  rules above do not read, and a rerun of the failed jobs does not run `report`. So a ready pull request without `escalated`
+  rules above do not read, and a rerun of the failed jobs does not run `report`. So a ready pull request without `merge`
   or `decide`, whose head has a failed check `verdict`, has no review of the reviewer app with a verdict, and whose latest
   review run failed with its job `review` not passed (failed, skipped after a failed `start`, or absent after a startup
   failure), gets its review started again by `workflow_dispatch`: at most once in 30 minutes
@@ -697,12 +697,12 @@ What keeps an agent from merging its own work, or from changing the rules that w
   owner, once per head, and starts no more. A GitHub Actions outage (2026-12-07) left an approved pull request with
   auto-merge on blocked for about 5 hours: its check `python` came from a `workflow_dispatch` run, which a pull request does
   not count, a `leak` run stayed queued, and a failed run could not be rerun (OWL-164). So each pass also reads the pull
-  requests that have a passed check `verdict` and auto-merge on, no `escalated` or `decide`, and that GitHub holds BLOCKED for 30 minutes or more.
+  requests that have a passed check `verdict` and auto-merge on, no `merge` or `decide`, and that GitHub holds BLOCKED for 30 minutes or more.
   For each required check of the ruleset (`leak`, `python` and each check of `GATES_CHECKS`) that the pull request's own check rollup lacks or has not
   done, it reruns the latest `pull_request` run of that check's workflow for the head when it failed in attempt 1, with
   GitHub Actions' token. When none can be rerun, or GitHub refuses, it puts the label `recheck` on the pull request with
   the reviewer app's token and takes it off at once: `gates` and `leak` start on `labeled`. In a product's gates workflow (the loop's own `gates.yml` does the same since OWL-177), only `recheck` starts a full run of the gates. A run for any other label (the Area
-  label at the opening, `escalated`, `decide`, `owner-approved`, `apply-workflow-patch`) runs each gate job on GitHub's runner and
+  label at the opening, `merge`, `decide`, `owner-approved`, `apply-workflow-patch`) runs each gate job on GitHub's runner and
   copies the result of the head's last full run with `.github/gates_mirror.py`, in place of a full run on a paid runner (the owner's
   call, 2026-12-09, OWL-176: one pull request's head had three full runs, and each label added one). The job still always runs and
   fails or passes, so a gate job never skips as a whole. The copy passes only when that full run passed, so the run of a label is no
@@ -717,7 +717,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   tries. It merges no main into the pull request and adds no commit (the rules of an approve).
   The pass "Auto-merge that did not fire" (OWL-180) covers the other cause: on 2026-12-09 an approved pull request with
   auto-merge on, whose required checks all passed, stayed open for an hour until the owner merged it by hand. A pull request that is not a
-  draft, has neither `escalated` nor `decide`, whose head has a passed check `verdict` and auto-merge on, whose required checks all
+  draft, has neither `merge` nor `decide`, whose head has a passed check `verdict` and auto-merge on, whose required checks all
   passed and that is not merged 30 minutes after the latest of these times gets one line in the log (its number, its head, its
   `mergeStateStatus`). In a state in which gh merges at once (CLEAN, UNSTABLE, HAS_HOOKS) the implementer app's token runs `gh pr merge --auto --merge` again,
   and a comment records the try; in any other state (BLOCKED, BEHIND, DIRTY, UNKNOWN), or 15 minutes after a try that left the pull
@@ -816,11 +816,11 @@ latest verdict asks for changes or a required check failed, or the branch update
 in Approved with its pull request open, can start before that blocker merges. Its branch starts from the blocker's branch
 (`mise run start NAME --from BLOCKER-BRANCH`), and it opens no pull request until the blocker merges: its gates and its
 review then read only its own change against main (implementer-cases.md "A draft stack"). The blocked-by link stays. A blocker
-in Decide, Escalated or Canceled stops the stack, and the stacked issue goes back to Todo with a comment; a blocker in In Progress
+in Decide, Merge or Canceled stops the stack, and the stacked issue goes back to Todo with a comment; a blocker in In Progress
 for its fix round does not, and the stack merges the blocker's branch after it. A draft stack is marked by its newest
 comment that starts with `Draft stack`, when that comment is the claim `Draft stack on KEY` (the comment `Draft stack ended
 on KEY`, written when the stack goes back to Todo, clears the mark), with its branch on origin and no pull request: such an
-issue in In Progress resumes when its blocker is Done, when its blocker is in Decide, Escalated or Canceled (it then goes back to
+issue in In Progress resumes when its blocker is Done, when its blocker is in Decide, Merge or Canceled (it then goes back to
 Todo), or when its blocker's branch has commits that the stacked branch does not have.
 
 The list for the owner is one table, a row for each issue that can start, sorted by priority (Urgent first, no priority
@@ -836,13 +836,13 @@ The size does not count: the owner puts a small issue first by a drag.
 Two issues **conflict** when a blocked-by or related link joins them, or when their texts name a file in common (each
 issue names the files it expects to change: planner.md "One issue or several"). The Area is no lock: it
 says which part an issue changes most. "Runs with" names the other rows that can run beside it, the rows
-that do not conflict with it. A row that conflicts with an issue in In Progress or In Review, or in Approved, Escalated or
+that do not conflict with it. A row that conflicts with an issue in In Progress or In Review, or in Approved, Merge or
 Decide while its pull request is open, runs with nothing yet: its column names that issue instead ("waits for KEY"). A draft
 stack's row says "stacks on KEY" (its blocker) and runs with the rows that conflict with neither it nor its blocker. An issue
 in In Progress counts before its first push too: the implementer claims it before the draft pull request exists. An
-issue in Approved, Escalated or Decide keeps its pull request open while it waits for the merge (auto-merge waiting
+issue in Approved, Merge or Decide keeps its pull request open while it waits for the merge (auto-merge waiting
 for the branch update, a code owner's file, a question in a fix round).
-The orchestrator's rule differs on purpose: there an issue in Escalated or Decide holds no Area ("Until an orchestrator exists"), because no person starts the next issue of that Area in the night; this table is read by the owner, who
+The orchestrator's rule differs on purpose: there an issue in Merge or Decide holds no Area ("Until an orchestrator exists"), because no person starts the next issue of that Area in the night; this table is read by the owner, who
 sees the waiting pull request and decides. The orchestrator also reads no path in a text: it keeps two issues apart
 only by a link and by the Area, so two issues that name one file need a related link (the triage checks it: planner.md
 "The triage"). The orchestrator starts the issues in Todo, so nobody pastes a list of keys into a session (the owner's
@@ -877,7 +877,7 @@ picks one, the owner's call, 2026-11-11; a switch of host needs no wait: a sessi
 close on that host). An issue that runs (In Progress, or in In Review or Approved with its
 pull request open, or one it started a moment
 ago, or one whose session carries the orchestrator's label and is busy in the session host; a failed session list starts nothing that round; or one that another starter started a moment ago, "Until then the claims have windows") holds its Area and its related links: a candidate with a related link to one waits, and while `distinct_areas` is
-on, so does a candidate of the same Area or with no Area. An issue in Escalated or Decide with its pull request open holds only its
+on, so does a candidate of the same Area or with no Area. An issue in Merge or Decide with its pull request open holds only its
 related links, not its Area (the owner's call, 2026-11-10): it waits for the owner, which can take a night, and
 its Area's queue goes on. The cost is a possible conflict between its pull request and the next one of the Area: the
 workflow `branch-update` finds it after a merge and sends the pull request back for a merge of main (one fix round). A
@@ -936,8 +936,8 @@ and the host does not list), and writes the run line `Run: MODEL, effort EFFORT;
 pytest workers N (fix round of PR #N)` on the issue (the review's model and the cell's profile as below): that comment
 is the record of the start, so a restart of the service starts no second one. A dry run prints `would start a fix session for
 KEY`. When that session did not claim the fix (the draft mark) within a second `claim_wait_seconds`, or the same pull request
-waits for a fix again after it, the orchestrator adds `escalated` to the pull request, writes one comment (it says that one
-session was started), and moves the issue to Escalated. A wait with no session started for it (a pull request that waits again after an earlier start has such a wait) never escalates while a session of
+waits for a fix again after it, the orchestrator adds `merge` to the pull request, writes one comment (it says that one
+session was started), and moves the issue to Merge. A wait with no session started for it (a pull request that waits again after an earlier start has such a wait) never escalates while a session of
 the key is busy, or while a free slot is all that a new session lacks (the owner's call, 2026-12-06: the owner's move to
 Todo needs the same slot, and a session that works may still take the fix): the plan shows it as `fix waits: its session is
 busy` or `fix waits: a slot`, and the start comes when the session turns idle or a slot frees. The wake goes out at any time
@@ -948,7 +948,7 @@ A launch failure before a session exists does not count as a try. It halts start
 Wakes, closes and queue updates continue. A passing preflight lets the service retry; a late confirmation of a session
 clears its halt without preflight. A request
 for changes with a commit newer than the review is a fix that a session pushed, so it never escalates. A wait for failed gates does nothing while a rerun of the gates runs or can still come (25 minutes for the watchdog's); then the ladder above starts (the owner's call, 2026-11-18). The owner
-moves the issue to Todo, and the orchestrator starts the run (`/implement KEY` by hand only until an orchestrator exists; the owner's call, 2026-11-16); an issue in Escalated or Decide gets no start from the orchestrator.
+moves the issue to Todo, and the orchestrator starts the run (`/implement KEY` by hand only until an orchestrator exists; the owner's call, 2026-11-16); an issue in Merge or Decide gets no start from the orchestrator.
 A session stays in its herdr workspace when its run ends. The orchestrator closes the workspace 12 hours after its issue
 went to Done, Canceled or Duplicate (`close_after_hours`, the owner's call, 2026-11-10), when herdr shows the
 agent idle or done (with Paseo: it archives the agent, which keeps its history, when Paseo shows it idle, in error or closed (its process ended, for example after a daemon restart), and the Paseo workspace titled with the issue's key once no agent of that key is left; the orchestrator remembers a workspace whose archive failed, in memory only (a restart forgets it, and the owner archives that workspace), and tries it again; Paseo's agent list names no workspace, so an agent of the owner's inside such a workspace cannot be told, and the orchestrator never archives a workspace that it did not fail on, so the owner's own stay):
@@ -1088,9 +1088,9 @@ rerun the head's newest full `gates` run (the run that the script's message link
    variable set IMPLEMENTER_APP_SLUG -R OWNER/REPO --body SLUG`), and its key in Bitwarden, for the orchestrator.
 2. **Linear:** one team for the repository, and its row in the product's AGENTS.md "The teams". The same table has a row for the loop's team and repository, where a run files the issue for a change to a loop file. `python3 .github/linear.py setup TEAM` makes the rest, reading first and changing only what
    differs (`--dry-run` first; safe to run again; `/usr/local/bin/python3 -I` (python.org 3.11 or newer, its certificates installed) on a Mac whose
-   `python3` has no root certificates, AGENTS.md "Traps"): the workflow states Decide, Todo, In Progress, In Review, Escalated (named Needs decision before
-   2026-10-25: on a team made before, rename that state in Linear first, or setup makes a second one),
-   Approved and Done; the labels `follow-up`, `fast-lane`, `hands-off`, `restart`, the difficulty labels `needs-judgment` and `intricate`, the decider's `decided` and `overturned` (team labels outside any group), and the group Area with its seven labels inside it
+   `python3` has no root certificates, AGENTS.md "Traps"): the workflow states Decide, Todo, In Progress, In Review, Approved, Merge (named Escalated before
+   OWL-128 and Needs decision before 2026-10-25: on a team that has the old name, setup renames the state in place and
+   its issues stay in it; rename a Needs decision state in Linear first, or setup makes a second one) and Done; the labels `follow-up`, `fast-lane`, `hands-off`, `restart`, the difficulty labels `needs-judgment` and `intricate`, the decider's `decided` and `overturned` (team labels outside any group), and the group Area with its seven labels inside it
    (`AREAS`: a label of that name outside the group is reported, never made a second time); the git automations, Draft PR to In Progress, PR
    opened to In Review, PR merged to Done, and Review requested and Ready for merge to nothing (whether "PR opened" fires
    on the ready mark of a draft is what step 5 shows); and the triage inbox on, whose state is Triage. The key reaches
@@ -1098,7 +1098,7 @@ rerun the head's newest full `gates` run (the run that the script's message link
    `unset LINEAR_API_KEY`. A product that already uses the loop runs `linear.py setup TEAM` again before the bump that
    brings OWL-1 (the state Decide), and adds `Decide` to its orchestrator's `[linear] read_states`: else the review's
    and the runs' moves to Decide fail with `no state 'Decide' in the team`. It runs setup again before the bump that
-   brings OWL-121 (the decider): else the decider's label `decided` fails with `no label`. By hand: the seven Area labels on GitHub too, with the same names and Linear's colors (`gh label create NAME -R
+   brings OWL-121 (the decider): else the decider's label `decided` fails with `no label`. It runs setup again right before the merge that brings OWL-128 (the state Merge, named Escalated before), and `owlcode install` renames `[linear] escalated` and `[github] escalated_label` of the orchestrator's config to `merge` and `merge_label`: else the review's moves to Merge fail with `no state 'Merge' in the team`. By hand too: `Escalated` in its orchestrator's `[linear] read_states` becomes `Merge` (the install renames keys, not the members of a list): else the orchestrator never reads the issues in Merge. Right after the merge (not before: main's `report` adds `escalated` until then), the owner renames the GitHub label in each repository: `gh label edit escalated --name merge -R OWNER/REPO`, which keeps it on the open pull requests; else a pull request that waits with `escalated` gets no conflict check and no label removal. By hand: the seven Area labels on GitHub too, with the same names and Linear's colors (`gh label create NAME -R
    OWNER/REPO --color HEX` for each: a pull request carries its issue's Area label); the GitHub integration installed on the repository (Settings, Integrations, GitHub;
    its issue sync one way, GitHub to Linear, or none: Linear is the record, so nothing of it becomes a GitHub issue);
    the API keys, personal API keys of the owner's Linear account (so `linear.py create --assignee me` assigns an issue to
@@ -1298,7 +1298,7 @@ cancelled (more than one in five means the fast lane's test is too wide); the sh
 back with a request for changes, and the share of `fix_now` findings that are in a document (2026-11-02 to
 2026-11-08: 60% and 36%; they show whether the self-check of implementer.md "When you are done" works); the changed lines per pull request (median and 90th percentile) and the round-1 approve share by size band (100 or fewer, 101 to 400, over 400; 2026-11-02 to 2026-11-08: 62%, 26% and 0%, with 19% of the pull requests over 400). The skill also prints
 the first verdict's wait, round 2's outcome, the pull requests still blocked after round 2 and after round 3, the merges by the owner and
-the owner's wait after the last approve, the hours of the label `escalated`, the gates' and the review's durations, and
+the owner's wait after the last approve, the hours of the label `merge`, the gates' and the review's durations, and
 the red `gates` runs on main. For the local review (kept on 2026-11-18: DECISIONS.md "Delivery") it splits the pull requests by the
 line `Local review: N findings, F fixed, L left out` in their text: the count that ran it and the count that did not
 (`did not run`, or no line), the round-1 approve share of each group against the baseline of 51% below, and the findings,
@@ -1319,7 +1319,7 @@ merged: ready mark to merge 16 min median (p90 141 min); ready mark to first ver
 request; round 1 approve 51%, request-changes 47% (70% of them `fix_now` only), needs-decision 1.5%; round 2 approve
 after a round-1 request-changes 96%; 3 pull requests still blocked after round 2; merges by the owner 34% (69 pull
 requests with a code owner's file); the owner's wait after the last approve 101 h in all (38% of the ready-to-merge
-time); `escalated` 159 h in all; the checks `python` 1.6 min, `web` 4.1 min and the review 3.9 min, in parallel, and
+time); `merge` 159 h in all; the checks `python` 1.6 min, `web` 4.1 min and the review 3.9 min, in parallel, and
 the last green gate to the merge 1.8 min; red `gates` runs on main 13 of 199 (12 of them flakes, by hand); 47
 fast-lane issues, 4 cancelled; 88 follow-ups filed, 75 Done; round-1 approve 69% for 100 changed lines or fewer and
 31% over 400. The past seven days alone (2026-11-02 to 2026-11-08, 119 pull requests): round-1 approve 38%, the owner's
@@ -1332,10 +1332,10 @@ By model and effort level: each implementer run writes its settings on the issue
 effort EFFORT` (implementer.md "Before you change a file", step 2). The orchestrator writes the line too when it starts a
 run, with the model and the effort level it passed (the cells of its config's inference profile): that line comes first, so
 it is never `unknown`. Group the issues by the line of their first run,
-and compare per group: pull requests, review rounds, blocking rounds, and issues sent to Escalated after the last round (the
+and compare per group: pull requests, review rounds, blocking rounds, and issues sent to the owner after the last round (the
 skill `measure` prints this table too). A
 run with `unknown` counts only where its value is known. The choice of a model by the difficulty labels waits for 30 issues with the line that are Done or
-Escalated.
+Merge.
 
 By the local review's model too: the run line that the orchestrator writes names the local review's model and
 effort level after the run's (`; review MODEL, effort EFFORT`). It uses the active profile's `review_model` and

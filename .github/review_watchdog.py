@@ -51,7 +51,7 @@ or the push of its head, is 15 minutes old or more (WAIT). Then, in this order:
    the owner's Approved here (the owner's answer, 2026-11-04: the label stays the one signal). One
    comment, once per head (`approve-note`). The watchdog never adds the label.
 2. The label `decide` and no such approve: nothing. The pull request waits on the owner, as it should (a round past the
-   third gets `decide` and no review: DECISIONS.md "Two states wait on the owner"). The label `escalated` does not stop
+   third gets `decide` and no review: DECISIONS.md "Two states wait on the owner"). The label `merge` does not stop
    step 3 (OWL-163): a ready pull request with no check `verdict` waits for a review that never started (a second ready
    mark that started none, a workflow patch applied on a head with no run), and a workflow patch waits in draft.
 3. Else the review is started again by `workflow_dispatch` with `pr`, as the review workflow's `carry` does, at most once
@@ -90,7 +90,7 @@ two reviews did, the job `report` wrote a failed check `verdict`, and the pull r
 jobs does not run `report` and the steps above need a head with no check. So a head that has a failed check `verdict` (and
 no passed one) and no review of BOT with a verdict, whose latest review run failed with the job `review` not passed
 (failed, skipped because the job `start` failed, or absent after a startup failure), in any attempt, is a candidate when
-the pull request is ready, has no `escalated` or `decide` label and no review runs for it.
+the pull request is ready, has no `merge` or `decide` label and no review runs for it.
 The review is started again by `workflow_dispatch` with `pr` (`redispatch`), at most once in RETRY_EVERY (30 minutes) and
 at most MAX_TRIES (10) times per head: 5 hours, one usage-limit window. The count does not change the review's round: no
 verdict was posted. The tries have one comment, which the watchdog edits at each try: its marker holds the head, the count
@@ -114,7 +114,7 @@ sleep), and `watch` removes pulls.json before its second read, so a failed read 
 A missing required check (OWL-164). A GitHub Actions outage (2026-12-07) left an approved pull request with auto-merge on
 blocked for about 5 hours: the check `python` came only from a `workflow_dispatch` run, which the pull request does not
 count, a run of `leak` stayed queued, and a failed run could not be rerun. So `watch` makes one more pass, for each pull
-request that is not a draft, whose head has a passed check `verdict` and auto-merge on, that has neither `escalated` nor
+request that is not a draft, whose head has a passed check `verdict` and auto-merge on, that has neither `merge` nor
 `decide`, and that GitHub holds BLOCKED for RECHECK_WAIT (30 minutes) or more after the later of the verdict and the turn on
 of auto-merge. It reads the required checks of the default branch (the rules API) and takes those that the pull request's
 own check rollup lacks, or has not done (not completed, cancelled or stale), and that a workflow of RECHECK_WORKFLOWS
@@ -142,7 +142,7 @@ edits, as `redispatch` does, with the count and the time in its marker):
 Auto-merge that did not fire (OWL-180). On 2026-12-09 an approved pull request with auto-merge on did not merge for an hour:
 its check `verdict` and its last required check had passed, GitHub reported no incident, and the owner merged it by hand.
 The pass above needs a missing or a not done check, and here none was. So `watch` makes one more pass, for each pull request
-that is not a draft, has neither `escalated` nor `decide`, whose head has a passed check `verdict` and auto-merge on, whose
+that is not a draft, has neither `merge` nor `decide`, whose head has a passed check `verdict` and auto-merge on, whose
 required checks (the rules API, as the pass above reads them) all passed, and that is not merged STUCK_WAIT (30 minutes) or more
 after the latest of the verdict, the turn on of auto-merge and the last required check. A pull request that changes a workflow
 file is left out: gh cannot merge it as the app (`review_report.py` writes its comment). For each such pull request the log
@@ -226,8 +226,8 @@ RETRY_WAIT = timedelta(minutes=5)  # gates-retry starts within a minute of the f
 FAILED = {"failure", "startup_failure"}
 PASSED = {"success", "skipped"}  # the other jobs of a review run whose failed `report` alone may run again
 OWNER_LABEL = "owner-approved"
-ESCALATED = "escalated"
-OWNER_WAITS = (ESCALATED, "decide")  # the labels of the states Escalated and Decide: the pull request waits on the owner
+MERGE = "merge"
+OWNER_WAITS = (MERGE, "decide")  # the labels of the states Merge and Decide: the pull request waits on the owner
 VERDICTS = {"APPROVED", "CHANGES_REQUESTED"}  # the reviewer app's reviews that carry a verdict (it also comments)
 DONE = "completed"
 # a run by hand names its pull request in its title (the review workflow's run-name)
@@ -466,7 +466,7 @@ def action_for(pull: Mapping[str, Any], busy: set[int], unknown: bool, now: date
     if approved and OWNER_LABEL not in labels:
         return "approve-note" if marked(pull, bot, "approve-note", head) is None else None
     if "decide" in labels:
-        return None  # a round past the third, or a choice: it waits on the owner. A ready `escalated` one with no check
+        return None  # a round past the third, or a choice: it waits on the owner. A ready `merge` one with no check
         # `verdict` gets its review (OWL-163): a workflow patch waits in draft, and a ready mark that started no review is
         # the case that this pass is for
     dispatched = marked(pull, bot, "dispatch", head)
