@@ -97,7 +97,7 @@ from typing import Any
 
 ENDPOINT = "https://api.linear.app/graphql"
 TIMEOUT = 30
-# Owner action holds an action of the owner on a pull request (it replaced the state Merge: OWL-238, OWL-239, OWL-240).
+# Owner action holds an action of the owner on a pull request (OWL-238, OWL-239, OWL-240).
 OWNER_ACTION = "Owner action"
 # Decide holds an issue with an open choice, Owner action an action of the owner on a pull request
 # (DECISIONS.md "Two states wait on the owner"). All three wait on the owner: only the owner moves an issue out of them, but for

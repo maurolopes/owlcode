@@ -67,7 +67,7 @@ A table with no row is left out. In each table, one row per pull request or issu
 - **Key** and **Pull request** as links (AGENTS.md "Links in a reply to the owner"); "none" when the issue has no pull
   request.
 - **Wait**: since the label of the table went on, else since the "Ready to merge" comment, else since the
-  issue entered Decide, Merge or Owner action, in hours and minutes.
+  issue entered Decide or Owner action, in hours and minutes.
 - **Reason** and **Action**: the newest of the artifacts below decides the row. Quote the question in a few words when
   the reason is a question.
 
@@ -88,7 +88,7 @@ A table with no row is left out. In each table, one row per pull request or issu
 | The issue's section "Decision" (an issue in Decide with no pull request) | The question of the section | Answer on the issue with a line `The owner's call, DATE: ...`, then move it to Todo, Backlog or Canceled. An issue in Todo with no such line goes back to Decide and gets no run |
 | Nothing that fits | "not clear": name the newest comment | Read the pull request and the issue |
 
-An issue in Decide, Merge or Owner action whose pull request merged or closed is not a row: say under the table that its state is stale.
+An issue in Decide or Owner action whose pull request merged or closed is not a row: say under the table that its state is stale.
 
 ## Under the rows
 

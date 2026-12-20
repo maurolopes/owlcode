@@ -1817,13 +1817,13 @@ def _queue_order(items: Sequence[Mapping[str, Any]], ahead: set[str], cfg: Confi
 
 
 def waits_on_owner(issue: Mapping[str, Any], cfg: Config) -> bool:
-    """The issue is in a state that waits on the owner: Merge, Owner action or Decide. Only the owner moves it out, so it gets no
+    """The issue is in a state that waits on the owner: Owner action or Decide. Only the owner moves it out, so it gets no
     start and holds no Area."""
     return issue.get("state") in (cfg.owner_action, cfg.decide)
 
 
 def _holder_kind(issue: Mapping[str, Any], cfg: Config) -> str:
-    """How the view marks an issue that holds an Area: building or review. An issue in Merge or Decide holds no Area."""
+    """How the view marks an issue that holds an Area: building or review. An issue in Owner action or Decide holds no Area."""
     return "review" if issue.get("state") in cfg.review_states else "building"
 
 
@@ -4349,7 +4349,7 @@ class Runner:
                      entered: Callable[[str, str], float | None] | None = None) -> StartRound:
         """Start the issues that `pick_starts` picks, within `max_runs`. An issue runs when it is In Progress, or in
         review with its pull request open (agents/README.md "What can start now"), or when this process started it, unless
-        it is in Merge or Decide: an interactive session stays alive after its run ends, and an issue that waits for the owner holds
+        it is in Owner action or Decide: an interactive session stays alive after its run ends, and an issue that waits for the owner holds
         no Area. A key started less than `claim_grace_seconds` ago runs too: Linear may not show its claim yet. The implementer's own
         claim, the move to In Progress, is the guard against a second start; the table of starts is lost at a restart, so
         the session host's list is the second guard: a key whose session carries the orchestrator's label and is
@@ -4421,7 +4421,7 @@ class Runner:
         running = [i for i in issues if i.get("state") == self.cfg.in_progress
                    or (str(i["identifier"]) in recent and not waits_on_owner(i, self.cfg))
                    or (i.get("state") in self.cfg.review_states and pr_for(str(i["identifier"]), prs) is not None)]
-        # An issue in Merge or Decide holds no Area: it waits for the owner, often overnight. Its pull request still
+        # An issue in Owner action or Decide holds no Area: it waits for the owner, often overnight. Its pull request still
         # holds its related links.
         waiting = [i for i in issues if waits_on_owner(i, self.cfg) and i not in running
                    and pr_for(str(i["identifier"]), prs) is not None]

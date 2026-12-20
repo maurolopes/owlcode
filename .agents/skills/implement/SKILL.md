@@ -27,9 +27,9 @@ come from `gh`.
 
 Do this for each team of AGENTS.md "The teams", and show one table per team, under the team's key. A team whose key is missing (`linear.py: no VARIABLE in the environment`, which `linear:read` prints too) is one line in the report, and the other teams still show (agents/README.md "The teams"). Build the list
 that agents/README.md "What can start now" defines. Read the team's issues in the
-states Todo, In Progress, In Review, Approved, Merge, Owner action and Decide, each with its blockers, related links, labels,
+states Todo, In Progress, In Review, Approved, Owner action and Decide, each with its blockers, related links, labels,
 priority and size (`python3 .github/linear.py list TEAM --state Todo --state "In Progress" --state "In Review" --state
-Approved --state Merge --state "Owner action" --state Decide`). Keep an issue in Approved, Merge, Owner action or Decide only while its pull request is open (`gh pr list -R REPO --state
+Approved --state "Owner action" --state Decide`). Keep an issue in Approved, Owner action or Decide only while its pull request is open (`gh pr list -R REPO --state
 open --limit 500`, the key in the branch's name: without `--limit`, gh reads 30 at most): it holds its area like one in In Review ("waits for KEY"). For an issue in In
 Progress, read its pull request (`gh pr view N -R REPO --json isDraft,reviews,statusCheckRollup`). A row that can start as a
 draft stack says "stacks on KEY" in "Runs with", with the blocker's key. A blocker in another team counts like any
