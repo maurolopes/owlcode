@@ -443,8 +443,10 @@ These rules bound them at both ends.
   request for changes writes its `follow_up` findings for the approve that follows. When that approve is the owner's label
   `owner-approved`, no model runs, so the job `report` (`review_report.py owner-approved`) reads the reviewer app's last
   review of its own and files those lines as the reviewer does: `linear.py follow-up`, priority low, in Triage. A review
-  with no such line, an approve of the reviewer itself (it filed its lines), or a pull request whose issue carries
-  `follow-up` (the depth rule) files nothing. A finding that needs the owner's choice has `follow_up` true too and the verdict does not mark it, so it
+  with no such line, or an approve of the reviewer itself (it filed its lines), files nothing. A pull request whose issue
+  carries `follow-up` files no line (the depth rule). Its `follow_up` lines are findings that need the owner's choice, so the
+  job writes them in the one comment on the pull request, and the owner files each one as its own issue in Decide. Its open
+  round-1 `fix_now` lines are not written. A finding that needs the owner's choice has `follow_up` true too and the verdict does not mark it, so it
   goes in as a line: the owner moves it by hand. A failure to file, or an
   issue with no Area, writes one comment on the pull request with the lines. The lines are not filed with the
   `needs-decision` itself: a fix round after the owner's answer can fix the same findings.
