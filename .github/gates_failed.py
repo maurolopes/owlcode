@@ -24,7 +24,7 @@ that comment is left as it is (a rerun of the gates that fails again on the same
 its rounds again from the comment. The workflow has one concurrency group, so its runs follow each other and a
 later run finds the comment of an earlier one. A comment that fails changes nothing else: the next run writes it. A pull request that merged or
 closed since the read keeps its issue (once, a review that ended after the merge moved a Done issue back). A pull request
-with the label `escalated` (it changes a code owner's file and waited for the owner's merge) waits on its session now, so
+with the label `merge` (it changes a code owner's file and waited for the owner's merge) waits on its session now, so
 the label goes off, as for a conflict (.github/branch_update.py). The job runs main's code only: it holds the implementer
 app's token. Standard library only (DECISIONS.md "Tooling"); the runner's python3 is 3.12.
 """
@@ -180,10 +180,10 @@ def send_back(repo: str, pull: Mapping[str, Any], bad: list[Mapping[str, Any]], 
         # a label of an app starts a new run of the gates (the review watchdog's `recheck`, and any other label), and a pass of it
         # must not merge a head whose gate failed: only the owner's rerun does (verdict-rerun.yml turns auto-merge on again)
         say(f"::warning::PR #{number}: auto-merge could not be turned off: turn it off by hand")
-    if "escalated" in [str(n.get("name")) for n in (pull.get("labels") or {}).get("nodes") or []]:
+    if "merge" in [str(n.get("name")) for n in (pull.get("labels") or {}).get("nodes") or []]:
         # the pull request waited for the owner's merge, and now it waits on its session
-        if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/escalated").code:
-            say(f"::warning::PR #{number}: the label escalated could not be removed: remove it by hand")
+        if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/merge").code:
+            say(f"::warning::PR #{number}: the label merge could not be removed: remove it by hand")
     move_to_in_progress(pull, env)
 
 

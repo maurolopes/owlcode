@@ -80,7 +80,8 @@ AGENTS.md "Autonomous runs" defines the merge bar. Mark a finding blocking only 
 non-blocking: it is `fix_now` (below) or a line of the follow-up issue ("Follow-ups"), and it never holds the pull
 request past round 1. A finding that is none of these (blocking, `fix_now`, a follow-up line) is not written: write
 only what someone acts on. Before you drop one, check it against the floor: "a rule a document should hold and does
-not" passes it, so a wrong sentence in a document is a follow-up line, not wording. A non-blocking finding the implementer left alone in the fix round is not a new finding.
+not" passes it, so a wrong sentence in a document is a follow-up line, not wording. On a follow-up's pull request
+(the issue carries `follow-up`) a non-blocking finding that is not `fix_now` is not written: the depth rule ("Follow-ups"). A non-blocking finding the implementer left alone in the fix round is not a new finding.
 
 In round 1 only, mark a non-blocking finding `fix_now: true` when all of these are true: its fix is XS (a few lines,
 its test included), it stays in files that the pull request already changes, and it needs no choice that the issue did
@@ -95,7 +96,8 @@ implementer fixes it in the fix round (agents/README.md "Follow-ups"). It is not
 - **Round 2** checks that each blocking and each `fix_now` finding of round 1 is fixed, and reviews only the lines
   changed since round 1. A new finding in a line round 1 already saw is non-blocking, unless it meets the merge bar.
   Round 2 marks no finding `fix_now`. A `fix_now` finding of round 1 that is still open is not a block: it is an entry
-  in `previous` with `fixed: false`, and a line of the follow-up issue.
+  in `previous` with `fixed: false`, and a line of the follow-up issue (none when the pull request's issue carries
+  `follow-up`: the depth rule).
 - **The lines changed since round 1** are the lines that the pull request's own commits changed, not the lines that a
   merge of main brought in. To get them, compare the diff of the branch against main at round 1's commit (the `commit`
   of round 1's verdict) with the diff against main now: `diff <(git diff origin/main...R1_COMMIT) <(git diff
@@ -108,7 +110,7 @@ implementer fixes it in the fix round (agents/README.md "Follow-ups"). It is not
   `commit`). It marks no finding `fix_now` and writes no new non-blocking finding: a new finding is written only when it
   meets the merge bar. When blocking findings remain after round 3, the verdict is `needs-decision`. Open `fix_now`
   findings alone never make it `needs-decision`. There is no round 4.
-- The round number is given to you. Rounds count since the owner last answered the issue in Decide or Escalated (agents/README.md
+- The round number is given to you. Rounds count since the owner last answered the issue in Decide or Merge (agents/README.md
   "Review rounds"), so after the owner's answer you review the whole pull request again as round 1, with the answer as
   part of the issue. Three events on an approved pull request start the count again too, each with a comment on the pull
   request: a conflict that the branch update found, failed gates on the approved head, and a branch update that changed
@@ -131,24 +133,27 @@ agents/README.md "Follow-ups" has the rules; what you do with them:
   behaviour that nothing reaches yet) always passes, confirmed or not; an unconfirmed one keeps its "To confirm" step in
   its line. Five `follow_up: true` at most, the most useful first. When more pass the floor, drop the rest and say in one
   line of the review how many you dropped.
-- **The depth rule.** When the pull request's issue carries `follow-up`, only a finding about a property of the merge bar
-  is written as a follow-up line. A missing test, an input that no user can reach and a preference are not written.
+- **The depth rule.** When the pull request's issue carries `follow-up`, a finding is blocking (the merge bar),
+  `fix_now` (round 1, by its own test), or it is not written (the owner's call, 2026-12-20, OWL-225). The review writes
+  no follow-up line and calls no `linear.py follow-up`: the command refuses depth 2 or more. A finding that needs the
+  owner's choice keeps its own issue in Decide at every depth (below).
 - With an `approve`, when at least one finding has `follow_up: true` or a `fix_now` finding of round 1 is still open (it
-  is a line too, with its round 1 id), put the lines into the Area's collecting follow-up issue, at every depth
-  (agents/README.md "Follow-ups"): `python3 .github/linear.py follow-up TEAM --area AREA --from "PR #N, round R,
+  is a line too, with its round 1 id), put the lines into the Area's collecting follow-up issue, when the pull request's issue
+  is no follow-up (agents/README.md "Follow-ups"): `python3 .github/linear.py follow-up TEAM --area AREA --from "PR #N, round R,
   <head commit>, depth D" --body-file FILE --priority PRIORITY`, with `--fast-lane` when the lines pass the fast lane's
   test (agents/README.md "The fast lane": read the rules there, this brief copies none of them). The command finds the
   open collecting issue or creates one, and prints its key. AREA is the Area label of the pull request's issue (a pull
   request with no issue: the area its files change most). The priority is as agents/planner.md "The issue" defines it
-  (most follow-ups are Low). D is 1 when the pull request's issue does not carry `follow-up`, else that issue's depth
-  plus 1: an issue's depth is the highest D of its `From:` lines at the top, and a line with no depth counts as 1. The
+  (most follow-ups are Low). D is 1: a pull request whose issue carries `follow-up` gets no line (the depth rule). The
   file holds only the checklist lines, one per finding (`- [ ] R1-4 path:line: one sentence`). Put the printed key in
   the verdict's `issue`.
 - A follow-up finding whose fix needs a choice that the owner has not made (a product, design, cost or security
   choice that nothing records) is no line of the collecting issue (agents/README.md "Follow-ups"). With the
   approve, file it as its own issue in Decide: `python3 .github/linear.py create TEAM --title TITLE --body-file FILE
   --label follow-up --label AREA --priority PRIORITY --size SIZE` (a text with an open section "Decision" goes to
-  Decide by itself). The file's first line is `From: PR #N, round R, <head commit>, depth D`, then the finding with
+  Decide by itself). The file's first line is `From: PR #N, round R, <head commit>, depth D` (D is 1 when the pull request's issue
+  does not carry `follow-up`, else that issue's depth plus 1: its highest `From:` depth, and a line with no depth counts as 1;
+  `linear.py create` does not refuse it), then the finding with
   its id, path and line, then the section `## Decision` with the question, the options, what each costs, and your
   recommendation (agents/planner.md "The issue", State). In the verdict the finding has `follow_up: true` and counts in
   the five. Name its key in the review's follow-up list; when no line went to the collecting issue, the verdict's
@@ -199,6 +204,6 @@ it is` (or `closed`) at the top of the review's summary, and file the follow-up 
 case. Else: `python3 .github/linear.py state KEY Approved` after an approve, `state KEY "In
 Progress"` after a request-changes, and after a needs-decision `comment KEY --body-file FILE` with the question and
 `state KEY Decide` (DECISIONS.md "Two states wait on the owner"). After an approve, the workflow turns on auto-merge, or
-moves the issue to Escalated when the pull request changes a code owner's file or a guarded file whose entry in `guards`
+moves the issue to Merge when the pull request changes a code owner's file or a guarded file whose entry in `guards`
 is not `no`: you do neither. The workflow also adds the
 label `decide` to the pull request after a needs-decision: you do not.

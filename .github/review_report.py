@@ -11,7 +11,7 @@
         the gates are required checks of their own, and gates_failed.py sends a failed head back (OWL-30). An approve of a
         pull request that changes a code owner's file, or a guarded file whose guard check did not pass, gets a failed check
         until the owner's label stands for the head: `verdict` is the guard of these files (OWL-168), and the same command
-        then turns auto-merge off, adds the label `escalated` and moves the issue to Escalated, as `merge` does for an approve
+        then turns auto-merge off, adds the label `merge` and moves the issue to Merge, as `merge` does for an approve
     python3 .github/review_report.py pushed
         a real commit pushed while the review ran: the reviewer app's comment, then a new review of main's workflow
     python3 .github/review_report.py escalated
@@ -55,7 +55,6 @@ WORKFLOW_FILE = re.compile(r'(^|"(previous_)?filename": *")\.github/workflows/',
 # refuses auto-merge for a pull request that it can merge at once, and the next try merges it at once (OWL-104)
 RETRY = re.compile(r"Base branch was modified|is in (clean|unstable|has_hooks) status|status code: 50[234]|HTTP 50[234]", re.IGNORECASE)
 FENCED = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
-FROM_LINE = re.compile(r"^From:\s*PR #\d+, round \d+, \S+, depth (\d+)\s*$", re.MULTILINE)
 FOLLOW_UP_LABEL = "follow-up"
 HELD_TITLE = "Waits for the owner's label"  # the title of the failed check `verdict` of an approve that waits (branch_update.py and gates_failed.py read it)
 FOLLOW_UP_MAX = 5  # the schema's cap of `follow_up: true` findings in one verdict
@@ -115,7 +114,7 @@ def add_label(name: str) -> None:
 
 
 def add_escalated_label() -> None:
-    add_label("escalated")
+    add_label("merge")
 
 
 def auto_merge_on() -> str:
@@ -217,7 +216,7 @@ def check() -> int:
     output(conclusion=str(body["conclusion"]))
     update = {k: v for k, v in body.items() if k != "head_sha"}  # an update takes no head_sha: the run keeps its commit
     must(gh("api", "-X", "PATCH", f"repos/{repo}/check-runs/{env('CHECK')}", "--input", "-", stdin=json.dumps(update)))
-    if held:  # the failed check is written: now the pull request waits in Escalated, as an approve did before OWL-168
+    if held:  # the failed check is written: now the pull request waits in Merge, as an approve did before OWL-168
         owners_merge(data["owned"], data["text"])
     # a push while the review ran: its carry run read the verdicts before this one, so the carry runs again here
     now = view("headRefOid")
@@ -353,7 +352,9 @@ def owner_follow_ups(key: str) -> None:
     owner (`needs-decision`) or in a request for changes. This reads the reviewer app's last review of its own, takes the
     findings with `follow_up` true, and the round-1 `fix_now` findings that its `previous` leaves open, and files them as the reviewer does: `linear.py follow-up`, into the Area's collecting
     issue, priority low, in Triage (the fast lane's test is the reviewer's). An approve of the reviewer filed its own lines
-    already, so it files nothing. A review with no such line files nothing. A finding that needs the owner's choice has
+    already, so it files nothing. A review with no such line files nothing. A pull request whose issue carries `follow-up`
+    files no line (the depth rule): its `follow_up` lines need the owner's choice, so the one comment holds them, and its
+    open round-1 `fix_now` lines are not written. A finding that needs the owner's choice has
     `follow_up` true too (agents/reviewer.md "Follow-ups"): the verdict does not mark it, so it goes in as a line, and the
     owner moves it by hand. Nothing here stops the approve: a failure to
     file writes one comment on the pull request with the lines, so the owner sees them (agents/README.md "Follow-ups")."""
@@ -367,7 +368,6 @@ def owner_follow_ups(key: str) -> None:
     if not lines:
         return
     why = ""
-    depth = 1
     shown = script("linear.py", "list", key.split("-")[0], "--key", key)
     try:
         issue = json.loads(shown.stdout or "[]")[0] if shown.returncode == 0 else {}
@@ -376,11 +376,17 @@ def owner_follow_ups(key: str) -> None:
     labels = list(issue.get("labels") or [])
     area = next(iter(issue.get("areas") or []), "")
     if FOLLOW_UP_LABEL in labels:
-        depth = max([int(n) for n in FROM_LINE.findall(str(issue.get("description") or ""))] or [1]) + 1
-    if not area:
+        # the depth rule (OWL-225): a follow-up's pull request files no line. Its `follow_up` lines need the owner's choice
+        # (OWL-230), so they go in the one comment below; its open round-1 `fix_now` lines are not written.
+        lines = follow_up_lines(data)
+        if not lines:
+            return
+        why = (f"{key} carries `{FOLLOW_UP_LABEL}`: the depth rule files no line, and each line needs the owner's choice, "
+               "so it is its own issue in Decide")
+    elif not area:
         why = f"{key} has no Area label, or its text could not be read"
     else:
-        origin = f"PR #{env('PR')}, round {data.get('round') or 1}, {str(data.get('commit') or env('HEAD'))[:7]}, depth {depth}"
+        origin = f"PR #{env('PR')}, round {data.get('round') or 1}, {str(data.get('commit') or env('HEAD'))[:7]}, depth 1"
         Path(f"{key}-follow-up.md").write_text("\n".join(lines) + "\n")
         done = script("linear.py", "follow-up", key.split("-")[0], "--area", area, "--from", origin, "--body-file",
                       f"{key}-follow-up.md", "--priority", "low")
@@ -444,7 +450,7 @@ def workflow_file_waits(pr: str, repo: str, token: str) -> bool:
 def auto_merge(tries: int, wait: float, sleep: Callable[[float], None] = time.sleep) -> int:
     """Auto-merge with the implementer app's token (MERGER), else GitHub Actions' token. GitHub's "Base branch was
     modified", "is in clean (unstable, has_hooks) status" and a 5xx are tried again; after a retried refusal a merge or an
-    auto-merge that is on ends it. Any other refusal, and the last failed try: the label escalated and the issue to Escalated
+    auto-merge that is on ends it. Any other refusal, and the last failed try: the label merge and the issue to Merge
     with GitHub's last answer, and the step fails."""
     pr, repo, token = env("PR"), env("GITHUB_REPOSITORY"), env("MERGER") or env("GH_TOKEN")
     if not env("MERGER"):
@@ -484,9 +490,9 @@ def auto_merge(tries: int, wait: float, sleep: Callable[[float], None] = time.sl
                     "is not tried again). Without auto-merge, nothing updates or merges the pull "
                     f"request. Run the failed job of the review workflow again (run {env('GITHUB_RUN_ID') or '?'}), turn "
                     "on auto-merge on GitHub, or merge the pull request on GitHub: the issue then goes to Done.\n")
-            linear_move(key, "Escalated", text, "retry.md")
+            linear_move(key, "Merge", text, "retry.md")
         else:
-            say("::notice::no Linear issue or no Linear key: the label escalated is the only sign")
+            say("::notice::no Linear issue or no Linear key: the label merge is the only sign")
         return 1
 
 
@@ -510,7 +516,7 @@ def wait_text(pr: str, owned: list[str], waits: str) -> str:
 
 def owners_merge(owned: list[str], waits: str = "") -> int:
     """A code owner's file, or a guarded file whose guard check did not pass, without the owner's label: no auto-merge (an
-    earlier one goes off), the label escalated, and the issue to Escalated with the files. A merged pull request keeps
+    earlier one goes off), the label merge, and the issue to Merge with the files. A merged pull request keeps
     Linear's Done."""
     state = view("state")
     if state == "MERGED":
@@ -523,7 +529,7 @@ def owners_merge(owned: list[str], waits: str = "") -> int:
     if ended(state, key):
         return 0  # closed while the review ran: it moves no issue
     if key and env("LINEAR_API_KEY"):
-        linear_move(key, "Escalated", wait_text(env("PR"), owned, waits), "owner.md")
+        linear_move(key, "Merge", wait_text(env("PR"), owned, waits), "owner.md")
     else:
         say("::notice::the pull request waits for the owner's merge and has no Linear issue: the owner merges it on GitHub")
     return 0

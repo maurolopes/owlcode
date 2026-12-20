@@ -1,6 +1,6 @@
 # The owner's files: the workflows and the guard's own files (the owner's call, 2026-12-06; DECISIONS.md "Delivery").
 # A pull request that changes one needs the owner's label or merge, not
-# the reviewer app's approve alone; after the reviewer's approve, the check `verdict` is not passed and the issue waits in Escalated:
+# the reviewer app's approve alone; after the reviewer's approve, the check `verdict` is not passed and the issue waits in Merge:
 # the check is the guard of these files (OWL-168), and the owner's label `owner-approved` alone merges the pull request.
 # The implementer's app has no Workflows permission, so it cannot push a change under .github/workflows/ at all: that
 # refusal is on purpose (agents/README.md "The guards"). The other files that check the agents' work, run beside a key or

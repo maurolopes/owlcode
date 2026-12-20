@@ -70,7 +70,7 @@ def test_in_progress_idle_wants_a_pull_request_with_a_recent_push():
                                                                      {"committedDate": "2026-11-11T08:00:00Z"}]},
              {"number": 12, "headRefName": "abc-40-other", "commits": []}]
     stack = [{"body": "Draft stack on ABC-9 (branch abc-9-x)"}]
-    ended = [{"body": "Draft stack on ABC-9 (branch abc-9-x)"}, {"body": "Draft stack ended on ABC-9: Escalated"}]
+    ended = [{"body": "Draft stack on ABC-9 (branch abc-9-x)"}, {"body": "Draft stack ended on ABC-9: Merge"}]
     issues = [issue("ABC-1", "In Progress"), issue("ABC-2", "In Progress"), issue("ABC-3", "In Progress"),
               issue("ABC-4", "In Progress", comments=stack), issue("ABC-5", "In Progress", comments=ended),
               issue("ABC-6", "Todo")]
@@ -463,12 +463,12 @@ def test_report_shows_every_check_and_every_issue_in_triage_in_full():
     assert found["triage"] == [issues[0]] and found["triage"][0]["comments"] == [{"body": "the owner's answer"}]
     assert keys(found["checks"]["triage_unset"]["cases"]) == ["ABC-1"]
     assert found["checks"]["wrong_team"] == {"rule": triage.CHECKS["wrong_team"], "cases": []}, "no loop_file: no case"
-    assert "escalated_stale" not in found["checks"], "the skill `queue` lists the issues in Escalated with their wait"
+    assert "escalated_stale" not in found["checks"], "the skill `queue` lists the issues in Merge with their wait"
 
 
 def test_the_command_reads_the_team_every_open_issue_and_the_pull_requests(capsys):
     """One call: the team's closed states, every open issue with its relations (`list`), and the pull requests from the
-    `pulls` reader; it prints JSON and moves nothing. No request for each issue in Escalated: no check reads its entry."""
+    `pulls` reader; it prints JSON and moves nothing. No request for each issue in Merge: no check reads its entry."""
     class Team(Fake):
         """ABC's states: its Duplicate has the type `duplicate`, which `list` reads as open."""
 
@@ -476,7 +476,7 @@ def test_the_command_reads_the_team_every_open_issue_and_the_pull_requests(capsy
             if query.startswith("query Team("):
                 self.calls.append(("Team", dict(variables)))
                 states = [{"id": f"s-{n}", "name": n, "type": t, "position": i} for i, (n, t) in enumerate(
-                    [("Backlog", "backlog"), ("Escalated", "started"), ("Done", "completed"), ("Canceled", "canceled"),
+                    [("Backlog", "backlog"), ("Merge", "started"), ("Done", "completed"), ("Canceled", "canceled"),
                      ("Duplicate", "duplicate")])]
                 return {"teams": {"nodes": [{"id": "team-uuid", "key": "ABC", "states": {"nodes": states}}]}}
             return super().__call__(query, variables)
@@ -485,8 +485,8 @@ def test_the_command_reads_the_team_every_open_issue_and_the_pull_requests(capsy
         return {"type": "blocks", "issue": {"identifier": key, "state": {"name": state}}}
 
     area = {"nodes": [{"name": "workflow"}]}
-    fake = Team(history=[{"createdAt": "2026-10-01T00:00:00Z", "toState": {"name": "Escalated"}}])
-    fake.pages = [[listed("ABC-5", "Triage", estimate=2), listed("ABC-6", "Escalated", priority=3, labels=area),
+    fake = Team(history=[{"createdAt": "2026-10-01T00:00:00Z", "toState": {"name": "Merge"}}])
+    fake.pages = [[listed("ABC-5", "Triage", estimate=2), listed("ABC-6", "Merge", priority=3, labels=area),
                    listed("ABC-7", "In Progress", priority=3, estimate=1, labels=area),
                    listed("ABC-8", "Backlog", priority=3, estimate=1, labels=area,
                           inverseRelations={"nodes": [blocker("ABC-1", "Done"), blocker("ABC-2", "Duplicate")]}),

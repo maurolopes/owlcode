@@ -213,7 +213,7 @@ def test_the_other_team_s_session_of_an_issue_in_review_or_a_start_within_the_gr
     host, now = Host(), [1_000_000.0]
     host.spaces = [{"workspace_id": "w1", "label": "ABC-1 ·", "agent_status": "idle"},
                    {"workspace_id": "w2", "label": "ABC-2 ·", "agent_status": "idle"}]
-    teams = teams_of(cfg, host, {"ABC": [issue("ABC-1", "In Review"), issue("ABC-2", "Escalated")], "XYZ": []},
+    teams = teams_of(cfg, host, {"ABC": [issue("ABC-1", "In Review"), issue("ABC-2", "Merge")], "XYZ": []},
                      Writes().writes(), clock=lambda: now[0])
     teams[0].reads = orch.Reads(lambda: [issue("ABC-1", "In Review"), issue("ABC-2", "Todo")], lambda: [])
     orch.round_all(teams, dry=True)
@@ -328,7 +328,7 @@ def test_the_writes_of_a_team_go_to_its_repository(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(orch, "run_quiet", fake)
     second = orch.team_configs(config(tmp_path))[1]
     writes = orch.real_writes(second)
-    writes.label(7, "escalated")
+    writes.label(7, "merge")
     assert writes.close is not None
     writes.close(7, "bye")
     assert all(argv[argv.index("--repo") + 1] == "acme/product-two" for argv in calls) and len(calls) == 2

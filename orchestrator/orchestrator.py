@@ -18,10 +18,11 @@ idle (`wake_events`, at any round while the fix waits). When no session took the
 session for the fix (the owner's call, 2026-11-16): within `max_runs`, with the run line `Run: MODEL, effort EFFORT (fix
 round of PR #N)`, and never beside a busy session of the key (or one that this process started and the host does not list). One start for each wait: when that session also
 takes no fix within a second `claim_wait_seconds`, or the pull request waits for a fix again after it, the orchestrator moves the
-issue to Escalated with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
+issue to Merge with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
 start, within `max_runs` (a slot stands for a session that works: `Runner.held`, OWL-134): none related to an issue that runs, and one per Area while `distinct_areas` is on. A
 follow-up (`From: PR #N`) starts only when pull request N is no longer open (`unmerged_origin`; each of its
-`From: PR #N` lines for a follow-up that collects several reviews' findings).
+`From: PR #N` lines for a follow-up that collects several reviews' findings). A fast-lane collecting follow-up (`follow-up` and `fast-lane`, not Urgent or High, no run line) also waits until it holds
+`follow_up_hold_findings` findings or is `follow_up_hold_hours` old (`hold_until`, OWL-223).
 Each run gets the model and the effort level that the issue's difficulty labels map to (`run_settings`: the cells of the
 `[profiles.NAME]` table that `inference_profile` names): the run command takes them as `{model}` and
 `{effort}`, the profile's name as `{profile}` (with `{review_flag}` after it: ` --review-profile NAME` in a mixed start) and its `permission_mode` as `{permission}`, the run's share of pytest workers as `{workers_flag}` or `{workers_env}` (the run line then says `; pytest workers N`), and the orchestrator writes the run line
@@ -106,7 +107,32 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Protocol, cast
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, Protocol, cast
+
+
+def sibling(name: str) -> ModuleType:
+    """The module NAME.py of this file's own folder, resolved, and no other file. The service runs with `-I`, which keeps
+    that folder out of `sys.path`, so a plain import fails there. The installed folder is root's: a path from the working
+    folder, the home folder or the environment would let a session plant a module (orchestrator/README.md "The modules")."""
+    path = Path(__file__).resolve().with_name(f"{name}.py")
+    spec = importlib.util.spec_from_file_location(f"orchestrator_{name}", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # the module's dataclasses and annotations look themselves up here
+    spec.loader.exec_module(module)
+    return module
+
+
+# The names of hosts.py that this file uses. mypy reads them from the import; the service and the tests get them from the
+# file that `sibling` loads: the same names, kept in one list (`HOST_NAMES`; a test keeps it equal to the import).
+HOST_NAMES = ("DECIDER_LABEL", "GH_TIMEOUT", "SESSION_LABEL", "ProcessHost", "decider_key", "decider_label", "own_key", "session_label")
+if TYPE_CHECKING:
+    from hosts import DECIDER_LABEL, GH_TIMEOUT, SESSION_LABEL, ProcessHost, decider_key, decider_label, own_key, session_label
+else:
+    _hosts = sibling("hosts")
+    globals().update({name: getattr(_hosts, name) for name in HOST_NAMES})
 
 # The states of a pull request (`pr_state`).
 DRAFT = "draft"
@@ -122,7 +148,6 @@ GH_FIELDS = "number,state,headRefName,headRefOid,isDraft,labels,reviews,statusCh
 KEY_SHAPE = re.compile(r"[A-Z][A-Z0-9]{0,9}-[0-9]{1,7}")  # a key goes into a shell command: nothing else may
 MODES = ("start",)  # no "fix": the session that opened the pull request runs its fix round
 HOSTS = ("herdr", "paseo", "process")
-GH_TIMEOUT = 60
 TOKEN_SHAPE = re.compile(r"[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]{1,63}")  # a start token (`start_token`) goes into a shell command too
 SETTING_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,63}")  # a model or an effort level goes into a shell command too; / : @ are no shell metacharacters (OpenRouter, Ollama, Vertex IDs)
 # The permission modes of a session, the names that Claude Code's `--permission-mode` and Paseo's `--mode` both take
@@ -213,6 +238,8 @@ class Config:
     claim_grace_seconds: int = 120
     claim_wait_seconds: int = 300
     started_elsewhere_seconds: int = 600  # a Todo issue whose newest run line has another start's token and is younger waits
+    follow_up_hold_findings: int = 0  # a fast-lane collecting follow-up starts at this many findings (0: no hold; OWL-223)
+    follow_up_hold_hours: int = 0  # ... or at this age in hours, from its creation (0: no hold)
     retry_wait_minutes: int = 3  # a turn that stopped on an API error gets one wake after this wait
     run_cwd: str = "."
     log_dir: str = "~/.local/state/orchestrator"
@@ -225,7 +252,7 @@ class Config:
     read_states: tuple[str, ...] = ()
     todo: str = "Todo"
     in_progress: str = "In Progress"
-    escalated: str = "Escalated"
+    merge: str = "Merge"
     # Decide holds an issue with an open choice (DECISIONS.md "Two states wait on the owner"); linear.py `setup` makes it
     # and the review workflow's scripts name it, so it is no key of the config file
     decide: str = "Decide"
@@ -242,7 +269,7 @@ class Config:
     verdict_check: str = "verdict"
     conflict_comment: str = ""
     conflict_author: str = ""
-    escalated_label: str = "escalated"
+    merge_label: str = "merge"
     decide_label: str = "decide"  # the label on the pull request of an issue in Decide (the review workflow adds it)
     log_file: str = ""  # the [service] table: what `--check` reads
     service_user: str = ""  # the agents' macOS user: the fix of a Paseo daemon on another profile names it
@@ -285,19 +312,19 @@ class Config:
 SCHEMA: tuple[tuple[str, str, str, int], ...] = (
     ("", "poll_seconds", "int", 1), ("", "alert_failed_rounds", "int", 1), ("", "max_runs", "int", 1), ("", "dry_run", "bool", 0), ("", "distinct_areas", "bool", 0),
     ("", "claim_grace_seconds", "int", 0), ("", "claim_wait_seconds", "int", 0),
-    ("", "started_elsewhere_seconds", "int", 0), ("", "retry_wait_minutes", "int", 0), ("", "queue_issue", "str", 0),
+    ("", "started_elsewhere_seconds", "int", 0), ("", "retry_wait_minutes", "int", 0), ("", "follow_up_hold_findings", "int", 0), ("", "follow_up_hold_hours", "int", 0), ("", "queue_issue", "str", 0),
     ("", "halt_check_minutes", "int", 1), ("linear", "halt_notice_area", "str", 0),
     ("", "queue_write_minutes", "int", 0), ("", "close_after_hours", "int", 0), ("", "cancel_grace_minutes", "int", 0),
     ("", "session_host", "str", 0), ("", "run_cwd", "str", 0), ("", "log_dir", "str", 0),
     ("", "state_file", "str", 0), ("", "inference_profile", "str", 0),
     ("run_settings", "judgment_label", "str", 0), ("run_settings", "intricate_label", "str", 0),
     ("linear", "team", "str", 0), ("linear", "script", "str", 0), ("linear", "read_states", "names", 0), ("linear", "todo", "str", 0),
-    ("linear", "in_progress", "str", 0), ("linear", "escalated", "str", 0), ("linear", "canceled", "str", 0),
+    ("linear", "in_progress", "str", 0), ("linear", "merge", "str", 0), ("linear", "canceled", "str", 0),
     ("linear", "stack_states", "names", 0), ("linear", "closed_states", "names", 0), ("linear", "skip_labels", "names", 0),
     ("linear", "restart_label", "str", 0), ("linear", "too_big_size", "str", 0), ("linear", "areas", "names", 0),
     ("linear", "review_states", "names", 0),
     ("github", "repo", "str", 0), ("github", "required_checks", "names", 0), ("github", "verdict_check", "str", 0),
-    ("github", "conflict_comment", "str", 0), ("github", "conflict_author", "str", 0), ("github", "escalated_label", "str", 0),
+    ("github", "conflict_comment", "str", 0), ("github", "conflict_author", "str", 0), ("github", "merge_label", "str", 0),
     ("service", "user", "str", 0), ("service", "install_dir", "str", 0), ("service", "python", "str", 0), ("service", "label", "str", 0),
     ("service", "log_file", "str", 0), ("service", "clone", "str", 0), ("service", "keychain_check", "str", 0),
 )
@@ -396,6 +423,10 @@ def load_config(path: Path) -> Config:
     # An older copy of the config holds the retired key: loaded as it is, it would never see a conflict again, and say nothing.
     if "conflict_marker" in (data.get("github") or {}):
         raise ConfigError(f"{path}: [github] conflict_marker is retired: set conflict_comment and conflict_author instead (`owlcode install` removes the key and adds those two)")
+    # A copy made before the state Escalated became Merge (OWL-128) holds the old names: loaded as they are, they are unknown keys.
+    for table, old, new_key in (("linear", "escalated", "merge"), ("github", "escalated_label", "merge_label")):
+        if old in (data.get(table) or {}):
+            raise ConfigError(f"{path}: [{table}] {old} is retired: set {new_key} instead (`owlcode install` removes the key and adds {new_key})")
     if moved := [name for name in CELLS if name in (data.get("run_settings") or {})]:  # a copy made before the [profiles.NAME] tables
         raise ConfigError(f"{path}: [run_settings] {', '.join(moved)} moved to the [profiles.NAME] tables: "
                           f"`owlcode install` removes them and adds inference_profile and the tables of {EXAMPLE}")
@@ -488,7 +519,8 @@ def load_config(path: Path) -> Config:
         claim_grace_seconds=whole("", "claim_grace_seconds", 0), claim_wait_seconds=whole("", "claim_wait_seconds", 0),
         started_elsewhere_seconds=whole("", "started_elsewhere_seconds", 0),
         retry_wait_minutes=whole("", "retry_wait_minutes", 0),
-        escalated=text("linear", "escalated"), escalated_label=text("github", "escalated_label"),
+        follow_up_hold_findings=whole("", "follow_up_hold_findings", 0), follow_up_hold_hours=whole("", "follow_up_hold_hours", 0),
+        merge=text("linear", "merge"), merge_label=text("github", "merge_label"),
         run_cwd=text("", "run_cwd"), log_dir=text("", "log_dir"), state_file=text("", "state_file"),
         team=text("linear", "team"), linear_script=text("linear", "script"),
         linear_key_env=key_env(data.get("linear") or {}, "[linear]"),
@@ -1027,6 +1059,45 @@ def merge_wait(number: int) -> str:
     return f"after the merge of PR #{number}"
 
 
+def finding_count(issue: Mapping[str, Any]) -> int:
+    """The findings a collecting follow-up holds: the checklist lines under its `## From PR #N` headings (`.github/linear.py`)."""
+    count, inside = 0, False
+    for line in str(issue.get("description") or "").splitlines():
+        if line.startswith("## "):
+            inside = line.startswith("## From PR #")
+        elif inside and re.match(r"^\s*- \[[ xX]\] ", line):
+            count += 1
+    return count
+
+
+def hold_until(issue: Mapping[str, Any], cfg: Config, now: float) -> tuple[int, float] | None:
+    """(findings, start time) of a fast-lane collecting follow-up that still collects, else None (OWL-223). It starts when
+    it holds `follow_up_hold_findings` findings, or when it is `follow_up_hold_hours` old (from its creation). No hold for
+    an issue of priority Urgent or High, for one without `fast-lane` (the owner moved it), or for one with a run line;
+    0 in both keys turns the hold off."""
+    if not (cfg.follow_up_hold_findings or cfg.follow_up_hold_hours):
+        return None
+    labels = {str(label) for label in issue.get("labels") or []}
+    if not {"follow-up", "fast-lane"} <= labels or str(issue.get("priority")) in ("urgent", "high"):
+        return None
+    if any(str(c.get("body") or "").startswith("Run: ") for c in issue.get("comments") or []):
+        return None
+    found, made = finding_count(issue), _seconds(issue.get("created"))
+    if cfg.follow_up_hold_findings and found >= cfg.follow_up_hold_findings:
+        return None
+    if made is None:
+        return None  # no creation time: no hold, so an issue never waits for ever
+    until = made + cfg.follow_up_hold_hours * 3600 if cfg.follow_up_hold_hours else float("inf")
+    return None if now >= until else (found, until)
+
+
+def hold_wait(found: int, until: float, cfg: Config) -> str:
+    """Why a collecting follow-up waits (`hold_until`)."""
+    count = f" ({found} of {cfg.follow_up_hold_findings})" if cfg.follow_up_hold_findings else ""
+    when = f" until {datetime.fromtimestamp(until, UTC):%Y-%m-%d %H:%M}" if until != float("inf") else ""
+    return f"collects findings{count}{when}"
+
+
 def key_in(text: str) -> str | None:
     """The issue key in a branch name (`abc-12-short-name` gives `ABC-12`)."""
     found = re.search(r"(?<![a-z0-9])([a-z][a-z0-9]{0,9}-[0-9]{1,7})(?![0-9])", text.lower())
@@ -1435,11 +1506,6 @@ def command_for(template: str, key: str, mode: str, model: str = "", effort: str
     return PLACES.sub(lambda m: values[m.group(1)], template)
 
 
-# The workspaces that the orchestrator labels (`session_label`: `KEY ·` for a key's first start, `KEY · #N` for the Nth: the
-# key as Linear shows it, then the orchestrator's mark). A workspace that the owner opened has another label, and
-# nothing here closes it. The label holds no time: a run's age comes from its run line (`run_started`).
-# The older label (`abc-668-start-20261110T151200`) is read too: a workspace made before an install still closes.
-SESSION_LABEL = re.compile(r"^([A-Z][A-Z0-9]{0,9}-[0-9]{1,7}) ·(?: #[0-9]{1,3})?$|^([a-z][a-z0-9]{0,9}-[0-9]{1,7})-start-[0-9]{8}T[0-9]{6}$")
 BUSY = {"working", "blocked"}  # herdr's agent states of a session that has not finished
 FINISHED = {"idle", "done"}  # herdr's agent states of a session that may close: "unknown" stays open too
 HOUR = 3600
@@ -1529,32 +1595,6 @@ def format_run(cfg: Config, key: str, mode: str, model: str, effort: str, label:
     return command_for(cfg.run_command, key, mode, model, effort, label, cwd, token, cfg.inference_profile,
                        cfg.permission_mode, cfg.decide_prompt if decide else cfg.skill_prompt, in_force, hide,
                        0 if decide else pytest_workers(cfg.max_runs, cfg.endpoint.cpus))
-
-
-# A decider's session (`decider_label`: `ABC-668 · decide`) has a label of its own, which `own_key` does not read: a wake
-# for the key, the busy and idle sessions of a start and a fix, the slots and the stops never see it. `decider_key` reads it.
-DECIDER_LABEL = re.compile(r"^([A-Z][A-Z0-9]{0,9}-[0-9]{1,7}) · decide$")
-
-
-def decider_label(key: str) -> str:
-    return f"{key.upper()} · decide"
-
-
-def decider_key(label: object) -> str | None:
-    """The issue key of a decider's session that the orchestrator labelled, else None."""
-    found = DECIDER_LABEL.match(str(label or ""))
-    return found.group(1) if found else None
-
-
-def session_label(key: str, start: int = 1) -> str:
-    """The label of a key's `start`th start in this process: `ABC-668 ·`, then `ABC-668 · #2`."""
-    return f"{key.upper()} ·" if start <= 1 else f"{key.upper()} · #{start}"
-
-
-def own_key(label: object) -> str | None:
-    """The issue key of a workspace that the orchestrator labelled, else None."""
-    found = SESSION_LABEL.match(str(label or ""))
-    return (found.group(1) or found.group(2)).upper() if found else None
 
 
 def agent_profile(agent: Mapping[str, Any]) -> str | None:
@@ -1763,13 +1803,13 @@ def _queue_order(items: Sequence[Mapping[str, Any]], ahead: set[str], cfg: Confi
 
 
 def waits_on_owner(issue: Mapping[str, Any], cfg: Config) -> bool:
-    """The issue is in a state that waits on the owner: Escalated or Decide. Only the owner moves it out, so it gets no
+    """The issue is in a state that waits on the owner: Merge or Decide. Only the owner moves it out, so it gets no
     start and holds no Area."""
-    return issue.get("state") in (cfg.escalated, cfg.decide)
+    return issue.get("state") in (cfg.merge, cfg.decide)
 
 
 def _holder_kind(issue: Mapping[str, Any], cfg: Config) -> str:
-    """How the view marks an issue that holds an Area: building or review. An issue in Escalated or Decide holds no Area."""
+    """How the view marks an issue that holds an Area: building or review. An issue in Merge or Decide holds no Area."""
     return "review" if issue.get("state") in cfg.review_states else "building"
 
 
@@ -1783,7 +1823,7 @@ def last_commit(pr: Mapping[str, Any]) -> float | None:
 
 def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Config) -> tuple[str, float | None] | None:
     """Why the issue and its pull request wait on the owner, and since when, or None when they do not: the issue is in
-    Escalated or Decide, the pull request carries the label `escalated` or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
+    Merge or Decide, the pull request carries the label `merge` or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
     than its last commit. The reason comes from the newest comment or review that `OWNER_REASONS` knows and that is newer
     than the pull request's last commit: each of them comes after the head it is about, and a fix always pushes a commit,
     so an older one is from a wait that ended. With none: an issue with no pull request holds a question, and else the
@@ -1800,7 +1840,7 @@ def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Conf
     commit = last_commit(pr)
     said = [(t, body) for t, body in said if commit is None or t > commit]
     merge = any(body.startswith(WORKFLOW_MERGE) for _, body in said) and not conflict_after_last_commit(pr, cfg)
-    if not waits_on_owner(issue, cfg) and not labels & {cfg.escalated_label, cfg.decide_label} and not merge:
+    if not waits_on_owner(issue, cfg) and not labels & {cfg.merge_label, cfg.decide_label} and not merge:
         return None
     for t, body in sorted(said, key=lambda s: -s[0]):
         if reason := next((why for pattern, why in OWNER_REASONS if pattern.search(body)), None):
@@ -2977,86 +3017,6 @@ class PaseoEndpoints:
         return [line for host in self.hosts for line in host.clean_failed_starts()]
 
 
-class ProcessHost:
-    """A run is a detached process (a new session: a restart of the orchestrator does not end it), its output in a file.
-    For a host with no herdr, and for the tests."""
-
-    reports_status = False  # it lists no session, so no slot is told from a list: each issue in In Progress holds one (OWL-134)
-
-    def __init__(self, log_dir: Path) -> None:
-        self.log_dir = log_dir
-        self.procs: dict[str, subprocess.Popen[bytes]] = {}
-
-    def start(self, label: str, command: str, cwd: str) -> str:
-        """The session's id is its log file's name, `KEY-YYYYMMDDTHHMMSS` (`-N` when two starts of a key share a second): the
-        label is the same for two starts of a key, so it cannot name a file."""
-        self.log_dir.mkdir(parents=True, exist_ok=True)
-        name = own_key(label) or (f"{decided}-decide" if (decided := decider_key(label)) else "run")
-        base = f"{name}-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}"
-        session, n = base, 1
-        while session in self.procs or (self.log_dir / f"{session}.out").exists():
-            n += 1
-            session = f"{base}-{n}"
-        path = self.log_dir / f"{session}.out"
-        with path.open("wb") as sink, path.open("rb") as output:
-            proc = subprocess.Popen(shlex.split(command), cwd=cwd, stdout=sink, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, start_new_session=True)
-            deadline = time.monotonic() + GH_TIMEOUT
-            try:
-                while True:
-                    ended = proc.poll() is not None
-                    while line := output.readline():
-                        if not line.endswith(b"\n"):
-                            output.seek(-len(line), os.SEEK_CUR)
-                            break  # the harness has not finished this line yet
-                        try:
-                            event = json.loads(line)
-                        except ValueError:
-                            continue
-                        if isinstance(event, dict) and (event.get("type"), event.get("subtype")) == ("system", "init"):
-                            self.procs[session] = proc
-                            return session  # even if the harness already exited after initialization
-                    if ended:
-                        raise RuntimeError("the harness exited before reporting its session")
-                    if time.monotonic() >= deadline:
-                        proc.kill()
-                        proc.wait()
-                        continue  # read any final output before deciding whether the harness started
-                    time.sleep(0.05)
-            except BaseException:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait()
-                raise
-
-    def alive(self, session: str) -> bool:
-        proc = self.procs.get(session)
-        return proc is not None and proc.poll() is None
-
-    def failed(self, session: str) -> bool:
-        """A process's output is no status: never a setup failure."""
-        return False
-
-    def tail(self, session: str) -> str:
-        out = self.log_dir / f"{session}.out"
-        return "\n".join(out.read_text(errors="replace").splitlines()[-60:]) if out.exists() else ""
-
-    def workspaces(self) -> list[dict[str, Any]]:
-        """A process has no workspace: its output file stays, and nothing closes."""
-        return []
-
-    def wake(self, key: str, text: str) -> bool:
-        """A detached process has no input to send to."""
-        return False
-
-    def paused(self) -> dict[str | None, tuple[str, str]]:
-        """A process's output is no status: never a pause."""
-        return {}
-
-    def close(self, workspace: str) -> None:
-        raise RuntimeError("the process host has no workspace to close")
-
-
 class Host(Protocol):
     def start(self, label: str, command: str, cwd: str) -> str: ...
     def alive(self, session: str) -> bool: ...
@@ -3480,7 +3440,7 @@ def halt_notice(cfg: Config, api: Any, cause: str | None, at: float) -> None:
     if open_notice is None:
         if cause:
             api.create(cfg.team, f"Orchestrator halted: {cause}"[:240], f"{HALT_NOTICE}\n\n{body}",
-                       ["hands-off", cfg.halt_notice_area], cfg.escalated, "high", assignee="me")
+                       ["hands-off", cfg.halt_notice_area], cfg.merge, "high", assignee="me")
         return
     key = open_notice["identifier"]
     # Linear returns comments oldest first. A resume ends the incident even if the move to Done fails.
@@ -4247,10 +4207,10 @@ class Runner:
             # Label, comment, move. A failed write leaves the rest for the next round: the label is idempotent, and the
             # comment is written once per event (`escalated_since`). One issue's failure never stops the others.
             try:
-                self.writes.label(int(pr["number"]), self.cfg.escalated_label)
+                self.writes.label(int(pr["number"]), self.cfg.merge_label)
                 if not escalated_since(issue, event_at):
                     self.writes.comment(key, body)
-                self.writes.move(key, self.cfg.escalated)
+                self.writes.move(key, self.cfg.merge)
             except Exception as e:  # the next round tries again; the other issues and the plan go on
                 lines.append(Event("escalation_failed", key, f"escalation of {key} failed: {type(e).__name__}: {e}", type(e).__name__))
                 continue
@@ -4372,7 +4332,7 @@ class Runner:
                      entered: Callable[[str, str], float | None] | None = None) -> StartRound:
         """Start the issues that `pick_starts` picks, within `max_runs`. An issue runs when it is In Progress, or in
         review with its pull request open (agents/README.md "What can start now"), or when this process started it, unless
-        it is in Escalated or Decide: an interactive session stays alive after its run ends, and an issue that waits for the owner holds
+        it is in Merge or Decide: an interactive session stays alive after its run ends, and an issue that waits for the owner holds
         no Area. A key started less than `claim_grace_seconds` ago runs too: Linear may not show its claim yet. The implementer's own
         claim, the move to In Progress, is the guard against a second start; the table of starts is lost at a restart, so
         the session host's list is the second guard: a key whose session carries the orchestrator's label and is
@@ -4444,7 +4404,7 @@ class Runner:
         running = [i for i in issues if i.get("state") == self.cfg.in_progress
                    or (str(i["identifier"]) in recent and not waits_on_owner(i, self.cfg))
                    or (i.get("state") in self.cfg.review_states and pr_for(str(i["identifier"]), prs) is not None)]
-        # An issue in Escalated or Decide holds no Area: it waits for the owner, often overnight. Its pull request still
+        # An issue in Merge or Decide holds no Area: it waits for the owner, often overnight. Its pull request still
         # holds its related links.
         waiting = [i for i in issues if waits_on_owner(i, self.cfg) and i not in running
                    and pr_for(str(i["identifier"]), prs) is not None]
@@ -4477,6 +4437,10 @@ class Runner:
         unmerged = {str(i["identifier"]): n for i in candidates if (n := unmerged_origin(i, prs)) is not None}
         lines += [Wait(key, merge_wait(n)) for key, n in unmerged.items()]
         candidates = [i for i in candidates if str(i["identifier"]) not in unmerged]
+        # A fast-lane collecting follow-up collects findings until it holds enough or is old enough (OWL-223).
+        collecting = {str(i["identifier"]): h for i in candidates if (h := hold_until(i, self.cfg, now)) is not None}
+        lines += [Wait(key, hold_wait(*h, self.cfg)) for key, h in collecting.items()]
+        candidates = [i for i in candidates if str(i["identifier"]) not in collecting]
         # Another orchestrator started the issue a moment ago and its session has not claimed it yet: its run line
         # carries a token that this process did not make. The issue holds its Area and its related links, like one that runs.
         # A run line whose write failed is no sign: such a start has no guard.
@@ -5043,8 +5007,8 @@ class Runner:
 OK, WARN, FAIL = "ok", "WARN", "FAIL"
 Line = tuple[str, str]
 # The files that the install copies (orchestrator/deploy/install.py FILES; a test keeps the two lists equal).
-INSTALLED_FILES = ("orchestrator/orchestrator.py", "orchestrator/deploy/service.py", ".github/linear.py", ".workflow/agent_user.py",
-                   "orchestrator/model-catalog.json")
+INSTALLED_FILES = ("orchestrator/orchestrator.py", "orchestrator/hosts.py", "orchestrator/deploy/service.py", ".github/linear.py",
+                   ".workflow/agent_user.py", "orchestrator/model-catalog.json")
 WAITING_LINE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) waiting:")
 LOG_TAIL_BYTES = 256 * 1024
 DAY = 86400

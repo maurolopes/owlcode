@@ -14,7 +14,7 @@ import pytest
 from tests.conftest import REAL_REPO
 
 HEAD = "a" * 40
-LABEL = "gates label run: escalated"
+LABEL = "gates label run: merge"
 
 
 def load() -> ModuleType:

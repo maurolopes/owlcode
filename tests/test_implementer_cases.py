@@ -103,6 +103,17 @@ def old_brief() -> str:
     return done.stdout
 
 
+def _renamed_in_owl_128() -> dict[str, str]:
+    """OWL-128: Escalated is renamed Merge and the label `escalated` is renamed `merge`: each old sentence that names
+    one of them is gone from the briefs as it was written, and its new wording is the same rule."""
+    new = flat(BRIEF.read_text()) + " " + flat(CASES.read_text())
+    return {s: "OWL-128: the state Escalated is now Merge, and the label `escalated` is now `merge`"
+            for s in sentences(old_brief()) if ("Escalated" in s or "`escalated`" in s) and s not in new}
+
+
+REWRITTEN.update(_renamed_in_owl_128())
+
+
 def test_the_common_path_is_under_20_kb():
     assert len(BRIEF.read_bytes()) < LIMIT
 
