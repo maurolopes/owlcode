@@ -461,16 +461,16 @@ These rules bound them at both ends.
   request, review and gates run; on 2026-11-15, 16 of 54 issues Done were follow-ups, with a median of 18 changed lines).
   With the approve, the reviewer puts the findings into the open collecting issue of the pull request's Area:
   `.github/linear.py follow-up TEAM --area AREA --from "PR #N, round R, <head commit>, depth D" --body-file FILE
-  --priority P` (with `--fast-lane` when the findings pass the fast lane's test), at every depth. That issue carries
+  --priority P` (with `--fast-lane` when the findings pass the fast lane's test), when the pull request's issue is no follow-up. That issue carries
   `follow-up` and the Area label and has not started. It is in Todo with `fast-lane` for findings that pass the fast
   lane's test, else in Triage without it, so no finding enters the fast lane by another's test. It holds at most six
   findings: the command creates a new issue when none is open or the findings do not fit. A new issue is titled
   `Follow-ups: AREA, from PR #N`, is size S, and has the state the fast lane's test gives. Each review adds one line
   `From: PR #N, round R, <head commit>, depth D` under the ones at the top (the first stays the issue's origin), and its
   findings under `## From PR #N`, one checklist line each with its id, the path and line, and one sentence. The issue's
-  priority rises to the highest of its reviews. D is 1 when the pull request's issue does not carry `follow-up`; else it
-  is that issue's depth plus 1. An issue's depth is the highest D of its `From:` lines, and a line that names no depth
-  counts as depth 1. An issue that a run started takes no more findings: it counts as started from its first run line
+  priority rises to the highest of its reviews. D is 1: the review of a follow-up's pull request writes no line, and the command
+  refuses a `--from` line of depth 2 or more. An older issue can hold `From:` lines of depth 2 or more, and a line that
+  names no depth counts as depth 1. An issue that a run started takes no more findings: it counts as started from its first run line
   (`Run: ...`, which the orchestrator writes when it starts the session), not from its move to In Progress. So a fast-lane follow-up collects until the
   orchestrator starts it: when it holds `follow_up_hold_findings` findings (4) or is `follow_up_hold_hours` old (24, from its
   creation; the owner's call, 2026-12-20, OWL-223). No hold for priority Urgent or High, for an issue without `fast-lane`, or
@@ -495,14 +495,15 @@ These rules bound them at both ends.
   wrong behaviour that nothing reaches yet) always passes the floor, confirmed or not; an unconfirmed one keeps its "To
   confirm" step in its line. Five lines at most, the most useful first; when more pass the floor, the review says in one
   line how many it dropped.
-- **The depth rule.** When the pull request's issue carries `follow-up` (depth 1 or more), a finding becomes a line only
-  when it is about a property of the merge bar (the list above). A missing test, an input that no user can reach and a
-  preference are not written. (On 2026-10-28 chains reached depth 3 (an issue, its follow-up and the follow-up of that), mostly
-  on missing checks and inputs nothing reaches.)
-- **Rule 2 and the depth rule bound the chain**. A follow-up of a follow-up is
-  filed like any other and its `From:` line shows the depth. It takes the fast lane when it passes the test ("The fast
-  lane"), but rule 2 keeps a fast-lane issue one step from an issue that the owner moved to Todo, and the depth rule
-  keeps a deeper follow-up small (only a finding about the merge bar is written). The owner cancels a chain at any time
+- **The depth rule.** When the pull request's issue carries `follow-up`, a finding is blocking, `fix_now` (round 1, by
+  its own test), or it is not written: the review writes no follow-up line (the owner's call, 2026-12-20, OWL-225).
+  A wrong sentence in a document passed the earlier test (a property of the merge bar), so chains grew: depth 3 on
+  2026-10-28 and again in December (OWL-159, OWL-184, OWL-189), each step an issue, a run, a gates run and a review.
+  `.github/linear.py follow-up` refuses a `--from` line of depth 2 or more, so the rule holds in every harness. A finding
+  that needs the owner's choice keeps its own issue in Decide at every depth (below). The cost: a non-blocking finding
+  of round 2 or 3 on a follow-up's pull request is not written.
+- **Rule 2 and the depth rule bound the chain**. A follow-up has no follow-up of its own: the depth rule ends the chain
+  at depth 1. Rule 2 keeps a fast-lane issue one step from an issue that the owner moved to Todo. The owner cancels a chain at any time
   (Todo to Canceled). (Until 2026-10-26 a follow-up had no
   follow-up; 6 of 10 such pull requests had findings worth scheduling, and the owner took 5 of them by hand.)
 - **An unconfirmed finding never blocks.** A finding the reviewer could not confirm in the code or by a run is listed
@@ -514,7 +515,7 @@ These rules bound them at both ends.
 An issue that an agent creates goes to Todo, with the label `fast-lane`, when all of these are true (the owner's call,
 2026-10-28; widened to any depth and any Area by the owner on 2026-11-09). Otherwise it goes to Triage (a `hands-off` issue whose sitting is later than the day after the deploy goes to Backlog: implementer-cases.md "A step that compares before and after").
 
-1. It is a follow-up, at any depth, or work found on the way (`Found in KEY`), a task that must come first included.
+1. It is a follow-up, or work found on the way (`Found in KEY`), a task that must come first included.
 2. The issue the run works on does not carry `fast-lane`. So every fast-lane issue is one step from an issue the owner
    moved to Todo, and no chain grows while the owner is away.
 3. Its size is XS or S.

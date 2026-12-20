@@ -131,17 +131,18 @@ agents/README.md "Follow-ups" has the rules; what you do with them:
   behaviour that nothing reaches yet) always passes, confirmed or not; an unconfirmed one keeps its "To confirm" step in
   its line. Five `follow_up: true` at most, the most useful first. When more pass the floor, drop the rest and say in one
   line of the review how many you dropped.
-- **The depth rule.** When the pull request's issue carries `follow-up`, only a finding about a property of the merge bar
-  is written as a follow-up line. A missing test, an input that no user can reach and a preference are not written.
+- **The depth rule.** When the pull request's issue carries `follow-up`, a finding is blocking (the merge bar),
+  `fix_now` (round 1, by its own test), or it is not written (the owner's call, 2026-12-20, OWL-225). The review writes
+  no follow-up line and calls no `linear.py follow-up`: the command refuses depth 2 or more. A finding that needs the
+  owner's choice keeps its own issue in Decide at every depth (below).
 - With an `approve`, when at least one finding has `follow_up: true` or a `fix_now` finding of round 1 is still open (it
-  is a line too, with its round 1 id), put the lines into the Area's collecting follow-up issue, at every depth
-  (agents/README.md "Follow-ups"): `python3 .github/linear.py follow-up TEAM --area AREA --from "PR #N, round R,
+  is a line too, with its round 1 id), put the lines into the Area's collecting follow-up issue, when the pull request's issue
+  is no follow-up (agents/README.md "Follow-ups"): `python3 .github/linear.py follow-up TEAM --area AREA --from "PR #N, round R,
   <head commit>, depth D" --body-file FILE --priority PRIORITY`, with `--fast-lane` when the lines pass the fast lane's
   test (agents/README.md "The fast lane": read the rules there, this brief copies none of them). The command finds the
   open collecting issue or creates one, and prints its key. AREA is the Area label of the pull request's issue (a pull
   request with no issue: the area its files change most). The priority is as agents/planner.md "The issue" defines it
-  (most follow-ups are Low). D is 1 when the pull request's issue does not carry `follow-up`, else that issue's depth
-  plus 1: an issue's depth is the highest D of its `From:` lines at the top, and a line with no depth counts as 1. The
+  (most follow-ups are Low). D is 1: a pull request whose issue carries `follow-up` gets no line (the depth rule). The
   file holds only the checklist lines, one per finding (`- [ ] R1-4 path:line: one sentence`). Put the printed key in
   the verdict's `issue`.
 - A follow-up finding whose fix needs a choice that the owner has not made (a product, design, cost or security

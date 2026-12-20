@@ -39,8 +39,9 @@ say so and ask the owner first.
     minutes from open to merge, but 25 of 29 new issues filed by agents, 13 of the 14 that the owner decided accepted,
     and five follow-ups 4 to 6 hours in Triage while nothing ran). Round 1 asks for the cheap non-blocking fixes in the
     same pull request (`fix_now`: XS, in its own files, no new choice; on a docs-only pull request any size since
-    2026-11-03, the owner's call after a follow-up held two small fixes of its own documents). A follow-up past depth 1
-    holds only merge-bar findings. An issue that an agent files one step from an owner's Todo, at any depth of follow-up
+    2026-11-03, the owner's call after a follow-up held two small fixes of its own documents). The review of a follow-up's
+    pull request writes no follow-up line (the owner's call, 2026-12-20, OWL-225: chains reached depth 3 again; `linear.py
+    follow-up` refuses depth 2 or more). An issue that an agent files one step from an owner's Todo, at any depth of follow-up
     and in any Area, XS or S, with no change that is the owner's (agents/README.md "The fast lane" rule 4) and nothing
     for the owner, goes straight to Todo with the label `fast-lane` (widened by the owner on 2026-11-09: 93 of 96
     decided issues that went to Triage were accepted, and no group was under 94%). There is no daily cap, by the owner's
