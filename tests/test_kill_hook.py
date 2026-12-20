@@ -4,6 +4,7 @@ it stands in the command line (also in a command substitution, `eval` or after a
 command that names `pkill` or `killall` as a bare word, or `kill` next to `pgrep` or `pidof`, is refused unless the guard reads every part
 of it and finds no kill by name. Other runs share the agents' user."""
 
+import importlib.util
 import json
 import shlex
 import subprocess
@@ -377,6 +378,24 @@ def nested(command: str, levels: int) -> str:
     "bash <(echo pkill x)",
     "source <(echo pkill x)",
     "`echo killall` node",
+    # a `>(...)` is a pipe, and its script runs what it reads
+    "echo pkill -f vite > >(sh)",
+    "echo pkill -f vite | tee >(sh)",
+    "echo pkill -f vite | tee >(bash -s)",
+    "> >(sh) echo pkill x",
+    "echo pkill x | tee >(parallel)",
+    "echo pkill x | tee >(xargs sh -c)",
+    # `git` and `gh` run the arguments of some subcommands
+    "git bisect run pkill -f vite",
+    "git submodule foreach pkill -f vite",
+    "git -C sub bisect run killall node",
+    "gh alias set --shell k pkill",
+    "gh search code killall",
+    # a here-string that a shell reads is its script
+    "bash <<< 'pkill -f vite'",
+    'bash <<< "kill $(pgrep -f vite)"',
+    "bash <<<'pkill -f vite'",
+    "zsh -s <<< 'killall node'",
     # `xargs` and `parallel` run what an earlier command printed
     "echo pkill -f vite | xargs -I{} sh -c {}",
     "echo pkill -f vite | xargs -0 sh -c",
@@ -397,7 +416,7 @@ def nested(command: str, levels: int) -> str:
     pytest.param(nested("pkill -f vite", 5), id="deep: pkill f vite"),
     pytest.param(nested("echo $(killall node)", 5), id="deep: echo killall node"),
     pytest.param(nested("kill $(pgrep -f vite)", 5), id="deep: kill pgrep f vite"),
-    pytest.param(nested("bash <<EOF\npkill x\nEOF", 4), id="deep: heredoc"),
+    pytest.param(nested("bash <<EOF\npkill x\nEOF", 3), id="deep: heredoc"),
     pytest.param(nested("eval 'pkill x'", 3), id="deep: eval"),
     pytest.param(nested("echo $(killall node)", 3), id="deep: substitution"),
     pytest.param(nested("echo 'pkill x'", 5), id="deep: echo pkill x"),  # the guard cannot tell text from a command
@@ -417,7 +436,12 @@ def test_a_command_that_the_guard_cannot_read_and_that_names_a_kill_is_refused(c
     "grep -rn killall .",
     "rg pkill",
     "git log -S pkill",
-    "gh search code killall",
+    "git grep -n pkill",
+    "git -C sub -c core.pager=cat --no-pager log -S killall",
+    "echo pkill x > >(cat)",
+    "echo hello | tee >(sh)",
+    "echo pkill x | tee >(xargs echo)",
+    "bash <<< 'echo hello'",
     "man pkill",
     "which killall",
     "type pkill",
@@ -454,7 +478,7 @@ def test_a_command_that_the_guard_cannot_read_and_that_names_a_kill_is_refused(c
     "cat run.sh | sh",
     "echo hello | sh",
     pytest.param(nested("kill 1234", 5), id="deep: kill 1234"),
-    pytest.param(nested("bash <<EOF\necho hello\nEOF", 4), id="deep: heredoc without a kill"),
+    pytest.param(nested("bash <<EOF\necho hello\nEOF", 3), id="deep: heredoc without a kill"),
     pytest.param(nested("eval 'echo hello'", 3), id="deep: eval without a kill"),
     pytest.param(nested("echo $(date)", 3), id="deep: substitution without a kill"),
     pytest.param(nested("echo hello", 5), id="deep: echo hello"),
@@ -465,6 +489,19 @@ def test_a_command_that_the_guard_cannot_read_and_that_names_a_kill_is_refused(c
 ])
 def test_a_command_that_names_no_kill_or_reads_clean_passes(command: str) -> None:
     assert guard(command) == {"allow": True}, command
+
+
+def test_a_heredoc_that_a_shell_reads_at_the_depth_limit_is_refused_when_it_names_a_kill() -> None:
+    """The guard stops reading scripts at DEPTH: a body that a shell reads there is refused when it holds the word, else it passes.
+    The scanner flattens nested substitutions, so only a script of `-c` or `eval` goes deeper: the test starts a read at DEPTH."""
+    spec = importlib.util.spec_from_file_location("kill_by_pid", GUARD.parent / "kill_by_pid.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for command, refused in (("bash <<EOF\npkill x\nEOF", True), ("bash <<'EOF'\nkill $(pgrep x)\nEOF", True),
+                             ("bash <<EOF\necho hello\nEOF", False)):
+        assert module.reads_a_kill(command, module.Reading(), module.DEPTH) is refused, command
+        assert module.reads_a_kill(command, module.Reading(), module.DEPTH - 1) is refused, command
 
 
 def test_an_action_with_no_command_passes() -> None:

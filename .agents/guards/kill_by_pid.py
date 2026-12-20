@@ -8,7 +8,9 @@ The rule: what the guard cannot read, it refuses (OWL-209). A shell form that th
 once (a substitution, `eval`, a heredoc and a brace group each needed one more rule), so a kill by name must not depend
 on the splitter knowing the form. After the reading below finds no kill, three things still refuse a command:
   - a bare word `pkill` or `killall` (the shell's word, with its quotes gone) that is an argument, or the value of an
-    assignment, unless the program only reads or prints its arguments (READERS: `grep`, `rg`, `git`, `man`, `echo`, ...):
+    assignment, unless the program only reads or prints its arguments (READERS: `grep`, `rg`, `man`, `echo`, ...; `git`
+    only with a subcommand of GIT_READERS, as `git log` or `git grep`, since `git bisect run` and `git submodule foreach`
+    run theirs; `gh` is no reader):
     `find -exec pkill x +`, `watch pkill x`, `CMD=killall; $CMD x`, `alias k=pkill`. A word in a longer quoted string
     (`echo 'never pkill'`) is text and passes;
   - a `kill` with an argument that is no plain PID (a number, `$!`, a job `%1`) in a command that also runs `pgrep` or
@@ -19,7 +21,10 @@ on the splitter knowing the form. After the reading below finds no kill, three t
     prints (`$(echo pkill) -f vite`, `watch $(echo pkill x)`, `sh <<< $(echo pkill x)`), and a `<(...)` that names a kill as
     the script of a shell or `source` (`bash <(echo pkill x)`);
   - a command that `xargs` runs (a program outside READERS) or `parallel`, after an earlier command of the line that names
-    a kill (`echo pkill x | xargs sh -c`, `echo pkill x | parallel`).
+    a kill (`echo pkill x | xargs sh -c`, `echo pkill x | parallel`);
+  - a `>(...)` whose script runs what it reads (a shell that reads its input, `parallel`, `xargs`), when its command names a
+    kill or a pipe feeds it (`echo pkill x > >(sh)`, `echo pkill x | tee >(sh)`).
+A here-string that a shell reads (`bash <<< 'pkill x'`) is read as the shell's script, as a heredoc's body is.
 A bare `kill`, `pgrep` or `pidof` that is an argument of a program outside READERS, or the value of an assignment, counts as
 a `kill` or a finder in the command (`pgrep x | parallel kill`, `stdbuf -oL pgrep x | xargs kill`, `F=pgrep; kill $($F x)`).
 A part that the guard cannot read at all is refused when it names a kill (a bare `pkill` or `killall`, or `kill` with
@@ -88,9 +93,13 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 GROUP = re.compile(r"^-(\d+|\$.*|`.*)$")  # -1234, -1, -$pid, -$(cat pid): a process group, or every process
 PLAIN_PID = re.compile(r"\d+|\$!|%[%+\-\d]*")  # 1234, `$!` (the last background job), `%1` (a job): no finder made it
 # A program that only reads or prints its arguments: `pkill` as its argument is text, no command to run
-READERS = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "gh", "man", "which", "whereis", "type", "echo", "printf",
+READERS = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "man", "which", "whereis", "type", "echo", "printf",
            "cat", "less", "more", "head", "tail", "wc", "ls", "stat", "file", "diff", "sort", "uniq", "cut", "sed", "awk",
            "test", "[", "[[", "true", "false", ":", "cd"}
+# `git` reads or prints its arguments only for these subcommands: `git bisect run` and `git submodule foreach` run theirs.
+# `gh` is no reader (`gh alias set --shell k pkill` stores a command).
+GIT_READERS = {"log", "show", "grep", "diff", "blame", "status", "add", "commit", "ls-files", "rev-parse"}
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path"}
 # A bare word of a script: `pkill` or `killall`, `kill`, or a finder, with no letter, dot or dash next to it (a path before it is fine)
 NAME_WORD = r"(?<![\w.-])(?:[\w./-]*/)?(?:%s)(?![\w-])"
 BY_NAME_WORD = re.compile(NAME_WORD % "pkill|killall")
@@ -463,6 +472,32 @@ def has_a_plain_pid(arguments: list[str]) -> bool:
     return bool(pids) and all(PLAIN_PID.fullmatch(word) for word in pids)
 
 
+def is_reader(run: list[str]) -> bool:
+    """The program only reads or prints its arguments (READERS), or is `git` with a subcommand of GIT_READERS, which is found
+    past git's own options (`git -C DIR -c KEY=VALUE --no-pager log`)."""
+    name = run[0].rsplit("/", 1)[-1]
+    if name != "git":
+        return name in READERS
+    words = iter(run[1:])
+    for word in words:
+        if word in GIT_VALUE_OPTIONS:
+            next(words, None)
+        elif not word.startswith("-"):
+            return word in GIT_READERS
+    return False
+
+
+def here_strings(words: list[str]) -> list[str]:
+    """The words that follow `<<<` (a lone operator, or joined: shlex gives `<<<'x'` as `<<<x`): the input of the command."""
+    found: list[str] = []
+    for at, word in enumerate(words):
+        if word == "<<<":
+            found += words[at + 1:at + 2]
+        elif word.startswith("<<<"):
+            found.append(word[3:])
+    return found
+
+
 def bare_name(word: str) -> str:
     """The program name that the shell word holds: the word itself, or the value of an assignment (`CMD=killall`), with no path."""
     value = word.split("=", 1)[1] if ASSIGNMENT.match(word) else word
@@ -555,6 +590,18 @@ def unmasked(word: str, scripts: list[str]) -> str:
     return re.sub("([$<>`])" + MARK + r"(\d+)" + MARK, back, word)
 
 
+def runs_its_input(script: str) -> bool:
+    """The script of a `>(...)` runs what it reads: a shell that reads its input, `parallel`, or `xargs` with a program that
+    is no reader."""
+    for pipeline in pipelines(substitutions(uncommented(heredocs(script)[0]))[0]) or []:
+        for simple in pipeline:
+            run = program(simple)
+            if run and (reads_its_input(run) or run[0].rsplit("/", 1)[-1] == "parallel"
+                        or (any(bare_name(word) == "xargs" for word in simple[:len(simple) - len(run)]) and not is_reader(run))):
+                return True
+    return False
+
+
 def finds_by_name(script: str) -> bool:
     """The script runs `pgrep` or `pidof`: what it prints are the PIDs of processes chosen by name."""
     for pipeline in pipelines(substitutions(uncommented(heredocs(script)[0]))[0]) or []:
@@ -633,7 +680,11 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
         fed: list[int] = []  # the heredocs of the pipeline so far: `cat <<EOF | sh` feeds the body to the shell
         for place, simple in enumerate(pipeline):
             before = earlier_names and place > 0  # a pipe feeds this command (a closed body is a pipeline of its own)
-            earlier_names = earlier_names or names_a_kill(" ".join(unmasked(word, scripts) for word in simple))
+            names_here = names_a_kill(" ".join(unmasked(word, scripts) for word in simple))
+            earlier_names = earlier_names or names_here
+            # `echo pkill x > >(sh)`, `echo pkill x | tee >(sh)`: a `>(...)` is a pipe, and its script runs what it reads
+            if (names_here or before) and any(runs_its_input(script) for script in mark_scripts(simple, scripts, ">")):
+                return True
             marks = [int(n) for w in simple for n in re.findall(MARK + r"(\d+)" + MARK, w) if int(n) < len(scripts)]
             for word in keywords(simple):
                 if word in CLOSERS and open_bodies and open_bodies[-1].opener in CLOSERS[word]:
@@ -667,6 +718,7 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
             if not run:
                 continue
             name = run[0].rsplit("/", 1)[-1]
+            reader = is_reader(run)
             if fed and reads_its_input(run):
                 if depth < DEPTH and any(reads_a_kill(bodies[n], state, depth + 1, found) for n in fed):
                     return True
@@ -675,19 +727,19 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
             # `echo pkill x | sh`: the shell runs what an earlier command printed, which the guard cannot read. So does
             # `xargs` with a program that is no reader (`xargs sh -c`), and `parallel` with no command of its own
             xargs = any(bare_name(word) == "xargs" for word in simple[:len(simple) - len(run)])
-            if before and (reads_its_input(run) or name == "parallel" or (xargs and name not in READERS)):
+            if before and (reads_its_input(run) or name == "parallel" or (xargs and not reader)):
                 return True
             if name in BY_NAME:
                 return True
             # `find -exec pkill x +`, `watch pkill x`: a program that the guard does not know may run its arguments
-            if name not in READERS and any(by_name_word(word) for word in run[1:]):
+            if not reader and any(by_name_word(word) for word in run[1:]):
                 return True
-            if name not in READERS and name != "eval" and name not in SHELLS:
+            if not reader and name != "eval" and name not in SHELLS:
                 note_words(run[1:], state)
             # `$(echo pkill) -f vite`, `watch $(echo pkill x)`, `sh <<< $(echo pkill x)`, `bash <(echo pkill x)`: a program that
             # is no reader may run what a substitution prints, as its program, its argument or its script
             # (the program word is read whatever its last path part is: `$(echo pkill -f 'vite|')/cat` runs `pkill`)
-            printed = mark_scripts(run if name not in READERS else run[:1], scripts, "$`")
+            printed = mark_scripts(run if not reader else run[:1], scripts, "$`")
             if name in SHELLS or name in ("source", "."):
                 printed += mark_scripts(run[1:], scripts, "<")
             if any(mentions(script) for script in printed):
@@ -704,6 +756,12 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
                 if open_bodies:
                     open_bodies[-1].prints_by_name = True
             found_by_name = found_by_name or name in FINDERS
+            if reads_its_input(run):
+                # `bash <<< 'pkill x'`: the here-string is the shell's script, as a heredoc's body is
+                for word in here_strings(run[1:]):
+                    script = unmasked(word, scripts)
+                    if names_a_kill(script) if depth >= DEPTH else reads_a_kill(script, state, depth + 1, found):
+                        return True
             if name == "eval" or name in SHELLS:
                 if depth >= DEPTH:
                     if any(names_a_kill(unmasked(word, scripts)) for word in run[1:]):  # a script deeper than DEPTH is not read
