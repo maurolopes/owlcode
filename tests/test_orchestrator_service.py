@@ -285,6 +285,20 @@ def test_the_install_shows_the_commits_and_both_plans_then_swaps_on_a_yes(tmp_pa
     assert not any(line.startswith("WARN") for line in said)
 
 
+def test_the_install_stages_hosts_py_beside_orchestrator_py_as_root_s_file(tmp_path: Path) -> None:
+    """orchestrator.py loads hosts.py from its own folder only (OWL-226): the copy holds it, root's, before the dry rounds."""
+    fake, said = Fake(known=False), []
+    service_ = svc(tmp_path)
+    assert installer.install(service_, REAL_REPO, fake, lambda q: "y", said.append) == 0
+    stage = str(service_.stage)
+    order = [" ".join(c) for c in fake.calls]
+    staged = order.index(f"sudo install -o root -g wheel -m 644 {REAL_REPO}/orchestrator/hosts.py {stage}/hosts.py")
+    assert staged < order.index(f"sudo chown -R root:wheel {stage}") < next(i for i, c in enumerate(order) if "--dry-run" in c)
+    assert ran(fake, "git", "status", "--porcelain", "orchestrator/hosts.py")  # a change in the checkout's copy stops the install
+    text = "\n".join(said)
+    assert "--- installed/hosts.py" in text and "+++ checkout/orchestrator/hosts.py" in text
+
+
 def test_an_installed_commit_that_the_checkout_lacks_shows_the_files_diff_and_no_git_error(tmp_path: Path) -> None:
     fake, said = Fake(known=False), []
     assert installer.install(svc(tmp_path), REAL_REPO, fake, lambda q: "y", said.append) == 0

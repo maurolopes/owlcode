@@ -4,6 +4,19 @@ AGENTS.md points here: read it before you change the orchestrator or its install
 workflow end to end, are in AGENTS.md "Autonomous runs" and agents/README.md. A product does not copy this folder
 (`.workflow/loop-files.txt`): every `owlcode` command runs from the loop's own checkout only.
 
+**The modules** (OWL-226). The orchestrator moves out of the one file `orchestrator.py` one part at a time, so that two
+issues of the Area `orchestrator` change two files and can run at once. `hosts.py` holds the session hosts that moved
+(for now the plain process host `ProcessHost`, the session labels that it reads and `GH_TIMEOUT`), and imports nothing
+from `orchestrator.py`. `orchestrator.py` loads it with `sibling`: the file `hosts.py` of the folder of its own `__file__`,
+resolved, and no other file. The service runs `python -I` on the installed copy, and `-I` keeps the script's folder out of
+`sys.path`, so a plain `import hosts` fails there. The installed folder is root's and the agents' user cannot write it, so
+no other folder is read: no working folder, no home folder, no path from the environment, since each one would let a
+session plant a module. The same load works from the checkout, where the tests load `orchestrator.py` with
+`spec_from_file_location`. `deploy/install.py` `FILES` copies each module, root's, beside `orchestrator.py`, and
+`INSTALLED_FILES` (`--check`: the commits of main that the installed copy lacks) names it too. mypy reads the names
+from the import under `TYPE_CHECKING`, and the run takes the same names from `HOST_NAMES`. A new module gets its line in
+both lists of files.
+
 The orchestrator (agents/README.md "Until an orchestrator exists"): `orchestrator.py`, standard
 library, Python 3.11+, names no product (its settings: `orchestrator.example.toml`). The session that opened a pull request
 runs its fix round: the orchestrator wakes it with a message when the host shows it at rest, idle or done, a fix that no session

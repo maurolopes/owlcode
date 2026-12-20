@@ -107,7 +107,32 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Protocol, cast
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, Protocol, cast
+
+
+def sibling(name: str) -> ModuleType:
+    """The module NAME.py of this file's own folder, resolved, and no other file. The service runs with `-I`, which keeps
+    that folder out of `sys.path`, so a plain import fails there. The installed folder is root's: a path from the working
+    folder, the home folder or the environment would let a session plant a module (orchestrator/README.md "The modules")."""
+    path = Path(__file__).resolve().with_name(f"{name}.py")
+    spec = importlib.util.spec_from_file_location(f"orchestrator_{name}", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # the module's dataclasses and annotations look themselves up here
+    spec.loader.exec_module(module)
+    return module
+
+
+# The names of hosts.py that this file uses. mypy reads them from the import; the service and the tests get them from the
+# file that `sibling` loads: the same names, kept in one list (`HOST_NAMES`; a test keeps it equal to the import).
+HOST_NAMES = ("DECIDER_LABEL", "GH_TIMEOUT", "SESSION_LABEL", "ProcessHost", "decider_key", "decider_label", "own_key", "session_label")
+if TYPE_CHECKING:
+    from hosts import DECIDER_LABEL, GH_TIMEOUT, SESSION_LABEL, ProcessHost, decider_key, decider_label, own_key, session_label
+else:
+    _hosts = sibling("hosts")
+    globals().update({name: getattr(_hosts, name) for name in HOST_NAMES})
 
 # The states of a pull request (`pr_state`).
 DRAFT = "draft"
@@ -123,7 +148,6 @@ GH_FIELDS = "number,state,headRefName,headRefOid,isDraft,labels,reviews,statusCh
 KEY_SHAPE = re.compile(r"[A-Z][A-Z0-9]{0,9}-[0-9]{1,7}")  # a key goes into a shell command: nothing else may
 MODES = ("start",)  # no "fix": the session that opened the pull request runs its fix round
 HOSTS = ("herdr", "paseo", "process")
-GH_TIMEOUT = 60
 TOKEN_SHAPE = re.compile(r"[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9.-]{1,63}")  # a start token (`start_token`) goes into a shell command too
 SETTING_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,63}")  # a model or an effort level goes into a shell command too; / : @ are no shell metacharacters (OpenRouter, Ollama, Vertex IDs)
 # The permission modes of a session, the names that Claude Code's `--permission-mode` and Paseo's `--mode` both take
@@ -1478,11 +1502,6 @@ def command_for(template: str, key: str, mode: str, model: str = "", effort: str
     return PLACES.sub(lambda m: values[m.group(1)], template)
 
 
-# The workspaces that the orchestrator labels (`session_label`: `KEY ·` for a key's first start, `KEY · #N` for the Nth: the
-# key as Linear shows it, then the orchestrator's mark). A workspace that the owner opened has another label, and
-# nothing here closes it. The label holds no time: a run's age comes from its run line (`run_started`).
-# The older label (`abc-668-start-20261110T151200`) is read too: a workspace made before an install still closes.
-SESSION_LABEL = re.compile(r"^([A-Z][A-Z0-9]{0,9}-[0-9]{1,7}) ·(?: #[0-9]{1,3})?$|^([a-z][a-z0-9]{0,9}-[0-9]{1,7})-start-[0-9]{8}T[0-9]{6}$")
 BUSY = {"working", "blocked"}  # herdr's agent states of a session that has not finished
 FINISHED = {"idle", "done"}  # herdr's agent states of a session that may close: "unknown" stays open too
 HOUR = 3600
@@ -1572,32 +1591,6 @@ def format_run(cfg: Config, key: str, mode: str, model: str, effort: str, label:
     return command_for(cfg.run_command, key, mode, model, effort, label, cwd, token, cfg.inference_profile,
                        cfg.permission_mode, cfg.decide_prompt if decide else cfg.skill_prompt, in_force, hide,
                        0 if decide else pytest_workers(cfg.max_runs, cfg.endpoint.cpus))
-
-
-# A decider's session (`decider_label`: `ABC-668 · decide`) has a label of its own, which `own_key` does not read: a wake
-# for the key, the busy and idle sessions of a start and a fix, the slots and the stops never see it. `decider_key` reads it.
-DECIDER_LABEL = re.compile(r"^([A-Z][A-Z0-9]{0,9}-[0-9]{1,7}) · decide$")
-
-
-def decider_label(key: str) -> str:
-    return f"{key.upper()} · decide"
-
-
-def decider_key(label: object) -> str | None:
-    """The issue key of a decider's session that the orchestrator labelled, else None."""
-    found = DECIDER_LABEL.match(str(label or ""))
-    return found.group(1) if found else None
-
-
-def session_label(key: str, start: int = 1) -> str:
-    """The label of a key's `start`th start in this process: `ABC-668 ·`, then `ABC-668 · #2`."""
-    return f"{key.upper()} ·" if start <= 1 else f"{key.upper()} · #{start}"
-
-
-def own_key(label: object) -> str | None:
-    """The issue key of a workspace that the orchestrator labelled, else None."""
-    found = SESSION_LABEL.match(str(label or ""))
-    return (found.group(1) or found.group(2)).upper() if found else None
 
 
 def agent_profile(agent: Mapping[str, Any]) -> str | None:
@@ -3018,86 +3011,6 @@ class PaseoEndpoints:
 
     def clean_failed_starts(self) -> list[str]:
         return [line for host in self.hosts for line in host.clean_failed_starts()]
-
-
-class ProcessHost:
-    """A run is a detached process (a new session: a restart of the orchestrator does not end it), its output in a file.
-    For a host with no herdr, and for the tests."""
-
-    reports_status = False  # it lists no session, so no slot is told from a list: each issue in In Progress holds one (OWL-134)
-
-    def __init__(self, log_dir: Path) -> None:
-        self.log_dir = log_dir
-        self.procs: dict[str, subprocess.Popen[bytes]] = {}
-
-    def start(self, label: str, command: str, cwd: str) -> str:
-        """The session's id is its log file's name, `KEY-YYYYMMDDTHHMMSS` (`-N` when two starts of a key share a second): the
-        label is the same for two starts of a key, so it cannot name a file."""
-        self.log_dir.mkdir(parents=True, exist_ok=True)
-        name = own_key(label) or (f"{decided}-decide" if (decided := decider_key(label)) else "run")
-        base = f"{name}-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}"
-        session, n = base, 1
-        while session in self.procs or (self.log_dir / f"{session}.out").exists():
-            n += 1
-            session = f"{base}-{n}"
-        path = self.log_dir / f"{session}.out"
-        with path.open("wb") as sink, path.open("rb") as output:
-            proc = subprocess.Popen(shlex.split(command), cwd=cwd, stdout=sink, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, start_new_session=True)
-            deadline = time.monotonic() + GH_TIMEOUT
-            try:
-                while True:
-                    ended = proc.poll() is not None
-                    while line := output.readline():
-                        if not line.endswith(b"\n"):
-                            output.seek(-len(line), os.SEEK_CUR)
-                            break  # the harness has not finished this line yet
-                        try:
-                            event = json.loads(line)
-                        except ValueError:
-                            continue
-                        if isinstance(event, dict) and (event.get("type"), event.get("subtype")) == ("system", "init"):
-                            self.procs[session] = proc
-                            return session  # even if the harness already exited after initialization
-                    if ended:
-                        raise RuntimeError("the harness exited before reporting its session")
-                    if time.monotonic() >= deadline:
-                        proc.kill()
-                        proc.wait()
-                        continue  # read any final output before deciding whether the harness started
-                    time.sleep(0.05)
-            except BaseException:
-                if proc.poll() is None:
-                    proc.kill()
-                    proc.wait()
-                raise
-
-    def alive(self, session: str) -> bool:
-        proc = self.procs.get(session)
-        return proc is not None and proc.poll() is None
-
-    def failed(self, session: str) -> bool:
-        """A process's output is no status: never a setup failure."""
-        return False
-
-    def tail(self, session: str) -> str:
-        out = self.log_dir / f"{session}.out"
-        return "\n".join(out.read_text(errors="replace").splitlines()[-60:]) if out.exists() else ""
-
-    def workspaces(self) -> list[dict[str, Any]]:
-        """A process has no workspace: its output file stays, and nothing closes."""
-        return []
-
-    def wake(self, key: str, text: str) -> bool:
-        """A detached process has no input to send to."""
-        return False
-
-    def paused(self) -> dict[str | None, tuple[str, str]]:
-        """A process's output is no status: never a pause."""
-        return {}
-
-    def close(self, workspace: str) -> None:
-        raise RuntimeError("the process host has no workspace to close")
 
 
 class Host(Protocol):
@@ -5090,8 +5003,8 @@ class Runner:
 OK, WARN, FAIL = "ok", "WARN", "FAIL"
 Line = tuple[str, str]
 # The files that the install copies (orchestrator/deploy/install.py FILES; a test keeps the two lists equal).
-INSTALLED_FILES = ("orchestrator/orchestrator.py", "orchestrator/deploy/service.py", ".github/linear.py", ".workflow/agent_user.py",
-                   "orchestrator/model-catalog.json")
+INSTALLED_FILES = ("orchestrator/orchestrator.py", "orchestrator/hosts.py", "orchestrator/deploy/service.py", ".github/linear.py",
+                   ".workflow/agent_user.py", "orchestrator/model-catalog.json")
 WAITING_LINE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) waiting:")
 LOG_TAIL_BYTES = 256 * 1024
 DAY = 86400
