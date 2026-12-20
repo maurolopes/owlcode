@@ -283,9 +283,8 @@ def test_the_header_of_gates_yml_names_the_steps_of_the_task_gates() -> None:
     import tomllib
 
     task = tomllib.loads((REPO / "mise.toml").read_text())["tasks"]["gates"]["run"]
-    header = "".join(
-        line for line in (REPO / ".github" / "workflows" / "gates.yml").read_text().splitlines(keepends=True)[:12]
-    )
+    lines = (REPO / ".github" / "workflows" / "gates.yml").read_text().splitlines()
+    header = "\n".join(line for line in lines[: next(i for i, line in enumerate(lines) if not line.startswith("#"))])
     names = {
         "uv run ruff": "Ruff",
         "uv run mypy": "mypy",
