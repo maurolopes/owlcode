@@ -123,7 +123,14 @@ script, outside this repository, and it reads its own secret from its own keycha
 - a halt of the starts begins, and when it ends (the owner's own pause and a switch of the daemon that the owner asked for are no
   event; a failed start of the daemon is one);
 - once a day, at the first round from 09:00 of the service's local time, with the counts, only when something waits (a start after
-  09:00 sends no line for that day).
+  09:00 sends no line for that day);
+- the wait after a restart of the Mac (OWL-213): `service.py` waits for its check before the orchestrator runs, so it sends
+  the lines itself: `halted: WHY` when the wait starts, and `still halted, AGE: WHY` at the first try from 09:00 of each later
+  day (a start after 09:00 sends no late line for that day), with WHY the text of its `--why`. `install.py` writes the
+  config's `notify_command` into the service's arguments as `--notify`, because `service.py` runs on the Command Line Tools'
+  Python 3.9 and reads no config: `owlcode install` after a change of the key. The same limit of 10 s, the same environment,
+  and a failed command is one log line. When the check passes, the next line comes from the orchestrator and the service
+  sends none.
 
 ```
 ABC-7 #70 waits on you, 3 min: code owner's file: owner-approved or merge. https://github.com/OWNER/REPO/pull/70
