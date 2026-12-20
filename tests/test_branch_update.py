@@ -694,6 +694,9 @@ def test_a_conflicting_pull_request_with_decide_is_sent_back_only_when_the_owner
     assert update.choose(reply(gone)) == "", "the owner took the label off"
     assert update.choose(reply(replied(3, behind=0))) == "", "no conflict"
     assert update.choose(reply(replied(3, draft=True))) == ""
+    no_event = pull(3, auto=None, verdict="FAILURE", labels=("decide", "owner-approved"),
+                    events=(("LabeledEvent", "owner-approved", "2026-12-20T16:29:00Z"),))
+    assert update.choose(reply(no_event)) == f"update 3 {3:040d} answered", "no event of decide: the answer is the newer"
     assert update.choose(reply(replied(3)), {3}) == ""
     assert update.choose(reply(replied(3, mergeable="UNKNOWN"))) == "pending 3"
     assert update.choose(reply(replied(3), owners(9))) == f"update 9 {9:040d} escalated", "the owner's merges first"

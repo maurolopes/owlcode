@@ -232,9 +232,10 @@ def unknown(pull: dict[str, Any]) -> bool:
 
 
 def choose(reply: dict[str, Any], skip: Collection[int] = ()) -> str:
-    """`update N SHA`, `update N SHA escalated`, `update N SHA lost [auto|escalated]`, `pending N ...` or "" for the query's reply; `skip` holds
+    """`update N SHA`, `update N SHA escalated`, `update N SHA lost [auto|escalated]`, `update N SHA answered`, `pending N ...` or "" for the query's reply; `skip` holds
     the pull requests this run tried already. No word: auto-merge goes off. `escalated`: the label goes off
     (no auto-merge). `lost`: the pull request has no verdict; then `auto` or `escalated` say what goes off, none says nothing does.
+    `answered`: the owner answered a `decide` with `owner-approved`: the label `decide` goes off, no auto-merge to turn off.
     A lost pull request that has its conflict comment and nothing to turn off is left out: one send-back per head."""
     pulls = [p for p in reply["data"]["repository"]["pullRequests"]["nodes"] if not p.get("isCrossRepository")]  # never a fork's
 
