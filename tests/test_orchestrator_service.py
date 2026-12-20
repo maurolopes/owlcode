@@ -2491,7 +2491,7 @@ def test_a_key_check_runs_under_sudo_n_with_the_wrapper_and_the_folder_test_and_
     run = _raw_calls(CheckFake(users={"acme-abc": "/Users/acme-abc", "acme-def": "/Users/acme-def"}))
     installer.main(["check", "--config", str(two_users(tmp_path).config)], run=run, out=lambda _: None)
     seen: list[list[str]] = run.seen  # type: ignore[attr-defined]
-    sudo_as = [c for c in seen if c[:2] == ["sudo", "-n"]]
+    sudo_as = [c for c in seen if c[:2] == ["sudo", "-n"] and c != ["sudo", "-n", "-v"]]
     assert sudo_as and all(c[2] == "-u" for c in sudo_as)
     wrapper = ["/usr/bin/python3", "-I", "-c", installer.NO_TERMINAL]
     finds = [c for c in sudo_as if any("find-generic-password" in w for w in c)]
@@ -2504,7 +2504,7 @@ def test_a_key_check_runs_under_sudo_n_with_the_wrapper_and_the_folder_test_and_
 
 class NeedsPassword(CheckFake):
     def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
-        if list(cmd)[:2] == ["sudo", "-n"] and list(cmd)[3] == "acme-abc":
+        if list(cmd)[:2] == ["sudo", "-n"] and list(cmd)[2:4] != ["-v"] and list(cmd)[3] == "acme-abc":
             return subprocess.CompletedProcess(cmd, 1, "", "sudo: a password is required\n")
         return super().__call__(cmd, **kw)
 
@@ -2604,7 +2604,7 @@ def test_the_probe_of_restart_set_and_profile_gets_the_credential_first(tmp_path
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     installer.require_unlocked(svc(tmp_path), run)
-    assert next(c for c in seen if c[0] == "sudo") == ["sudo", "-v"], "the credential comes before any other sudo call"
+    assert next(c for c in seen if c[0] == "sudo") == ["sudo", "-n", "-v"], "the credential check comes before any other sudo call"
 
 
 def test_a_failed_sudo_v_stops_the_command_with_one_line(tmp_path: Path) -> None:
@@ -2802,3 +2802,46 @@ def test_up_refuses_the_agents_user_and_a_non_admin_before_any_sudo(tmp_path: Pa
 def test_up_names_the_user_that_does_not_exist(tmp_path: Path) -> None:
     code, _, err = UpFake(users={"acme-abc": "/Users/acme-abc"}).up(tmp_path)
     assert code == 1 and "no user acme-def" in err
+
+
+TOUCH_ID = "auth       sufficient     pam_tid.so\n"
+
+
+@pytest.fixture(autouse=True)
+def no_real_sudo_local(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """No test reads the Mac's own /etc/pam.d/sudo_local (OWL-212)."""
+    monkeypatch.setattr(installer, "SUDO_LOCAL", tmp_path / "no-sudo_local")
+
+
+def _prime(tmp_path: Path, text: str | None, cached: bool) -> tuple[list[str], list[list[str]]]:
+    said: list[str] = []
+    seen: list[list[str]] = []
+    local = tmp_path / "sudo_local"
+    if text is not None:
+        local.write_text(text)
+
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(list(cmd))
+        failed = list(cmd) == ["sudo", "-n", "-v"] and not cached
+        return subprocess.CompletedProcess(cmd, 1 if failed else 0, "", "")
+
+    installer.prime_sudo(run, said.append, local)
+    return said, seen
+
+
+def test_a_cached_sudo_credential_asks_and_prints_nothing(tmp_path: Path) -> None:
+    said, seen = _prime(tmp_path, TOUCH_ID, cached=True)
+    assert said == [] and seen == [["sudo", "-n", "-v"]]
+
+
+def test_an_active_pam_tid_line_prints_its_line_before_sudo_v(tmp_path: Path) -> None:
+    said, seen = _prime(tmp_path, TOUCH_ID, cached=False)
+    assert said == [installer.TOUCH_ID_LINE] and seen == [["sudo", "-n", "-v"], ["sudo", "-v"]]
+    assert installer.TOUCH_ID_LINE == ("sudo: Touch ID is on for sudo (/etc/pam.d/sudo_local): touch the sensor, or click "
+                                       "Cancel in its dialog on the Mac's screen to type your password here")
+
+
+@pytest.mark.parametrize("text", ["# auth       sufficient     pam_tid.so\n", "auth sufficient pam_smartcard.so\n", None])
+def test_a_commented_or_missing_pam_tid_line_prints_nothing(tmp_path: Path, text: str | None) -> None:
+    said, seen = _prime(tmp_path, text, cached=False)
+    assert said == [] and seen[-1] == ["sudo", "-v"]
