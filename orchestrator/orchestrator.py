@@ -427,7 +427,8 @@ def load_config(path: Path) -> Config:
     for table, old, new_key in (("linear", "escalated", "merge"), ("github", "escalated_label", "merge_label")):
         if old in (data.get(table) or {}):
             raise ConfigError(f"{path}: [{table}] {old} is retired: set {new_key} instead (`owlcode install` removes the key and adds {new_key})")
-    if "Escalated" in ((data.get("linear") or {}).get("read_states") or []):  # the install renames keys, not the members of a list
+    listed = (data.get("linear") or {}).get("read_states")
+    if isinstance(listed, list) and "Escalated" in listed:  # the install renames keys, not the members of a list
         raise ConfigError(f"{path}: [linear] read_states names Escalated, which is the state Merge now (OWL-128): replace it with Merge, "
                           "else the orchestrator never reads the issues in Merge")
     if moved := [name for name in CELLS if name in (data.get("run_settings") or {})]:  # a copy made before the [profiles.NAME] tables

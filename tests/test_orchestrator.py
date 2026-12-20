@@ -3811,6 +3811,9 @@ def test_a_read_states_list_that_names_escalated_is_refused(tmp_path: Path) -> N
     path.write_text(EXAMPLE_TEXT.replace(line, '"Approved", "Escalated", "Decide"'))
     with pytest.raises(orch.ConfigError, match=r"read_states names Escalated.*replace it with Merge"):
         orch.load_config(path)
+    path.write_text(EXAMPLE_TEXT.replace('read_states = ["Todo"', 'read_states = 5  # ["Todo"', 1))
+    with pytest.raises(orch.ConfigError, match="must be a list of names"):
+        orch.load_config(path)
 
 
 def test_the_herdr_host_lists_and_closes_workspaces_and_a_failed_close_raises() -> None:
