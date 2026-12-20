@@ -18,7 +18,7 @@ idle (`wake_events`, at any round while the fix waits). When no session took the
 session for the fix (the owner's call, 2026-11-16): within `max_runs`, with the run line `Run: MODEL, effort EFFORT (fix
 round of PR #N)`, and never beside a busy session of the key (or one that this process started and the host does not list). One start for each wait: when that session also
 takes no fix within a second `claim_wait_seconds`, or the pull request waits for a fix again after it, the orchestrator moves the
-issue to Escalated with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
+issue to Merge with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
 start, within `max_runs` (a slot stands for a session that works: `Runner.held`, OWL-134): none related to an issue that runs, and one per Area while `distinct_areas` is on. A
 follow-up (`From: PR #N`) starts only when pull request N is no longer open (`unmerged_origin`; each of its
 `From: PR #N` lines for a follow-up that collects several reviews' findings).
@@ -225,7 +225,7 @@ class Config:
     read_states: tuple[str, ...] = ()
     todo: str = "Todo"
     in_progress: str = "In Progress"
-    escalated: str = "Escalated"
+    merge: str = "Merge"
     # Decide holds an issue with an open choice (DECISIONS.md "Two states wait on the owner"); linear.py `setup` makes it
     # and the review workflow's scripts name it, so it is no key of the config file
     decide: str = "Decide"
@@ -242,7 +242,7 @@ class Config:
     verdict_check: str = "verdict"
     conflict_comment: str = ""
     conflict_author: str = ""
-    escalated_label: str = "escalated"
+    merge_label: str = "merge"
     decide_label: str = "decide"  # the label on the pull request of an issue in Decide (the review workflow adds it)
     log_file: str = ""  # the [service] table: what `--check` reads
     service_user: str = ""  # the agents' macOS user: the fix of a Paseo daemon on another profile names it
@@ -292,12 +292,12 @@ SCHEMA: tuple[tuple[str, str, str, int], ...] = (
     ("", "state_file", "str", 0), ("", "inference_profile", "str", 0),
     ("run_settings", "judgment_label", "str", 0), ("run_settings", "intricate_label", "str", 0),
     ("linear", "team", "str", 0), ("linear", "script", "str", 0), ("linear", "read_states", "names", 0), ("linear", "todo", "str", 0),
-    ("linear", "in_progress", "str", 0), ("linear", "escalated", "str", 0), ("linear", "canceled", "str", 0),
+    ("linear", "in_progress", "str", 0), ("linear", "merge", "str", 0), ("linear", "canceled", "str", 0),
     ("linear", "stack_states", "names", 0), ("linear", "closed_states", "names", 0), ("linear", "skip_labels", "names", 0),
     ("linear", "restart_label", "str", 0), ("linear", "too_big_size", "str", 0), ("linear", "areas", "names", 0),
     ("linear", "review_states", "names", 0),
     ("github", "repo", "str", 0), ("github", "required_checks", "names", 0), ("github", "verdict_check", "str", 0),
-    ("github", "conflict_comment", "str", 0), ("github", "conflict_author", "str", 0), ("github", "escalated_label", "str", 0),
+    ("github", "conflict_comment", "str", 0), ("github", "conflict_author", "str", 0), ("github", "merge_label", "str", 0),
     ("service", "user", "str", 0), ("service", "install_dir", "str", 0), ("service", "python", "str", 0), ("service", "label", "str", 0),
     ("service", "log_file", "str", 0), ("service", "clone", "str", 0), ("service", "keychain_check", "str", 0),
 )
@@ -396,6 +396,10 @@ def load_config(path: Path) -> Config:
     # An older copy of the config holds the retired key: loaded as it is, it would never see a conflict again, and say nothing.
     if "conflict_marker" in (data.get("github") or {}):
         raise ConfigError(f"{path}: [github] conflict_marker is retired: set conflict_comment and conflict_author instead (`owlcode install` removes the key and adds those two)")
+    # A copy made before the state Escalated became Merge (OWL-128) holds the old names: loaded as they are, they are unknown keys.
+    for table, old, new_key in (("linear", "escalated", "merge"), ("github", "escalated_label", "merge_label")):
+        if old in (data.get(table) or {}):
+            raise ConfigError(f"{path}: [{table}] {old} is retired: set {new_key} instead (`owlcode install` removes the key and adds {new_key})")
     if moved := [name for name in CELLS if name in (data.get("run_settings") or {})]:  # a copy made before the [profiles.NAME] tables
         raise ConfigError(f"{path}: [run_settings] {', '.join(moved)} moved to the [profiles.NAME] tables: "
                           f"`owlcode install` removes them and adds inference_profile and the tables of {EXAMPLE}")
@@ -488,7 +492,7 @@ def load_config(path: Path) -> Config:
         claim_grace_seconds=whole("", "claim_grace_seconds", 0), claim_wait_seconds=whole("", "claim_wait_seconds", 0),
         started_elsewhere_seconds=whole("", "started_elsewhere_seconds", 0),
         retry_wait_minutes=whole("", "retry_wait_minutes", 0),
-        escalated=text("linear", "escalated"), escalated_label=text("github", "escalated_label"),
+        merge=text("linear", "merge"), merge_label=text("github", "merge_label"),
         run_cwd=text("", "run_cwd"), log_dir=text("", "log_dir"), state_file=text("", "state_file"),
         team=text("linear", "team"), linear_script=text("linear", "script"),
         linear_key_env=key_env(data.get("linear") or {}, "[linear]"),
@@ -1763,13 +1767,13 @@ def _queue_order(items: Sequence[Mapping[str, Any]], ahead: set[str], cfg: Confi
 
 
 def waits_on_owner(issue: Mapping[str, Any], cfg: Config) -> bool:
-    """The issue is in a state that waits on the owner: Escalated or Decide. Only the owner moves it out, so it gets no
+    """The issue is in a state that waits on the owner: Merge or Decide. Only the owner moves it out, so it gets no
     start and holds no Area."""
-    return issue.get("state") in (cfg.escalated, cfg.decide)
+    return issue.get("state") in (cfg.merge, cfg.decide)
 
 
 def _holder_kind(issue: Mapping[str, Any], cfg: Config) -> str:
-    """How the view marks an issue that holds an Area: building or review. An issue in Escalated or Decide holds no Area."""
+    """How the view marks an issue that holds an Area: building or review. An issue in Merge or Decide holds no Area."""
     return "review" if issue.get("state") in cfg.review_states else "building"
 
 
@@ -1783,7 +1787,7 @@ def last_commit(pr: Mapping[str, Any]) -> float | None:
 
 def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Config) -> tuple[str, float | None] | None:
     """Why the issue and its pull request wait on the owner, and since when, or None when they do not: the issue is in
-    Escalated or Decide, the pull request carries the label `escalated` or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
+    Merge or Decide, the pull request carries the label `merge` or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
     than its last commit. The reason comes from the newest comment or review that `OWNER_REASONS` knows and that is newer
     than the pull request's last commit: each of them comes after the head it is about, and a fix always pushes a commit,
     so an older one is from a wait that ended. With none: an issue with no pull request holds a question, and else the
@@ -1800,7 +1804,7 @@ def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Conf
     commit = last_commit(pr)
     said = [(t, body) for t, body in said if commit is None or t > commit]
     merge = any(body.startswith(WORKFLOW_MERGE) for _, body in said) and not conflict_after_last_commit(pr, cfg)
-    if not waits_on_owner(issue, cfg) and not labels & {cfg.escalated_label, cfg.decide_label} and not merge:
+    if not waits_on_owner(issue, cfg) and not labels & {cfg.merge_label, cfg.decide_label} and not merge:
         return None
     for t, body in sorted(said, key=lambda s: -s[0]):
         if reason := next((why for pattern, why in OWNER_REASONS if pattern.search(body)), None):
@@ -3480,7 +3484,7 @@ def halt_notice(cfg: Config, api: Any, cause: str | None, at: float) -> None:
     if open_notice is None:
         if cause:
             api.create(cfg.team, f"Orchestrator halted: {cause}"[:240], f"{HALT_NOTICE}\n\n{body}",
-                       ["hands-off", cfg.halt_notice_area], cfg.escalated, "high", assignee="me")
+                       ["hands-off", cfg.halt_notice_area], cfg.merge, "high", assignee="me")
         return
     key = open_notice["identifier"]
     # Linear returns comments oldest first. A resume ends the incident even if the move to Done fails.
@@ -4247,10 +4251,10 @@ class Runner:
             # Label, comment, move. A failed write leaves the rest for the next round: the label is idempotent, and the
             # comment is written once per event (`escalated_since`). One issue's failure never stops the others.
             try:
-                self.writes.label(int(pr["number"]), self.cfg.escalated_label)
+                self.writes.label(int(pr["number"]), self.cfg.merge_label)
                 if not escalated_since(issue, event_at):
                     self.writes.comment(key, body)
-                self.writes.move(key, self.cfg.escalated)
+                self.writes.move(key, self.cfg.merge)
             except Exception as e:  # the next round tries again; the other issues and the plan go on
                 lines.append(Event("escalation_failed", key, f"escalation of {key} failed: {type(e).__name__}: {e}", type(e).__name__))
                 continue
@@ -4372,7 +4376,7 @@ class Runner:
                      entered: Callable[[str, str], float | None] | None = None) -> StartRound:
         """Start the issues that `pick_starts` picks, within `max_runs`. An issue runs when it is In Progress, or in
         review with its pull request open (agents/README.md "What can start now"), or when this process started it, unless
-        it is in Escalated or Decide: an interactive session stays alive after its run ends, and an issue that waits for the owner holds
+        it is in Merge or Decide: an interactive session stays alive after its run ends, and an issue that waits for the owner holds
         no Area. A key started less than `claim_grace_seconds` ago runs too: Linear may not show its claim yet. The implementer's own
         claim, the move to In Progress, is the guard against a second start; the table of starts is lost at a restart, so
         the session host's list is the second guard: a key whose session carries the orchestrator's label and is
@@ -4444,7 +4448,7 @@ class Runner:
         running = [i for i in issues if i.get("state") == self.cfg.in_progress
                    or (str(i["identifier"]) in recent and not waits_on_owner(i, self.cfg))
                    or (i.get("state") in self.cfg.review_states and pr_for(str(i["identifier"]), prs) is not None)]
-        # An issue in Escalated or Decide holds no Area: it waits for the owner, often overnight. Its pull request still
+        # An issue in Merge or Decide holds no Area: it waits for the owner, often overnight. Its pull request still
         # holds its related links.
         waiting = [i for i in issues if waits_on_owner(i, self.cfg) and i not in running
                    and pr_for(str(i["identifier"]), prs) is not None]

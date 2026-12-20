@@ -311,7 +311,7 @@ def test_facts_read_the_runs_that_the_reviewers_manual_comments_name(tmp_path: P
 
 def test_facts_count_from_the_start_when_main_s_verdict_py_cannot_say_since_when(tmp_path: Path):
     """An older main has no `since`, and an older one no `answered`: the round counts from where it did. A
-    failed read of the issue's stays in Escalated leaves escalated.json empty, and the review goes on."""
+    failed read of the issue's stays in Merge leaves escalated.json empty, and the review goes on."""
     work, head = repository(tmp_path / "repo", {"a.txt": "a"}, {"app/x.py": "x = 1\n"})
     rules = [("escalated ABC-5", "", 1), *facts_rules(earlier="1")]
     ran = both(tmp_path / "old-verdict", "facts", "facts", rules, facts_env(head), work, files=FACT_FILES,
@@ -354,17 +354,17 @@ LABELS = "issues/7/labels?per_page=100"
 
 
 @pytest.mark.parametrize("case, rules, removed, warns", [
-    ("on", [(LABELS, "bug\nescalated\n", 0)], ["escalated"], False),
+    ("on", [(LABELS, "bug\nmerge\n", 0)], ["merge"], False),
     ("decide", [(LABELS, "decide\nbug\n", 0)], ["decide"], False),
-    ("both", [(LABELS, "decide\nescalated\n", 0)], ["escalated", "decide"], False),
-    ("off", [(LABELS, "bug\nnot-escalated\nundecided\n", 0)], [], False),
+    ("both", [(LABELS, "decide\nmerge\n", 0)], ["merge", "decide"], False),
+    ("off", [(LABELS, "bug\nnot-merge\nundecided\n", 0)], [], False),
     ("unread", [(LABELS, "", 1)], [], True),
-    ("refused", [("-X DELETE", "", 1), (LABELS, "escalated\n", 0)], ["escalated"], True),
+    ("refused", [("-X DELETE", "", 1), (LABELS, "merge\n", 0)], ["merge"], True),
 ])
 def test_a_round_removes_the_labels_of_the_owners_states(tmp_path: Path, case: str, rules: list, removed: list, warns: bool):
-    """A round no longer waits on the owner: the labels of Escalated and Decide go (DECISIONS.md "Two states wait on the
+    """A round no longer waits on the owner: the labels of Merge and Decide go (DECISIONS.md "Two states wait on the
     owner")."""
-    ran = both(tmp_path / case, "labels/escalated", "label-off", rules)
+    ran = both(tmp_path / case, "labels/merge", "label-off", rules)
     deleted = [c.rsplit("/", 1)[1] for c in ran.calls if c.startswith("api -X DELETE repos/owner/repo/issues/7/labels/")]
     assert ran.code == 0 and deleted == removed
     assert ("::warning::" in ran.log) == warns

@@ -181,7 +181,7 @@ def test_can_start_a_plain_todo_issue() -> None:
     assert orch.can_start(issue(), CFG)
 
 
-@pytest.mark.parametrize("state", ["Triage", "Backlog", "In Progress", "In Review", "Approved", "Escalated", "Done", "Canceled"])
+@pytest.mark.parametrize("state", ["Triage", "Backlog", "In Progress", "In Review", "Approved", "Merge", "Done", "Canceled"])
 def test_can_start_only_from_todo(state: str) -> None:
     assert not orch.can_start(issue(state=state), CFG)
 
@@ -349,7 +349,7 @@ def test_can_resume_not_while_the_pull_request_is_a_draft_or_waits_or_is_approve
 
 def test_can_resume_only_in_progress() -> None:
     asked = pr(reviews=(("CHANGES_REQUESTED", "2026-11-02T10:00:00Z"),))
-    for state in ("Todo", "In Review", "Approved", "Escalated"):
+    for state in ("Todo", "In Review", "Approved", "Merge"):
         assert orch.can_resume(issue(state=state), asked, CFG) is None
         assert orch.can_resume(issue(state=state, labels=("restart",)), asked, CFG) is None
 
@@ -868,7 +868,7 @@ def test_the_session_that_took_no_fix_in_a_second_wait_escalates_and_the_comment
         lines = runner.fix_round([waiting_issue(fix_comment(T0 + 300))], [make()], dry=False)
         assert lines == [f"escalated ABC-7 ({why}: the session started for the fix did not take it in 5 min)"], why
         assert [d[:2] for d in writes.done] == [("label", "7"), ("comment", "ABC-7"), ("move", "ABC-7")], why
-        assert writes.done[0][2] == "escalated" and writes.done[2][2] == "Escalated"
+        assert writes.done[0][2] == "merge" and writes.done[2][2] == "Merge"
         assert "started one session for the fix" in writes.done[1][2] and "Move the issue to Todo" in writes.done[1][2] and "/implement" not in writes.done[1][2]
         assert len(host.starts) == 1, "no second start"
         runner.fix_round([waiting_issue(fix_comment(T0 + 300))], [make()], dry=False)  # the next round tries the writes again
@@ -1202,7 +1202,7 @@ def test_no_start_for_a_draft_a_restart_or_an_issue_out_of_in_progress(tmp_path:
     runner, host, writes, clock = runner_of(tmp_path)
     clock.now = T0 + 3600
     issues = [issue("ABC-7", state="In Progress"), issue("ABC-8", state="In Progress", labels=("restart",)),
-              issue("ABC-9", state="Escalated")]
+              issue("ABC-9", state="Merge")]
     prs = [pr(7, "abc-7-x", draft=True, reviews=ASKED),  # a session took the round: its draft mark
            pr(8, "abc-8-y", reviews=ASKED), pr(9, "abc-9-z", reviews=ASKED)]
     assert runner.fix_round(issues, prs, dry=False) == []
@@ -1272,7 +1272,7 @@ def test_a_failed_move_writes_one_comment_and_stops_no_other_issue(tmp_path: Pat
     def move(key: str, state: str) -> None:
         moves.append(key)
         if key == "ABC-7":
-            raise RuntimeError("no state 'Escalated' in the team")
+            raise RuntimeError("no state 'Merge' in the team")
 
     def comment(key: str, body: str) -> None:
         writes.done.append(("comment", key, body))
@@ -1294,7 +1294,7 @@ def test_a_failed_move_writes_one_comment_and_stops_no_other_issue(tmp_path: Pat
         if resumed is not None:
             clock.now = resumed + CFG.claim_wait_seconds
         lines = runner.fix_round(issues(), prs, dry=False)
-        assert lines[0] == "escalation of ABC-7 failed: RuntimeError: no state 'Escalated' in the team"
+        assert lines[0] == "escalation of ABC-7 failed: RuntimeError: no state 'Merge' in the team"
         assert lines[1].startswith("escalated ABC-8")  # ABC-7's failure does not stop ABC-8
     assert sum(1 for d in writes.done if d[1] == "ABC-7") == 1  # one comment for ABC-7 in two rounds
     assert moves.count("ABC-7") == 2  # the move is tried again
@@ -1719,7 +1719,7 @@ def test_config_checks_the_session_host_and_the_numbers(tmp_path: Path) -> None:
             orch.load_config(config_with(tmp_path, **{line.split("=")[0]: line}))
     assert CFG.session_host == "herdr" and CFG.claim_grace_seconds == 120 and CFG.claim_wait_seconds == 300
     assert CFG.run_command == 'claude --profile {profile}{review_flag}{workers_flag} --permission-mode {permission} --model {model} --effort {effort} {prompt}' and CFG.skill_prompt == "/implement {key} start {token}"
-    assert CFG.escalated == "Escalated" and CFG.escalated_label == "escalated"
+    assert CFG.merge == "Merge" and CFG.merge_label == "merge"
 
 
 @pytest.mark.time_machine(datetime.fromisoformat("2026-11-02T11:00:00+00:00"))
@@ -1951,10 +1951,10 @@ def test_an_issue_in_review_with_its_pull_request_open_holds_its_area(tmp_path: 
 
 
 def test_an_issue_in_escalated_holds_no_area_but_holds_its_related_links(tmp_path: Path) -> None:
-    """an issue in Escalated waits for the owner, often overnight, so its Area's queue goes on; its pull request
+    """an issue in Merge waits for the owner, often overnight, so its Area's queue goes on; its pull request
     still touches the files of a related issue."""
     runner, _, _, _ = runner_of(tmp_path, max_runs=3)
-    issues = [issue("ABC-9", state="Escalated", area="docs", related=("ABC-646",)), issue("ABC-635", area="docs"),
+    issues = [issue("ABC-9", state="Merge", area="docs", related=("ABC-646",)), issue("ABC-635", area="docs"),
               issue("ABC-646", area="frontend"), issue("ABC-647", area="infra", related=("ABC-9",))]
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == [
         "would start ABC-635 (claude-sonnet-5-5, medium)", "ABC-646 waits: related to ABC-9, which waits for the owner",
@@ -1975,7 +1975,7 @@ def test_an_issue_this_process_started_holds_no_area_in_escalated_while_its_sess
     assert runner.start_round([issue("ABC-9", area="docs")], [], dry=False) == ["started ABC-9 (claude-sonnet-5-5, medium)"]
     clock.now += CFG.claim_grace_seconds + 1
     assert host.alive("s1")
-    issues = [issue("ABC-9", state="Escalated", area="docs"), issue("ABC-635", area="docs")]
+    issues = [issue("ABC-9", state="Merge", area="docs"), issue("ABC-635", area="docs")]
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, medium)"]
     # a run that asked the owner a choice moved its issue to Decide: the same
     assert runner.start_round([dict(issues[0], state="Decide"), issues[1]], [pr(9, "abc-9-y")], dry=True) == \
@@ -2491,7 +2491,7 @@ def test_start_round_reads_the_area_of_a_closed_origin_once(tmp_path: Path) -> N
 
 def test_the_example_config_lists_the_areas_and_turns_the_area_rule_off() -> None:
     assert EXAMPLE.distinct_areas is False and "docs" in EXAMPLE.areas and "orchestrator" in EXAMPLE.areas
-    assert CFG.review_states == ("In Review", "Approved")  # Escalated holds no Area
+    assert CFG.review_states == ("In Review", "Approved")  # Merge holds no Area
 
 
 def test_config_takes_no_areas_when_the_area_rule_is_off(tmp_path: Path) -> None:
@@ -2711,7 +2711,7 @@ def test_the_setup_notice_reuses_the_open_issue_and_closes_it_on_recovery() -> N
     orch.halt_notice(EXAMPLE, api, "model not found", T0)
     args, kwargs = api.create.call_args
     assert args[:2] == ("ABC", "Orchestrator halted: model not found")
-    assert args[3:] == (["hands-off", "orchestrator"], "Escalated", "high") and kwargs == {"assignee": "me"}
+    assert args[3:] == (["hands-off", "orchestrator"], "Merge", "high") and kwargs == {"assignee": "me"}
     api.issues.return_value = [{"identifier": "ABC-9", "state": "Triage", "description": args[2], "comments": []}]
     orch.halt_notice(EXAMPLE, api, "model not found", T0 + 300)
     api.comment.assert_not_called()
@@ -3136,12 +3136,12 @@ def test_the_plan_groups_the_waits_in_one_queue_per_area(tmp_path: Path) -> None
     issues = [issue("ABC-386", state="In Review", area="orchestrator"), issue("ABC-388", area="orchestrator"),
               issue("ABC-658", priority="low", area="orchestrator"), issue("ABC-602", size="XS", area="docs"),
               issue("ABC-636", area="docs"), issue("ABC-700", related=("ABC-602",), area="frontend"), issue("ABC-701"),
-              issue("ABC-9", state="Escalated", area="infra"), issue("ABC-5", state="In Progress", area="backend")]
+              issue("ABC-9", state="Merge", area="infra"), issue("ABC-5", state="In Progress", area="backend")]
     plan, events = plan_of(tmp_path, issues, [pr(386, "abc-386-x"), pr(9, "abc-9-y")], max_runs=3, busy=("ABC-5",))
     assert [(e.kind, e.key) for e in events] == [("would_start", "ABC-602")]
     assert (plan["building"], plan["max_runs"], plan["reviewing"], orch.your_count(plan)) == (1, 3, 1, 1)
     assert [(q["area"], [h["key"] for h in q["holders"]], [i["key"] for i in q["queue"]], q["next"]) for q in plan["areas"]] == [
-        ("backend", ["ABC-5"], [], None),  # ABC-9, in Escalated, holds no Area: infra has no queue
+        ("backend", ["ABC-5"], [], None),  # ABC-9, in Merge, holds no Area: infra has no queue
         ("orchestrator", ["ABC-386"], ["ABC-388", "ABC-658"], "ABC-388"), ("docs", ["ABC-602"], ["ABC-636"], "ABC-636")]
     assert plan["other_waits"] == [{"key": "ABC-700", "reason": "related to ABC-602, which runs"},
                                    {"key": "ABC-701", "reason": "no Area label: add one"}]
@@ -3703,7 +3703,7 @@ def test_a_workspace_labelled_before_the_install_closes_too() -> None:
     assert [c.key for c in closes([space(label="abc-7-start-20261109T220000")])] == ["ABC-7"]
 
 
-@pytest.mark.parametrize("state", ["In Progress", "In Review", "Approved", "Escalated", "Todo", "Backlog"])
+@pytest.mark.parametrize("state", ["In Progress", "In Review", "Approved", "Merge", "Todo", "Backlog"])
 def test_an_issue_that_is_not_final_keeps_its_workspace(state: str) -> None:
     assert closes([space()], state=state) == []
 
@@ -3739,6 +3739,16 @@ def test_the_retired_conflict_marker_and_half_a_conflict_pair_are_refused(tmp_pa
             orch.load_config(config_with(tmp_path, **lines))
     both_off = orch.load_config(config_with(tmp_path, conflict_comment="conflict_comment = ''", conflict_author="conflict_author = ''"))
     assert both_off.conflict_comment == "" == both_off.conflict_author
+
+
+def test_the_old_keys_of_the_state_escalated_are_refused_and_the_new_ones_load(tmp_path: Path) -> None:
+    """OWL-128: `[linear] escalated` and `[github] escalated_label` became `merge` and `merge_label`."""
+    for old, new_key, old_line in (("escalated", "merge", 'merge = "Merge"'), ("escalated_label", "merge_label", 'merge_label = "merge"')):
+        assert old_line in EXAMPLE_TEXT, "the example holds the new key"
+        path = tmp_path / f"{old}.toml"
+        path.write_text(EXAMPLE_TEXT.replace(old_line, old_line.replace(new_key, old, 1)))
+        with pytest.raises(orch.ConfigError, match=f"{old} is retired: set {new_key} instead"):
+            orch.load_config(path)
 
 
 def test_the_herdr_host_lists_and_closes_workspaces_and_a_failed_close_raises() -> None:
@@ -4429,7 +4439,7 @@ def test_each_holder_carries_the_kind_that_the_view_marks(tmp_path: Path) -> Non
 
 
 def test_an_escalated_issue_holds_no_area_so_no_holder_is_marked_yours(tmp_path: Path) -> None:
-    plan, _ = plan_of(tmp_path, [issue("ABC-4", state="Escalated", area="infra")], [pr(4, "abc-4-x")], max_runs=3)
+    plan, _ = plan_of(tmp_path, [issue("ABC-4", state="Merge", area="infra")], [pr(4, "abc-4-x")], max_runs=3)
     assert [h for q in plan["areas"] for h in q["holders"]] == [] and plan["yours"] == [{"key": "ABC-4", "pr": 4, "reason": "not clear: read the issue"}]
     assert "yours" not in orch.MARKS
 
@@ -5198,15 +5208,15 @@ def test_a_stale_pull_request_goes_back_to_a_normal_state() -> None:
 
 
 def test_what_waits_on_the_owner_and_why() -> None:
-    assert status(open_pr(), "Escalated") == ("waits on the owner", "not clear: read the issue")
-    assert status(open_pr(labels=("escalated",)), "Approved") == ("waits on the owner", "not clear: read the issue")
-    # Decide waits on the owner as Escalated does (DECISIONS.md "Two states wait on the owner"), by its state or its label
+    assert status(open_pr(), "Merge") == ("waits on the owner", "not clear: read the issue")
+    assert status(open_pr(labels=("merge",)), "Approved") == ("waits on the owner", "not clear: read the issue")
+    # Decide waits on the owner as Merge does (DECISIONS.md "Two states wait on the owner"), by its state or its label
     assert status(open_pr(), "Decide") == ("waits on the owner", "not clear: read the issue")
     assert status(open_pr(labels=("decide",)), "In Progress") == ("waits on the owner", "not clear: read the issue")
     owned = "The reviewer approved PR #7. It changes files that only the owner merges (.github/CODEOWNERS, ...):"
-    assert status(open_pr(), "Escalated", comments=((owned, ago(2)),)) == ("waits on the owner", "code owner's file: owner-approved or merge")
+    assert status(open_pr(), "Merge", comments=((owned, ago(2)),)) == ("waits on the owner", "code owner's file: owner-approved or merge")
     refused = "The reviewer approved PR #7, but GitHub refused to turn on auto-merge 5 times."
-    assert status(open_pr(), "Escalated", comments=((owned, ago(9)), (refused, ago(2)))) == ("waits on the owner", "auto-merge refused: rerun the job or merge")
+    assert status(open_pr(), "Merge", comments=((owned, ago(9)), (refused, ago(2)))) == ("waits on the owner", "auto-merge refused: rerun the job or merge")
     merge = "Ready to merge. It changes a workflow file, which the app cannot merge: the owner merges it on GitHub."
     assert status(open_pr(comments=((merge, ago(2)),)), "Approved") == ("waits on the owner", "workflow change: merge it")
     assert status(open_pr(commit=1, comments=((merge, ago(2)),)), "Approved")[0] == "in review"  # a commit came after it
@@ -5219,16 +5229,16 @@ def test_what_waits_on_the_owner_and_why() -> None:
                          ("The gates passed on a rerun at abc1234, so the check verdict passes again with the same approve. Its guard "
                           "check did not pass for these files: mise.toml (yes: x).", "guard check not passed, green on a rerun: merge"),
                          (orch.ESCALATION + " (changes requested), and no session took it", "no session took the fix")):
-        assert status(open_pr(), "Escalated", comments=((said, ago(2)),)) == ("waits on the owner", reason)
+        assert status(open_pr(), "Merge", comments=((said, ago(2)),)) == ("waits on the owner", reason)
     blocked = "**Round 4 is not reviewed: three rounds is the maximum.** The issue waits for you in Decide."
     assert status(open_pr(comments=((blocked, ago(2)),)), "Decide") == ("waits on the owner", "blocked after the last round")
     # R1-1: an old reason from a wait that ended (before the fix's commit) gives way to the reviewer's needs-decision review
     asked = dict(open_pr(commit=10, comments=(("The gates failed on this approved head abc1234.", ago(30)),)),
                  reviews=[{"state": "CHANGES_REQUESTED", "submittedAt": ago(3), "body": "Needs decision: which limit holds?"}])
     old = ((orch.ESCALATION + " (changes requested), and no session took it", ago(20)), (blocked, ago(15)))
-    assert status(asked, "Escalated", comments=old) == ("waits on the owner", "the reviewer's question: answer on the issue")
+    assert status(asked, "Merge", comments=old) == ("waits on the owner", "the reviewer's question: answer on the issue")
     asked["reviews"] = []  # no artifact newer than the last commit: no reason from the ended waits
-    assert status(asked, "Escalated", comments=old) == ("waits on the owner", "not clear: read the issue")
+    assert status(asked, "Merge", comments=old) == ("waits on the owner", "not clear: read the issue")
 
 
 def test_a_conflict_sends_a_pull_request_that_waited_for_the_owners_merge_back_to_its_session() -> None:
@@ -5238,19 +5248,19 @@ def test_a_conflict_sends_a_pull_request_that_waited_for_the_owners_merge_back_t
     merge = "Ready to merge. It changes a workflow file, which the app cannot merge: the owner merges it on GitHub."
     found = open_pr(commit=5, comments=((merge, ago(4)), (CONFLICT, ago(2))))
     assert status(found) == ("needs a fix", "conflict with main")
-    assert orch.can_resume(issue("ABC-7", state="In Progress", labels=("escalated",)), found, CFG) == "conflict with main", \
+    assert orch.can_resume(issue("ABC-7", state="In Progress", labels=("merge",)), found, CFG) == "conflict with main", \
         "a label that a failed write left behind holds nothing back"
     # after the fix's push the conflict is older than the last commit: the pull request waits for the owner's merge again, as
-    # the review's approve goes back to Escalated
+    # the review's approve goes back to Merge
     fixed = open_pr(commit=5, comments=((merge, ago(4)), (CONFLICT, ago(6))))
-    assert status(fixed, "Escalated") == ("waits on the owner", "workflow change: merge it")
+    assert status(fixed, "Merge") == ("waits on the owner", "workflow change: merge it")
     # a conflict on a pull request that waited for the owner's merge because of a code owner's file other than a workflow
     assert status(open_pr(commit=5, comments=((CONFLICT, ago(2)),))) == ("needs a fix", "conflict with main")
 
 
 def test_the_plan_lists_the_pull_requests_and_what_waits_on_the_owner(tmp_path: Path) -> None:
-    issues = [issue("ABC-7", state="In Review", area="infra"), dict(issue("ABC-8", state="Escalated"), comments=[]),
-              issue("ABC-9", state="Escalated", area="infra"), issue("ABC-10", state="In Progress", area="docs")]
+    issues = [issue("ABC-7", state="In Review", area="infra"), dict(issue("ABC-8", state="Merge"), comments=[]),
+              issue("ABC-9", state="Merge", area="infra"), issue("ABC-10", state="In Progress", area="docs")]
     runner, host, _, _ = runner_of(tmp_path)
     host.spaces = [{"workspace_id": "w1", "label": "ABC-10 ·", "agent_status": "working"}]
     prs = [open_pr(7, commit=25), open_pr(9), open_pr(10, draft=True, commit=40)]
@@ -5263,7 +5273,7 @@ def test_the_plan_lists_the_pull_requests_and_what_waits_on_the_owner(tmp_path: 
     text = orch.plan_text(plan, events)
     assert "you 2" in text[0] and any(line.startswith("#7 ") and line.endswith("ABC-7 stale: no review run 20 min after the last commit") for line in text)
     assert not any(line.startswith("#9 ") for line in text)  # it waits on the owner: the row `yours` has it
-    # Decide waits on the owner as Escalated does (DECISIONS.md "Two states wait on the owner"): with no pull request (a
+    # Decide waits on the owner as Merge does (DECISIONS.md "Two states wait on the owner"): with no pull request (a
     # run's question before its first push) and with one, and neither is under review
     decide = [dict(i, state="Decide") if i["identifier"] in ("ABC-8", "ABC-9") else i for i in issues]
     plan, _ = runner.plan(decide, prs, dry=True)
@@ -8215,7 +8225,7 @@ def owner_round(tmp_path: Path, notifier: orch.Notifier | None, issues: list[dic
 
 
 def escalated_issue() -> dict[str, Any]:
-    return dict(issue("ABC-9", state="Escalated", area="docs"), url="https://linear.app/acme/issue/ABC-9", updated="2026-11-02T09:20:00Z")
+    return dict(issue("ABC-9", state="Merge", area="docs"), url="https://linear.app/acme/issue/ABC-9", updated="2026-11-02T09:20:00Z")
 
 
 def test_an_item_that_enters_yours_sends_one_line_and_the_same_item_sends_no_second_line(tmp_path: Path) -> None:

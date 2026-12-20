@@ -170,12 +170,15 @@ def size_band(changed: int) -> str:
     return BANDS[-1][1]
 
 
-def escalated_minutes(pr: Mapping[str, Any]) -> float:
-    """Minutes that the label `escalated` was on: each labeled event to the next unlabeled one, or to the merge."""
+OWNER_MERGE_LABELS = ("merge", "escalated")  # the label of the state Merge, and its name before OWL-128 (2026-12-20): a window can hold both
+
+
+def merge_minutes(pr: Mapping[str, Any]) -> float:
+    """Minutes that the label `merge` (or `escalated`, its old name) was on: each labeled event to the next unlabeled one, or to the merge."""
     on: str | None = None
     total = 0.0
     for e in sorted(pr["timelineItems"]["nodes"], key=lambda e: e.get("createdAt") or ""):
-        if (e.get("label") or {}).get("name") != "escalated":
+        if (e.get("label") or {}).get("name") not in OWNER_MERGE_LABELS:
             continue
         if e["__typename"] == "LabeledEvent" and on is None:
             on = e["createdAt"]
@@ -333,8 +336,8 @@ def loop_numbers(prs: Sequence[Mapping[str, Any]], owner: str, reviewer: str = R
     rows.append(("the owner's wait after the last approve",
                  f"{sum(w or 0 for w in waits) / 60:.0f} h in all, {100 * sum(w or 0 for w in waits) / whole:.0f}% of the ready-to-merge time; "
                  + fmt(median_p90(waits)) if whole else "none"))
-    # escalated dwell: the hours the label `escalated` was on, summed over the pull requests
-    rows.append(("escalated dwell", f"{sum(escalated_minutes(pr) for pr in prs) / 60:.0f} h in all"))
+    # merge dwell: the hours the label `merge` (or `escalated`) was on, summed over the pull requests
+    rows.append(("merge dwell", f"{sum(merge_minutes(pr) for pr in prs) / 60:.0f} h in all"))
     # the gates' and the review's durations: each successful check run on the pull request's commits, start to end
     for name in ("python", "web", "review"):
         rows.append((f"check {name}", fmt(median_p90(minutes(r["startedAt"], r["completedAt"]) for pr in prs
@@ -438,7 +441,7 @@ def decider_numbers(issues: Sequence[Mapping[str, Any]], since: str, until: str)
 def by_run(prs: Sequence[Mapping[str, Any]], issues: Sequence[Mapping[str, Any]], reviewer: str = REVIEWER,
            key: Callable[[Iterable[Mapping[str, Any]]], tuple[str, ...] | None] = first_run) -> dict[tuple[str, ...], dict[str, int]]:
     """The second table: the issues grouped by their first run line, with their pull requests, review rounds,
-    blocking rounds, and issues sent to Escalated after the last round (`escalated_after_the_last`). A run with
+    blocking rounds, and issues sent to the owner after the last round (`escalated_after_the_last`). A run with
     `unknown` keeps its group as written: the reader counts only where the value is known. `key` reads the group out of an
     issue's comments: `first_run`, or `first_review` for the local review's model."""
     runs = {i["identifier"]: run for i in issues if (run := key(i.get("comments") or []))}

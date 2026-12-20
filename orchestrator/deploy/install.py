@@ -547,6 +547,8 @@ class Retired:
 RETIRED = (
     Retired("", "run_command", "the harness and the host build the start command"),
     Retired("github", "conflict_marker", "conflict_comment and conflict_author replace it"),
+    Retired("linear", "escalated", "merge replaces it: the state Escalated is now Merge"),
+    Retired("github", "escalated_label", "merge_label replaces it: the label escalated is now merge"),
     *(Retired("run_settings", cell, "the cells moved to the [profiles.NAME] tables") for cell in CELLS),
     Retired("profiles.ollama", "", "[profiles.pi-ollama] replaces it"),  # the new table comes from the example
     Retired("profiles.opencode-ollama", "", "OpenCode was dropped"),  # an older install holds both tables

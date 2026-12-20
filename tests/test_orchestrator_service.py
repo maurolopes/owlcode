@@ -1539,6 +1539,16 @@ def test_a_retired_key_alone_is_removed_with_no_new_key(tmp_path: Path) -> None:
     assert summary == "change 1 retired key" and "conflict_marker" not in new and "conflict_comment =" in new
 
 
+def test_the_old_names_of_the_state_merge_are_retired_and_the_example_adds_the_new_ones(tmp_path: Path) -> None:
+    """OWL-128: an installed config with `escalated` and `escalated_label` loses them and gets `merge` and `merge_label`."""
+    service_ = _with_retired(tmp_path, "")
+    text = service_.config.read_text().replace('merge = "Merge"', 'escalated = "Escalated"', 1).replace('merge_label = "merge"', 'escalated_label = "escalated"', 1)
+    assert "escalated_label" in text and "\nmerge_label" not in text
+    service_.config.write_text(text)
+    new, summary = installer.plan_config(service_, REAL_REPO, lambda _: None)
+    assert "escalated" not in new.replace("escalated_stale", "") and 'merge = "Merge"' in new and 'merge_label = "merge"' in new, summary
+
+
 def test_a_retired_table_goes_with_its_lines_and_its_neighbours_stay(tmp_path: Path) -> None:
     import tomllib
 

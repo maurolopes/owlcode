@@ -116,11 +116,11 @@ say so and ask the owner first.
     third ready mark without the owner's answer also moves the issue to Decide (Escalated before OWL-1). Failed gates on an approved head
     start the count again too (the owner's call, 2026-10-28), since main's change usually made them fail. An approved
     pull request that waits for the owner's merge (a code owner's file) is checked for a conflict too, after the
-    auto-merge ones, and a conflict on it takes the same path: the comment, the label `escalated` off and the issue to
+    auto-merge ones, and a conflict on it takes the same path: the comment, the label `merge` off and the issue to
     In Progress, so the orchestrator wakes the session that opened the pull request (the owner's call, 2026-11-23). The
-    owner only merges. A real commit after an approve gets a new review, whose verdict moves the issue out of Escalated
+    owner only merges. A real commit after an approve gets a new review, whose verdict moves the issue out of Merge
     (the owner's call, 2026-10-28): the approve no longer covers the code the owner would merge. That move answers
-    nothing, so it starts no count: only the owner's answer does (a move from Decide or Escalated to Todo, Backlog,
+    nothing, so it starts no count: only the owner's answer does (a move from Decide or Merge to Todo, Backlog,
     Approved or Canceled; the decider's move from Decide to Todo counts as one: the entry "The decider answers an open
     choice that passes three tests"),
     and the fix after such a review is round 2.
@@ -143,7 +143,7 @@ say so and ask the owner first.
   - **GitHub merges on the verdict** (2026-10-25, the owner's call: an approved pull request waited for the owner's
     click, and Linear is where the owner sees what waits). An approve turns on GitHub's auto-merge, and GitHub merges
     when the ruleset lets the pull request through. A pull request that changes a code owner's file gets no auto-merge
-    on the reviewer app's approve: the owner merges it, and its issue goes to Escalated, a state that waits on the
+    on the reviewer app's approve: the owner merges it, and its issue goes to Merge, a state that waits on the
     owner (the other is Decide: the entry below), whose notifications come from Linear. The ruleset's code owner review did not hold it (three pull requests
     merged on the reviewer app's approve alone, the owner their author, 2026-10-26). The owner's label
     `owner-approved` is also the owner's merge (2026-11-05, the owner's call): on its head, auto-merge goes on for a
@@ -162,8 +162,8 @@ say so and ask the owner first.
   was too large (the owner's comment on OWL-1, 2026-12-06: split over about 400 lines). OWL-1 brings Decide and the
   label `decide` for started work: a run's question, a `needs-decision` verdict and a round past the last go there.
   OWL-127 brings the section "Decision" for a new issue, in place of the `Question:` issue (agents/planner.md "The
-  issue", State). OWL-128 renames Escalated to Merge; until then the state is named Escalated and
-  its label `escalated`. The rule:
+  issue", State). OWL-128 (2026-12-20) renames Escalated to Merge and the label `escalated` to `merge`: `linear.py setup` renames the
+  state in place, so its issues stay in it. The rule:
   - One feature is one issue. Its open choice is a section "Decision" in that issue: the question, the options, what
     each costs and a recommendation. This reverses the rule of 2026-11-23 that put each choice in a second issue,
     `Question: ...`, that blocked the work issue: one feature became two issues, and its record was in two places.
@@ -180,7 +180,7 @@ say so and ask the owner first.
   - Merge holds only an action on a pull request: an approve on a code owner's file, an approved workflow change, a
     workflow patch to apply, auto-merge that GitHub refused, failed gates on an approved head that are not the
     branch's fault, and the owner's step before the merge (a check of a result that the run made, never a choice).
-    Escalated is renamed Merge. On GitHub the pull request carries the label of its state, `decide` or `merge`, in
+    Escalated was renamed Merge (OWL-128). On GitHub the pull request carries the label of its state, `decide` or `merge`, in
     place of `escalated`.
   - Why: Escalated held both questions and merges, and the owner opened each pull request on GitHub to see which. Each
     state's name is a verb: it says what the owner does in that column. Rejected: a label `needs-decision` (it left the
@@ -243,7 +243,7 @@ say so and ask the owner first.
     shows the session at rest (idle, or done on herdr: a pi pane shows done until viewed), never to a running one (the
     owner's idea, 2026-11-16: the sessions' own polling missed events). A fix that no session took within 5 minutes of
     its event gets one new session from the orchestrator, once for each wait (the owner's call, 2026-11-16: three pull
-    requests waited for the owner's one sentence, one of them for 6.5 hours). It goes to Escalated with one comment
+    requests waited for the owner's one sentence, one of them for 6.5 hours). It goes to Merge with one comment
     when that session takes it neither within 5 minutes, and the owner moves the issue to Todo: the orchestrator then
     starts the run with its settings and can wake it later. The 5 minutes count from the last time the pull request left
     draft when that is later, the wake goes out at any time while the fix waits, and no escalation comes while a session
