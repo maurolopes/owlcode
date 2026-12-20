@@ -30,7 +30,7 @@ linear = load()
 ISSUE = {"id": "uuid-12", "identifier": "ABC-12", "title": "Hide stale postings", "description": "the text", "url": "https://linear.app/x/ABC-12",
          "state": {"name": "In Review", "type": "started"}, "team": {"id": "team-uuid", "key": "ABC"}, "labels": {"nodes": [{"name": "follow-up"}]}}
 STATES = [{"id": "s-triage", "name": "Triage", "type": "triage", "position": 0}, {"id": "s-todo", "name": "Todo", "type": "unstarted", "position": 1},
-          {"id": "s-progress", "name": "In Progress", "type": "started", "position": 2}, {"id": "s-nd", "name": "Escalated", "type": "started", "position": 4},
+          {"id": "s-progress", "name": "In Progress", "type": "started", "position": 2}, {"id": "s-nd", "name": "Merge", "type": "started", "position": 4},
           {"id": "s-approved", "name": "Approved", "type": "started", "position": 5},
           {"id": "s-decide", "name": "Decide", "type": "unstarted", "position": 1.5}]
 
@@ -80,6 +80,8 @@ class Fake:
             return {"teams": {"nodes": [self.team] if self.team else []}}
         if name == "StateCreate":
             return {"workflowStateCreate": {"success": True, "workflowState": {"id": "s-new-" + variables["input"]["name"]}}}
+        if name == "StateRename":
+            return {"workflowStateUpdate": {"success": True}}
         if name == "LabelCreate":
             return {"issueLabelCreate": {"success": True, "issueLabel": {"id": "l-new-" + variables["input"]["name"]}}}
         if name in ("AutomationDelete", "AutomationCreate", "TeamUpdate", "Unlabel", "Label"):
@@ -263,8 +265,8 @@ def test_a_missing_issue_fails_loud(capsys):
 
 def test_state_moves_the_issue_to_the_named_state_of_its_team(capsys):
     fake = Fake()
-    assert linear.run(["state", "ABC-12", "escalated"], post=fake) == 0
-    assert capsys.readouterr().out.strip() == "Escalated"
+    assert linear.run(["state", "ABC-12", "merge"], post=fake) == 0
+    assert capsys.readouterr().out.strip() == "Merge"
     assert [c[0] for c in fake.calls] == ["Issue", "Team", "Move"]
     assert fake.calls[-1][1] == {"id": "uuid-12", "state": "s-nd"}, "the issue's uuid and the state's id, not names"
     assert linear.run(["state", "ABC-12", "Shipped"], post=Fake()) == 1
@@ -273,10 +275,10 @@ def test_state_moves_the_issue_to_the_named_state_of_its_team(capsys):
 
 def test_comment_posts_the_file(tmp_path: Path):
     body = tmp_path / "q.md"
-    body.write_text("Escalated: which host?")
+    body.write_text("Merge: which host?")
     fake = Fake()
     assert linear.run(["comment", "ABC-12", "--body-file", str(body)], post=fake) == 0
-    assert fake.calls[-1] == ("Comment", {"id": "uuid-12", "body": "Escalated: which host?"})
+    assert fake.calls[-1] == ("Comment", {"id": "uuid-12", "body": "Merge: which host?"})
 
 
 def test_create_files_a_follow_up_in_triage_with_the_label(tmp_path: Path, capsys):
@@ -479,18 +481,18 @@ def test_link_links_nothing_when_a_key_is_wrong_and_names_a_link_that_failed(cap
 
 
 def test_escalated_lists_each_stay_with_its_exit(capsys):
-    """The stays in Escalated or Decide, oldest first, whatever order the history comes in: `verdict.py answered` reads the owner's
+    """The stays in Merge or Decide, oldest first, whatever order the history comes in: `verdict.py answered` reads the owner's
     answers from them. A stay that has not ended is left out; one whose entry the history does not reach starts
     at ""."""
     history = [
-        {"createdAt": "2026-10-23T18:00:00.000Z", "fromState": {"name": "Escalated"}, "toState": {"name": "In Progress"}},
-        {"createdAt": "2026-10-20T10:00:00.000Z", "fromState": {"name": "Escalated"}, "toState": {"name": "Todo"}},
-        {"createdAt": "2026-10-21T10:00:00.000Z", "fromState": {"name": "In Review"}, "toState": {"name": "Escalated"}},
-        {"createdAt": "2026-10-22T10:00:00.000Z", "fromState": {"name": "Escalated"}, "toState": {"name": "Canceled"}},
-        {"createdAt": "2026-10-23T10:00:00.000Z", "fromState": {"name": "Approved"}, "toState": {"name": "Escalated"}},
+        {"createdAt": "2026-10-23T18:00:00.000Z", "fromState": {"name": "Merge"}, "toState": {"name": "In Progress"}},
+        {"createdAt": "2026-10-20T10:00:00.000Z", "fromState": {"name": "Merge"}, "toState": {"name": "Todo"}},
+        {"createdAt": "2026-10-21T10:00:00.000Z", "fromState": {"name": "In Review"}, "toState": {"name": "Merge"}},
+        {"createdAt": "2026-10-22T10:00:00.000Z", "fromState": {"name": "Merge"}, "toState": {"name": "Canceled"}},
+        {"createdAt": "2026-10-23T10:00:00.000Z", "fromState": {"name": "Approved"}, "toState": {"name": "Merge"}},
         {"createdAt": "2026-10-24T10:00:00.000Z", "fromState": None, "toState": None},
-        {"createdAt": "2026-10-25T10:00:00.000Z", "fromState": {"name": "In Review"}, "toState": {"name": "Escalated"}},
-        {"createdAt": "2026-10-26T10:00:00.000Z", "fromState": {"name": "Escalated"}, "toState": {"name": "Decide"}},
+        {"createdAt": "2026-10-25T10:00:00.000Z", "fromState": {"name": "In Review"}, "toState": {"name": "Merge"}},
+        {"createdAt": "2026-10-26T10:00:00.000Z", "fromState": {"name": "Merge"}, "toState": {"name": "Decide"}},
         {"createdAt": "2026-10-27T10:00:00.000Z", "fromState": {"name": "Decide"}, "toState": {"name": "Backlog"}},
         {"createdAt": "2026-10-28T10:00:00.000Z", "fromState": {"name": "In Progress"}, "toState": {"name": "Decide"}},
         {"createdAt": "2026-10-29T10:00:00.000Z", "fromState": {"name": "Decide"}, "toState": {"name": "Todo"}},
@@ -502,7 +504,7 @@ def test_escalated_lists_each_stay_with_its_exit(capsys):
         {"entered": "2026-10-23T10:00:00.000Z", "left": "2026-10-23T18:00:00.000Z", "to": "In Progress"},
         {"entered": "2026-10-25T10:00:00.000Z", "left": "2026-10-27T10:00:00.000Z", "to": "Backlog"},
         {"entered": "2026-10-28T10:00:00.000Z", "left": "2026-10-29T10:00:00.000Z", "to": "Todo"},
-    ], "Decide waits on the owner too, and a move from Escalated to Decide is part of one stay"
+    ], "Decide waits on the owner too, and a move from Merge to Decide is part of one stay"
     assert linear.run(["escalated", "ABC-12"], post=Fake(history=[])) == 0
     assert json.loads(capsys.readouterr().out) == []
 
@@ -517,21 +519,20 @@ def test_setup_makes_the_states_labels_automations_and_inbox_the_loop_needs(caps
     fake = Fake()
     assert linear.run(["setup", "abc"], post=fake) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "state Decide: new (unstarted)", "the state of an open choice (DECISIONS.md \"Two states wait on the owner\")"
-    out = out[1:]
-    assert out[:6] == ["state Todo: exists", "state In Progress: exists", "state In Review: new (started)", "state Escalated: new (started)",
-                       "state Approved: new (started)", "state Done: exists"]
-    assert out[6:14] == ["label follow-up: exists (the workspace's)", "label fast-lane: new", "label hands-off: new", "label restart: new",
+    assert out[0] == "Changed:" and out[1] == "state Decide: new (unstarted)", \
+        "the state of an open choice (DECISIONS.md \"Two states wait on the owner\")"
+    out = out[2:]
+    assert out[:3] == ["state In Review: new (started)", "state Approved: new (started)", "state Merge: new (started)"]
+    assert out[3:10] == ["label fast-lane: new", "label hands-off: new", "label restart: new",
                          "label needs-judgment: new", "label intricate: new", "label decided: new", "label overturned: new"], \
         "another team's label is not this team's; the difficulty labels and the decider's two labels are team labels"
-    assert out[14:22] == ["label Area: new", *(f"label {a} (in Area): new"
+    assert out[10:18] == ["label Area: new", *(f"label {a} (in Area): new"
                                                for a in ("backend", "frontend", "workflow", "infra", "orchestrator", "docs", "business"))]
-    out = out[:10] + out[22:]
-    assert out[10:15] == ["automation draft: none -> In Progress", "automation start: In Progress -> In Review", "automation review: In Progress -> none",
-                         "automation mergeable: none (unchanged)", "automation merge: Done (unchanged)"]
-    assert out[15] == "triage: off -> on" and out[16].startswith("team ABC now: states Todo, In Progress, Done, Canceled; triage off; no Triage state yet")
+    assert out[18:21] == ["automation draft: none -> In Progress", "automation start: In Progress -> In Review", "automation review: In Progress -> none"]
+    assert out[21:23] == ["triage: off -> on", "No change: 6 items"], "3 states, the workspace's label and 2 automations stay"
+    assert out[23].startswith("team ABC now: states Todo, In Progress, Done, Canceled; triage off; no Triage state yet")
     made = [(name, v) for name, v in fake.calls if name == "StateCreate"]
-    assert [v["input"]["name"] for _, v in made] == ["Decide", "In Review", "Escalated", "Approved"]
+    assert [v["input"]["name"] for _, v in made] == ["Decide", "In Review", "Approved", "Merge"]
     assert [v["input"]["position"] for _, v in made] == [2, 3, 4, 5], "Decide after Todo; the rest after In Progress, in the order the loop walks them"
     assert made[0][1]["input"]["type"] == "unstarted", "an issue in Decide can be new: no run started it"
     assert all(v["input"]["type"] == "started" for _, v in made[1:])
@@ -549,6 +550,37 @@ def test_setup_makes_the_states_labels_automations_and_inbox_the_loop_needs(caps
     assert [v["input"] for name, v in fake.calls if name == "TeamUpdate"] == [{"triageEnabled": True}]
 
 
+def old_team() -> dict[str, Any]:
+    """A team made before OWL-128: its state of the owner's action on a pull request is still named Escalated."""
+    states = [dict(s, name="Escalated") if s["id"] == "s-nd" else s for s in READY["states"]["nodes"]]
+    return {**READY, "states": {"nodes": states}}
+
+
+def test_setup_renames_the_state_escalated_to_merge_in_place_and_after_approved(capsys):
+    """OWL-128: the issues in Escalated stay in the state, so setup renames it (no second state), and puts it after Approved."""
+    fake = Fake(team=old_team())
+    assert linear.run(["setup", "ABC"], post=fake) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "state Merge: renamed from Escalated" in out and "state Merge: new (started)" not in out
+    assert not [v for name, v in fake.calls if name == "StateCreate"], "no second state is made"
+    renamed = [v for name, v in fake.calls if name == "StateRename"]
+    assert renamed == [{"id": "s-nd", "input": {"name": "Merge", "position": 6.0}}], "after Approved (position 5)"
+
+
+def test_setup_dry_run_lists_the_rename_and_sends_none(capsys):
+    fake = Fake(team=old_team())
+    assert linear.run(["setup", "ABC", "--dry-run"], post=fake) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "Will change:" and "state Merge: renamed from Escalated" in out[:3]
+    assert not any("Escalated: " in line and "renamed" not in line for line in out)
+    assert not any(line.endswith(": exists") for line in out), "what stays is only counted"
+    assert [name for name, _ in fake.calls] == ["Setup", "Labels"], "a dry run sends no mutation"
+    fresh = Fake()
+    assert linear.run(["setup", "ABC", "--dry-run"], post=fresh) == 0
+    out = capsys.readouterr().out
+    assert "state Decide: new (unstarted)" in out and "state Merge: new (started)" in out and "Escalated" not in out, "a fresh team has Decide and Merge only"
+
+
 def test_setup_changes_nothing_on_a_ready_team_and_on_a_dry_run(capsys):
     done = [{"id": "l-1", "name": "follow-up", "team": {"key": "ABC"}}, {"id": "l-2", "name": "hands-off", "team": {"key": "ABC"}}, {"id": "l-3", "name": "restart", "team": None},
             {"id": "l-5", "name": "fast-lane", "team": {"key": "ABC"}},
@@ -559,12 +591,19 @@ def test_setup_changes_nothing_on_a_ready_team_and_on_a_dry_run(capsys):
     fake = Fake(team=READY, labels=done)
     assert linear.run(["setup", "ABC"], post=fake) == 0
     out = capsys.readouterr().out
-    assert "new" not in out and "->" not in out and "triage: on" in out and out.endswith("; triage on\n")
+    assert "new" not in out and "->" not in out and "Changed:" not in out and out.startswith("No change: 29 items\n")
+    assert out.endswith("; triage on\n") and "exists" not in out.split("team ABC now")[0], "no unchanged line without --verbose"
     assert [name for name, _ in fake.calls] == ["Setup", "Labels", "Setup"], "reads only"
+    fake = Fake(team=READY, labels=done)
+    assert linear.run(["setup", "ABC", "--verbose"], post=fake) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "No change: 29 items" and "state Todo: exists" in out and "triage: on" in out and "label backend (in Area): exists" in out, \
+        "--verbose lists the items that stay"
+    assert sum(1 for line in out[1:] if "exists" in line or "unchanged" in line or line == "triage: on") == 29
     fake = Fake()
     assert linear.run(["setup", "ABC", "--dry-run"], post=fake) == 0
     out = capsys.readouterr().out
-    assert "state In Review: new (started)" in out and out.endswith("dry run: nothing changed\n")
+    assert out.startswith("Will change:\n") and "state In Review: new (started)" in out and out.endswith("dry run: nothing changed\n")
     assert "label decided: new" in out.splitlines() and "label overturned: new" in out.splitlines(), \
         "a dry run on a fresh team lists the decider's labels (agents/decider.md)"
     assert [name for name, _ in fake.calls] == ["Setup", "Labels"], "a dry run sends no mutation"
@@ -780,14 +819,14 @@ def test_list_reads_every_comment_label_and_relation_past_the_first_page(capsys)
 
 
 def test_list_takes_the_states_named_and_since_reads_when_each_entered_it(capsys):
-    fake = Fake(history=[{"createdAt": "2026-10-21T00:00:00Z", "toState": {"name": "Escalated"}},
-                         {"createdAt": "2026-10-23T00:00:00Z", "toState": {"name": "Escalated"}},
+    fake = Fake(history=[{"createdAt": "2026-10-21T00:00:00Z", "toState": {"name": "Merge"}},
+                         {"createdAt": "2026-10-23T00:00:00Z", "toState": {"name": "Merge"}},
                          {"createdAt": "2026-10-25T00:00:00Z", "toState": {"name": "Todo"}}])
-    fake.pages = [[listed("ABC-7", "Escalated")]]
-    assert linear.run(["list", "ABC", "--state", "Escalated", "--state", "Triage", "--since"], post=fake) == 0
+    fake.pages = [[listed("ABC-7", "Merge")]]
+    assert linear.run(["list", "ABC", "--state", "Merge", "--state", "Triage", "--since"], post=fake) == 0
     [issue] = json.loads(capsys.readouterr().out)
     assert issue["since"] == "2026-10-23T00:00:00Z", "the last move into the state it is in"
-    assert next(v for n, v in fake.calls if n == "Issues")["filter"]["state"] == {"name": {"in": ["Escalated", "Triage"]}}
+    assert next(v for n, v in fake.calls if n == "Issues")["filter"]["state"] == {"name": {"in": ["Merge", "Triage"]}}
     fake = Fake()
     fake.pages = [[listed("ABC-8", "Triage")]]
     assert linear.run(["list", "ABC", "--since"], post=fake) == 0
@@ -879,7 +918,7 @@ def collecting(key: str, state: str, lines: int, *labels: str, priority: int = 4
     return listed(key, state, description=text, priority=priority, labels={"nodes": [{"name": n} for n in labels]})
 
 
-def follow_up(tmp_path: Path, fake: Fake, *more: str, lines: int = 1, origin: str = "PR #60, round 1, def5678, depth 2") -> tuple[int, dict[str, Any] | None]:
+def follow_up(tmp_path: Path, fake: Fake, *more: str, lines: int = 1, origin: str = "PR #60, round 1, def5678, depth 1") -> tuple[int, dict[str, Any] | None]:
     """Run the command with `lines` findings; the input of its write (Append or Create), or None."""
     body = tmp_path / "f.md"
     body.write_text("".join(f"- [ ] R1-{n} web/src/x.svelte:{n}: a check is missing\n" for n in range(1, lines + 1)))
@@ -909,7 +948,7 @@ def test_follow_up_creates_the_areas_collecting_issue_when_none_is_open(tmp_path
     assert capsys.readouterr().out.strip() == "ABC-40 created https://linear.app/x/ABC-40"
     issue = made["input"]
     assert issue["title"] == "Follow-ups: frontend, from PR #60"
-    assert issue["description"].startswith("From: PR #60, round 1, def5678, depth 2\n\n## From PR #60\n\n- [ ] R1-1 ")
+    assert issue["description"].startswith("From: PR #60, round 1, def5678, depth 1\n\n## From PR #60\n\n- [ ] R1-1 ")
     assert (issue["stateId"], sorted(issue["labelIds"]), issue["priority"], issue["estimate"]) == \
         ("s-triage", ["l-fe", "l-fu"], 3, 2)
     code, made = follow_up(tmp_path, fake_with(), "--fast-lane")
@@ -925,7 +964,7 @@ def test_follow_up_appends_a_second_reviews_findings_to_the_open_collecting_issu
     assert code == 0 and made is not None and made["op"] == "Append" and made["id"] == "uuid-ABC-50"
     assert capsys.readouterr().out.strip() == "ABC-50 appended https://linear.app/x/ABC-12"
     text = made["input"]["description"]
-    assert text.splitlines()[:2] == [f"From: {FIRST}", "From: PR #60, round 1, def5678, depth 2"], "both origins at the top"
+    assert text.splitlines()[:2] == [f"From: {FIRST}", "From: PR #60, round 1, def5678, depth 1"], "both origins at the top"
     assert text.index("## From PR #57") < text.index("## From PR #60") and linear.findings(text) == 3
     assert made["input"]["priority"] == 3, "low raised to medium"
     _, made = follow_up(tmp_path, fake_with(collecting("ABC-50", "Triage", 2, "follow-up", "frontend", priority=2)))
@@ -1014,7 +1053,7 @@ def test_follow_up_writes_again_when_another_reviews_write_removed_its_section(t
     assert [n for n, _ in fake.calls].count("Append") == 3 and no_settle == [linear.SETTLE_SECONDS] * 3
     assert fake.issue is not None
     text = fake.issue["description"]
-    assert sorted(text.splitlines()[:3]) == sorted([f"From: {FIRST}", f"From: {OTHER}", "From: PR #60, round 1, def5678, depth 2"])
+    assert sorted(text.splitlines()[:3]) == sorted([f"From: {FIRST}", f"From: {OTHER}", "From: PR #60, round 1, def5678, depth 1"])
     for section in ("## From PR #57", "## From PR #61", "## From PR #60"):
         assert text.count(f"{section}\n") == 1, section
     assert linear.findings(text) == 4, "each finding once"
@@ -1030,7 +1069,7 @@ def test_follow_up_files_a_new_issue_when_each_write_was_removed(tmp_path: Path,
 
 def test_entries_pair_each_origin_with_its_section_and_restored_adds_only_what_is_missing():
     text = linear.with_trigger(collecting("ABC-50", "Triage", 1, "follow-up")["description"], "the owner says so")
-    mine = ("From: PR #60, round 1, def5678, depth 2", "## From PR #60\n\n- [ ] R1-1 b.py:1: two")
+    mine = ("From: PR #60, round 1, def5678, depth 1", "## From PR #60\n\n- [ ] R1-1 b.py:1: two")
     assert linear.entries(text) == [(f"From: {FIRST}", "## From PR #57\n\n- [ ] R1-1 a.py:1: one")]
     both = linear.restored(text, [*linear.entries(text), mine])
     assert both.splitlines()[:3] == [f"From: {FIRST}", mine[0], "Take it when: the owner says so"]
@@ -1059,3 +1098,18 @@ def test_the_areas_come_from_linear_areas_file(tmp_path: Path):
             linear.read_areas({"LINEAR_AREAS_FILE": str(areas)})
     with pytest.raises(SystemExit, match="LINEAR_AREAS_FILE"):
         linear.read_areas({"LINEAR_AREAS_FILE": str(tmp_path / "none.json")})
+
+
+def test_follow_up_refuses_a_line_of_depth_two_or_more_and_files_nothing(tmp_path: Path, capsys):
+    """The review of a follow-up's own pull request writes no follow-up line (OWL-225, the owner's call, 2026-12-20):
+    depth 1 files, depth 2 and 3 are refused with the rule's line and no write, in every harness."""
+    for depth in (2, 3):
+        fake = fake_with()
+        code, made = follow_up(tmp_path, fake, origin=f"PR #9, round 1, abc1234, depth {depth}")
+        assert code == 1 and made is None and not [n for n, _ in fake.calls if n in ("Create", "Append")]
+        assert capsys.readouterr().err.strip() == (
+            f"linear.py: a follow-up's review writes no follow-up line (depth {depth}): the finding blocks, is fix_now, "
+            'or is not written (agents/README.md "Follow-ups")')
+    code, made = follow_up(tmp_path, fake_with(), origin="PR #9, round 1, abc1234, depth 1")
+    assert code == 0 and made is not None and made["op"] == "Create"
+    capsys.readouterr()

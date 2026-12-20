@@ -75,11 +75,19 @@ def test_the_size_bands():
     assert [measure.size_band(n) for n in (0, 100, 101, 400, 401)] == ["100 or fewer", "100 or fewer", "101 to 400", "101 to 400", "over 400"]
 
 
-def test_the_escalated_dwell_ends_at_the_unlabel_or_the_merge():
+def test_the_merge_dwell_ends_at_the_unlabel_or_the_merge():
+    p = pr(1, "2026-11-01T10:00:00Z", "2026-11-01T14:00:00Z", labels=[
+        ("LabeledEvent", "merge", "2026-11-01T10:00:00Z"), ("UnlabeledEvent", "merge", "2026-11-01T11:00:00Z"),
+        ("LabeledEvent", "workflow", "2026-11-01T11:30:00Z"), ("LabeledEvent", "merge", "2026-11-01T13:00:00Z")])
+    assert measure.merge_minutes(p) == 120
+
+
+def test_the_merge_dwell_of_a_window_that_holds_both_labels_counts_both():
+    """OWL-128: the label `escalated` was renamed `merge`; a window that holds both names counts the hours of each."""
     p = pr(1, "2026-11-01T10:00:00Z", "2026-11-01T14:00:00Z", labels=[
         ("LabeledEvent", "escalated", "2026-11-01T10:00:00Z"), ("UnlabeledEvent", "escalated", "2026-11-01T11:00:00Z"),
-        ("LabeledEvent", "workflow", "2026-11-01T11:30:00Z"), ("LabeledEvent", "escalated", "2026-11-01T13:00:00Z")])
-    assert measure.escalated_minutes(p) == 120
+        ("LabeledEvent", "merge", "2026-11-01T13:00:00Z")])
+    assert measure.merge_minutes(p) == 120
 
 
 def test_the_loop_numbers_on_three_pull_requests():

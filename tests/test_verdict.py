@@ -704,7 +704,7 @@ def as_posted(approve: dict, when: str) -> dict:
 def test_only_the_owners_own_label_gives_an_approve():
     approve, why = owner_approve("a" * 40)
     assert why == "" and approve["event"] == "APPROVE" and approve["commit_id"] == "a" * 40
-    refused = {"another label": {"label": "escalated"}, "another person": {"sender": "someone"},
+    refused = {"another label": {"label": "merge"}, "another person": {"sender": "someone"},
                "an app": {"sender": "maurolopes-implementer[bot]"}, "a re-run by another account": {"actor": "someone"},
                "no owner": {"owner": ""}, "a draft": {"draft": True}, "no commit": {"head": "main"}}
     for name, change in refused.items():
@@ -826,7 +826,7 @@ def test_the_owners_label_lifts_the_guard_only_on_githubs_events_after_the_heads
     assert verdict.owner_label_stands(ok, "maurolopes", since) == (True, "")
     cases = {
         "no event": [],
-        "another label": [label_event("labeled", "maurolopes", "2026-11-06T11:00:00Z", "escalated")],
+        "another label": [label_event("labeled", "maurolopes", "2026-11-06T11:00:00Z", "merge")],
         "another account": [label_event("labeled", "someone", "2026-11-06T11:00:00Z")],
         "an app": [label_event("labeled", "maurolopes-implementer[bot]", "2026-11-06T11:00:00Z")],
         "taken off": ok + [label_event("unlabeled", "maurolopes", "2026-11-06T12:00:00Z")],
@@ -862,17 +862,17 @@ def stay(entered: str, left: str, to: str) -> dict:
 
 
 def test_answered_counts_an_exit_to_in_progress_that_linear_merged_with_the_claim():
-    """The owner moved the issue from Escalated to Todo, and a session claimed it at once. Linear merged both moves
-    into one exit to In Progress. No verdict came while the issue was in Escalated, so that exit is the owner's answer. The
+    """The owner moved the issue from Merge to Todo, and a session claimed it at once. Linear merged both moves
+    into one exit to In Progress. No verdict came while the issue was in Merge, so that exit is the owner's answer. The
     needs-decision that sent it there came before the stay."""
     escalate = review("CHANGES_REQUESTED", "needs-decision", "a" * 40, "2026-11-10T20:00:00Z", round=2)
     stays = [stay("2026-11-10T20:00:05Z", "2026-11-10T23:49:54Z", "In Progress")]
     assert verdict.answered(stays, [escalate], BOT) == "2026-11-10T23:49:54Z"
-    assert verdict.answered([], [escalate], BOT) == "", "never in Escalated: the count starts at the first verdict"
+    assert verdict.answered([], [escalate], BOT) == "", "never in Merge: the count starts at the first verdict"
 
 
 def test_answered_skips_the_reviewers_move_after_a_request_for_changes():
-    """A review that `carry` started on an issue in Escalated asks for changes, and the reviewer moves the issue to
+    """A review that `carry` started on an issue in Merge asks for changes, and the reviewer moves the issue to
     In Progress. That exit answers nothing: the rounds count from `carry`'s comment, so the fix after it is round 2. The
     owner's earlier answer is still the last one."""
     carried = review("CHANGES_REQUESTED", "request-changes", "a" * 40, "2026-10-24T09:59:00Z")
@@ -1057,7 +1057,7 @@ def test_guarded_reads_the_list_beside_codeowners_and_mains_agents_md(tmp_path):
 
 
 def test_answered_skips_the_branch_updates_move_after_its_conflict_comment():
-    """The branch update moves an issue from Escalated to In Progress for a conflict on a pull request that waited for the
+    """The branch update moves an issue from Merge to In Progress for a conflict on a pull request that waited for the
     owner. Its CONFLICT comment during the stay shows that move: it is no answer, so the rounds do not start again."""
     stays = [stay("2026-11-10T20:00:00Z", "2026-11-10T22:00:00Z", "In Progress")]
     conflict = {"user": {"login": "updater"}, "body": verdict.CONFLICT + " Its head is abc.", "created_at": "2026-11-10T21:59:00Z"}

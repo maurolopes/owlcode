@@ -53,7 +53,7 @@ run = '''
 '''
 
 [tasks."linear:read"]
-description = "A read command of linear.py (list, issue, triage-checks) with the read-only Linear key from the login keychain, in that one command's environment: mise run linear:read -- list OWL --state Escalated"
+description = "A read command of linear.py (list, issue, triage-checks) with the read-only Linear key from the login keychain, in that one command's environment: mise run linear:read -- list OWL --state Merge"
 run = ".workflow/linear-read.sh"
 
 [tasks."leak:count"]

@@ -32,10 +32,10 @@ session's own line names only its run's settings, since a session reads its revi
 
 ## After the owner's decision
 
-When the owner answers an issue in Decide or Escalated and moves it to Todo, or the decider answers an issue in Decide
+When the owner answers an issue in Decide or Merge and moves it to Todo, or the decider answers an issue in Decide
 (its comment `Decider's answer, DATE: ...` and the label `decided`), read the answer on the issue first, and
 implement what it says on the same branch and pull request ("Before you change a file" step 5). Remove the label `decide`
-or `escalated` from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
+or `merge` from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
 you now. The next review is round 1 again, and the review workflow also removes both labels at the start of a round.
 
 ## An open Decision
@@ -80,7 +80,7 @@ only this way, before the owner's label. Commit the rest only after the gates pa
 .github/workflows/`, so a new file is in it, then `git diff -- .github/workflows/`, in a fenced block), and restore the
 workflow files (`git restore --staged --worktree -- .github/workflows/`, then delete each new file that is left) before
 the commit and the push, so the push holds no workflow file. Put the patch in one comment on the pull request, move the
-issue to Escalated (with the label, as "Asking the owner" says). The owner reads the patch and adds the label
+issue to Merge (with the label, as "Asking the owner" says). The owner reads the patch and adds the label
 `apply-workflow-patch`: the workflow of that name applies the newest patch of your app's comments, commits it and
 pushes it to the branch. It takes only a patch whose every path is a file under `.github/workflows/`, and only a
 comment that is older than the label. After the push, the workflow marks the pull request ready with the implementer
@@ -134,18 +134,18 @@ In Review, or in Approved with its pull request open) works ahead of that blocke
    resolved by hand, and then the gates for the files of those conflicts. Then go on as
    usual: open the pull request as a draft, complete its text, and mark it ready ("When you are done"). Only that mark
    starts its review.
-5. When the blocker goes to Decide or Escalated, write one comment on your issue that starts with `Draft stack ended on KEY` (it clears
+5. When the blocker goes to Decide or Merge, write one comment on your issue that starts with `Draft stack ended on KEY` (it clears
    the mark of step 1; then the blocker's key, its state, and your branch with what it holds), move your issue back to Todo, and stop: the owner's answer can change the blocker's approach.
    The next run starts when the blocker is in review again, and keeps your branch (step 5 of "Before you change a
-   file"). When the blocker is Canceled, do the same, and the comment also says that your branch holds the blocker's
+   file"). When the blocker is Canceled or Duplicate, do the same, and the comment also says that your branch holds the blocker's
    commits: the next run starts a new branch from main (`abc-12-short-name-2`) and copies over only your own commits.
 
 The blocked-by link stays as it is: the start reads it, and the issue tracker shows why the issue waits.
 
 **The resume.** An issue already In Progress is yours when it is a draft stack: the newest of its comments that start
 with "Draft stack" says "Draft stack on KEY" (a later "Draft stack ended on KEY" clears the mark), its branch is on
-origin, and it has no pull request. It resumes when its blocker is Done, when the blocker is in Decide, Escalated or
-Canceled (go to step 5 above), or when the blocker's branch has commits that its branch does not have: go on
+origin, and it has no pull request. It resumes when its blocker is Done, when the blocker is in Decide, Merge,
+Canceled or Duplicate (go to step 5 above), or when the blocker's branch has commits that its branch does not have: go on
 at the step above that fits. An issue in In Progress without that mark is an ordinary claim, whatever its
 blocker's state.
 
@@ -195,7 +195,7 @@ exists.
 
 ## A failed call
 
-When the label cannot be added (a missing permission), say so in a comment on the issue, move it to Escalated and stop.
+When the label cannot be added (a missing permission), say so in a comment on the issue, move it to Merge and stop.
 
 When git cannot reach the remote over SSH, run it where the SSH agent is (outside any sandbox); when `gh pr create`
 fails, the REST call `gh api repos/OWNER/REPO/pulls` makes the same pull request.
@@ -304,12 +304,12 @@ KEY`; the owner's call, 2026-11-16). The orchestrator wakes only a session that 
 hand gets no message. An issue whose fix no session took within 5 minutes of the event (`claim_wait_seconds`) gets one
 new session from the orchestrator, which resumes the issue from its pull request (a fix round, "Before you change a
 file" step 2; the owner's call, 2026-11-16). When that session takes it neither within 5 minutes, the issue
-goes to Escalated, and the owner moves it to Todo, so the orchestrator starts the run (agents/README.md "Until an
+goes to Merge, and the owner moves it to Todo, so the orchestrator starts the run (agents/README.md "Until an
 orchestrator exists").
 
 After an approve no message comes unless a required check fails or the branch update finds a conflict (the
 check `web` ends about 8 minutes after the ready mark, later than the first verdict). The merge needs nothing from
-the session. A pull request with the label `escalated` or `decide` waits for the owner's step, which can take a night.
+the session. A pull request with the label `merge` or `decide` waits for the owner's step, which can take a night.
 
 **A handoff that starts a review.** When the run hands the owner a step that starts a review (a workflow patch to apply
 and a ready mark, "Before you change a file" step 6, where the label's workflow makes the mark; a review that no ready mark started, "When you are done" step 6), it ends its
@@ -331,7 +331,7 @@ follows a closing word or a non-closing link word.
 This case starts at "When you are done" step 6: no run of "Claude Code Review" started after the ready mark.
 When no such run exists, mark the pull request ready once more (`gh pr ready N --undo`, then `gh pr ready
 N`): no review ran, so this mark starts no extra round. When the second mark also starts no review, write one
-comment on the issue, move it to Escalated, add the label `escalated` to the pull request ("Asking the owner"), and
+comment on the issue, move it to Merge, add the label `merge` to the pull request ("Asking the owner"), and
 end your turn as "When you are done" step 7 says.
 
 ## The speed report
@@ -362,7 +362,7 @@ a fix round ("When a review asks for changes").
 When the pull request was approved, the workflow's
 comment starts the count again: the review after your fix is round 1, and its approve turns auto-merge on again. When
 the pull request changes a code owner's file, or a guarded file whose guard check did not pass, that approve sends the
-issue back to Escalated with the label `escalated` and a failed check `verdict` until the owner's label, as for the first approve (agents/README.md "The guards").
+issue back to Merge with the label `merge` and a failed check `verdict` until the owner's label, as for the first approve (agents/README.md "The guards").
 
 After an approve, push nothing more to the branch: a commit after it leaves the new head without the check `verdict` and
 starts the loop again. A pull request that is only behind main needs no update: nothing merges main into it, and GitHub
@@ -391,9 +391,9 @@ escalates nothing (the owner's call, 2026-11-18). A rerun that passes writes the
 rerun that fails sends a message again (step 7 of "When you are done"). This holds for an attempt 2 of either workflow: both
 rerun with GitHub Actions' own token, after which `verdict-rerun` may not start. When the attempt 2 passed and the check
 `verdict` still fails after 5 minutes, the owner reruns the gates once more (agents/README.md "Review rounds"). A check `verdict` that failed with the title "Waits for the owner's label" is no such failure: the gates passed, and the head waits for the owner's label. Then read the check `verdict` of the head (`gh pr checks N`): when it passes already, or failed with that title, the owner's rerun came before your run, and
-the issue is in Approved, merged, or in Escalated for a code owner's file (or a guarded file whose guard check did not pass) without the owner's label (its check `verdict` fails until the label); do nothing more and
+the issue is in Approved, merged, or in Merge for a code owner's file (or a guarded file whose guard check did not pass) without the owner's label (its check `verdict` fails until the label); do nothing more and
 stop. Else, when no rerun can come or runs, say in a
-comment on the issue that the gates failed for a cause outside the branch, move the issue to Escalated and add the label
-`escalated` to the pull request ("Asking the owner"), then stop: the owner's rerun is the answer. Without that
+comment on the issue that the gates failed for a cause outside the branch, move the issue to Merge and add the label
+`merge` to the pull request ("Asking the owner"), then stop: the owner's rerun is the answer. Without that
 file on main, or when the failure is yours, fix it and mark the pull request ready again ("When a review asks for
 changes").

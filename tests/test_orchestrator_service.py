@@ -731,8 +731,8 @@ def test_check_prints_each_property_of_the_install_and_passes_when_all_hold(tmp_
     code, said = _check(tmp_path, CheckFake())
     assert code == 0
     rows = said[-1].splitlines()
-    assert len(rows) == 14 and all(r.startswith("ok  ") for r in rows)
-    assert rows[11:] == ["ok   ABC: the user agents exists", "ok   ABC: the home /Users/agents of agents is mode 700",
+    assert len(rows) == 15 and all(r.startswith("ok  ") for r in rows)
+    assert rows[12:] == ["ok   ABC: the user agents exists", "ok   ABC: the home /Users/agents of agents is mode 700",
                          "ok   ABC: the user agents holds no other team's clone"], "the product's agents' user (OWL-62)"
     assert "process 4242 runs as agents" in rows[0]
     assert f"the job is loaded from {PLIST}" in rows[1]
@@ -1043,7 +1043,7 @@ def test_restart_runs_a_dry_round_then_the_uid_then_kickstart_then_the_check(tmp
     dry = fake.calls[at["dry"]]
     assert dry[:4] == ["sudo", "-u", "agents", "-H"] and "/usr/local/lib/orchestrator/orchestrator.py" in dry[-1]
     assert fake.calls[at["kick"]] == ["sudo", "launchctl", "kickstart", "-k", "user/503/com.example.owlcode"]
-    assert any("orchestrator.crash.log" in s for s in said) and said[-1].count("ok  ") == 14
+    assert any("orchestrator.crash.log" in s for s in said) and said[-1].count("ok  ") == 15
     # the local review's settings follow an edit of the config, written before the dry round, so the copy that the
     # dry round runs reads them; a session that starts after this restart gets the model that the config names now
     assert json.loads(fake.inputs["/usr/local/lib/orchestrator/local-review.json"])["claude"] == {
@@ -1585,6 +1585,16 @@ def test_a_retired_key_alone_is_removed_with_no_new_key(tmp_path: Path) -> None:
     assert summary == "change 1 retired key" and "conflict_marker" not in new and "conflict_comment =" in new
 
 
+def test_the_old_names_of_the_state_merge_are_retired_and_the_example_adds_the_new_ones(tmp_path: Path) -> None:
+    """OWL-128: an installed config with `escalated` and `escalated_label` loses them and gets `merge` and `merge_label`."""
+    service_ = _with_retired(tmp_path, "")
+    text = service_.config.read_text().replace('merge = "Merge"', 'escalated = "Escalated"', 1).replace('merge_label = "merge"', 'escalated_label = "escalated"', 1)
+    assert "escalated_label" in text and "\nmerge_label" not in text
+    service_.config.write_text(text)
+    new, summary = installer.plan_config(service_, REAL_REPO, lambda _: None)
+    assert "escalated" not in new.replace("escalated_stale", "") and 'merge = "Merge"' in new and 'merge_label = "merge"' in new, summary
+
+
 def test_a_retired_table_goes_with_its_lines_and_its_neighbours_stay(tmp_path: Path) -> None:
     import tomllib
 
@@ -1804,7 +1814,7 @@ def test_check_reports_the_plist_s_lookup_of_each_second_key(tmp_path: Path) -> 
     code = installer.main(["check", "--config", str(config)], run=CheckFake(plist_text=healthy), out=said.append)
     rows = said[-1].splitlines()
     key = next(r for r in rows if "DEF_LINEAR_API_KEY" in r)
-    assert code == 0 and len(rows) == 18 and key.startswith("ok  ") and "the plist gives the service DEF_LINEAR_API_KEY" in key
+    assert code == 0 and len(rows) == 19 and key.startswith("ok  ") and "the plist gives the service DEF_LINEAR_API_KEY" in key
     assert "(the keychain item def-linear-key)" in key
     old = plistlib.dumps({"Label": "x", "KeepAlive": True, "ProgramArguments": ["python", "--check", "security find-generic-password -w", "--", "run"]}).decode()
     said.clear()
@@ -3089,3 +3099,104 @@ def test_main_sends_the_wait_notice_only_with_a_notify_option(monkeypatch: pytes
     monkeypatch.setattr(service, "execute", lambda cmd: None)
     assert service.main(["--check", "/bin/check", "--why", "why", *notify, "--", "orchestrator"]) == 0
     assert sent == lines
+
+
+def test_check_compares_the_plist_s_notify_with_the_config_s_notify_command(tmp_path: Path) -> None:
+    """OWL-214: `owlcode restart` keeps the plist, so an edit of `notify_command` with no install leaves the wait on the old command."""
+    config = tmp_path / "orchestrator.toml"
+    config.write_text('notify_command = "/Users/orch/bin/notify"\n' + EXAMPLE.read_text())
+    service_ = installer.load_service(config)
+
+    def rows_for(args: list[str]) -> list[str]:
+        said: list[str] = []
+        plist = plistlib.dumps({"Label": "x", "KeepAlive": True, "ProgramArguments": ["python", *args, "--check", "security find-generic-password -w", "--", "run"]}).decode()
+        installer.main(["check", "--config", str(config)], run=CheckFake(plist_text=plist), out=said.append)
+        return [r for r in said[-1].splitlines() if "--notify" in r]
+
+    assert service_.notify_command == "/Users/orch/bin/notify"
+    assert rows_for(["--notify", "/Users/orch/bin/notify"])[0].startswith("ok  ")
+    old = rows_for(["--notify", "/Users/orch/bin/old"])[0]
+    assert old.startswith("FAIL") and "run `owlcode install`" in old
+    assert rows_for([])[0].startswith("FAIL")
+
+
+# -- owlcode login-start (OWL-220) -----------------------------------------------------------------------------------------
+
+
+def _login(tmp_path: Path, action: str, fake: Fake | None = None, checkout: Path | None = None) -> tuple[int, list[str], Fake, Path]:
+    said: list[str] = []
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text())
+    fake = fake or Fake()
+    home = tmp_path / "home"
+    argv = ["login-start", *([action] if action else []), "--config", str(config), "--checkout", str(checkout or tmp_path / "owlcode")]
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        code = installer.main(argv, run=fake, out=said.append, home=home)
+    return code, said, fake, home
+
+
+LOGIN_PLIST = "Library/LaunchAgents/com.example.owlcode.login.plist"
+LOGIN_SCRIPT = "Library/Application Support/com.example.owlcode/login-start.command"
+
+
+def test_login_start_on_writes_the_owners_launch_agent_and_the_command_file(tmp_path: Path) -> None:
+    code, said, fake, home = _login(tmp_path, "on")
+    assert code == 0
+    assert said == ["ok   login-start: on: each login of owner opens a window that runs owlcode up"]
+    job = plistlib.loads((home / LOGIN_PLIST).read_bytes())
+    assert job == {"Label": "com.example.owlcode.login", "ProgramArguments": ["/usr/bin/open", str(home / LOGIN_SCRIPT)],
+                   "RunAtLoad": True}, "RunAtLoad, and no KeepAlive"
+    script = home / LOGIN_SCRIPT
+    checkout = tmp_path / "owlcode"
+    assert f"cd {checkout} || exit 1" in script.read_text() and f"{checkout}/bin/owlcode up\n" in script.read_text()
+    assert "read _" in script.read_text(), "the window waits for Enter after the last line"
+    assert script.stat().st_mode & 0o777 == 0o755
+    assert not [c for c in fake.calls if c[0] in ("sudo", "launchctl")], "no sudo, and the job is not loaded now"
+
+
+def test_a_second_login_start_on_changes_nothing(tmp_path: Path) -> None:
+    _, _, _, home = _login(tmp_path, "on")
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (home / LOGIN_PLIST, home / LOGIN_SCRIPT)}
+    code, said, _, _ = _login(tmp_path, "on")
+    assert code == 0 and said[0].startswith("ok   login-start: on:")
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in before} == before
+
+
+def test_login_start_off_unloads_the_job_and_removes_both_files(tmp_path: Path) -> None:
+    _, _, _, home = _login(tmp_path, "on")
+    code, said, fake, _ = _login(tmp_path, "off")
+    assert code == 0 and said == ["ok   login-start: off"]
+    assert not (home / LOGIN_PLIST).exists() and not (home / LOGIN_SCRIPT).exists()
+    assert ["launchctl", "bootout", "gui/501/com.example.owlcode.login"] in fake.calls
+    code, said, _, _ = _login(tmp_path, "off")  # already off: the same line
+    assert code == 0 and said == ["ok   login-start: off"]
+
+
+@pytest.mark.parametrize("action", ["", "maybe"])
+def test_login_start_needs_on_or_off(tmp_path: Path, action: str) -> None:
+    code, said, _fake, home = _login(tmp_path, action)
+    assert code == 1 and said == [] and not (home / LOGIN_PLIST).exists()
+
+
+@pytest.mark.parametrize("over", [{"me": "agents"}, {"groups": "staff"}])
+def test_login_start_refuses_the_agents_user_and_a_non_admin(tmp_path: Path, over: dict[str, Any]) -> None:
+    fake = Fake()
+    for name, value in over.items():
+        setattr(fake, name, value)
+    code, said, _, home = _login(tmp_path, "on", fake)
+    assert code == 1 and said == [] and not (home / LOGIN_PLIST).exists()
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_check_prints_the_login_start_line(tmp_path: Path, on: bool) -> None:
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text())
+    home = tmp_path / "home"
+    if on:
+        (home / LOGIN_PLIST).parent.mkdir(parents=True)
+        (home / LOGIN_PLIST).write_bytes(b"")
+    said: list[str] = []
+    code = installer.main(["check", "--config", str(config)], run=CheckFake(), out=said.append, home=home)
+    assert f"ok   login-start: {'on' if on else 'off'}" in said
+    assert code == 0, "a login-start line is never a FAIL"

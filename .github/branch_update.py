@@ -4,12 +4,13 @@ the next approved pull request that conflicts with main is found, and goes back 
 
     python3 .github/branch_update.py query
         the GraphQL query that reads the open pull requests into main (for `gh api graphql -f query=...`)
-    python3 .github/branch_update.py choose PULLS [--skip N ...]
+    python3 .github/branch_update.py choose PULLS [--skip N ...] [--owner LOGIN]
         what to do, from the query's reply in the file PULLS: `update N SHA` (ask GitHub to merge main into pull request N,
         whose head is SHA, which GitHub refuses with a conflict: the workflow then reports it), `update N SHA escalated`
         when it waits for the owner's merge (the same request, and the word says that there is no auto-merge to turn off;
         the refusal takes the same path as any other), `update N SHA lost` for a ready pull request with no check
-        `verdict` (see below: the same, and no label to remove either), `pending N ...` (no pull request to update, but GitHub has
+        `verdict` (see below: the same, and no label to remove either), `update N SHA answered` for a pull request that the owner
+        answered (the label `decide` goes off), `pending N ...` (no pull request to update, but GitHub has
         not computed `mergeable` yet for the pull requests N of the queue: the workflow reads them again after a wait), or
         nothing
     python3 .github/branch_update.py refusal < REPLY
@@ -33,12 +34,15 @@ is CONFLICTING. GitHub computes `mergeable` lazily after main moves, so a read a
 with nothing to update, a queue pull request that reads UNKNOWN makes the choice `pending`, and the workflow reads the pull
 requests again after a wait, up to a fixed number of reads (a run 4 s after a merge once read UNKNOWN as no conflict,
 and the next run came only at the next merge, so a conflict waited with no sign). The oldest auto-merge goes first. After it, an approved pull request
-that waits for the owner's merge (the label `escalated`, no auto-merge, a `verdict` that passed or failed only to wait for the owner's label, since it changes a
+that waits for the owner's merge (the label `merge`, no auto-merge, a `verdict` that passed or failed only to wait for the owner's label, since it changes a
 code owner's file) is checked the same way, the oldest first. Last comes a ready pull request whose head has no check
 `verdict` at all (OWL-160; its gates never ran, so failed checks do not matter): GitHub runs no `pull_request` workflow for a pull request that conflicts with its base, so a
 ready mark that came after a conflict gets no gates and no review, and nothing else sends it back. It is picked in
 the order of its number, when `mergeable` is CONFLICTING; a pull request with the label `decide` waits on the owner and is left
-out. The review watchdog starts this workflow for the case that no merge starts (`review_watchdog.py`). The pick is a request for GitHub's merge of main, which GitHub
+out, unless the owner answered it: `owner-approved` newer than `decide` (OWL-235; GitHub starts no review while it
+conflicts, so the label is never read). It is picked after the owner's merges and before the lost ones, and `decide` comes
+off with the comment, as `merge` does; the comment says that the owner adds `owner-approved` again after the merge of main,
+since the label must be newer than the new head. The review watchdog starts this workflow for the case that no merge starts (`review_watchdog.py`). The pick is a request for GitHub's merge of main, which GitHub
 refuses with a conflict: the workflow reports that refusal. A conflict takes the same path on either kind of pull request
 (the owner's call, 2026-11-23): back to its session. The pick's word `escalated` is what tells the workflow that
 the pull request has no auto-merge, so it removes the label instead. Standard
@@ -72,6 +76,12 @@ QUERY = """query($owner: String!, $name: String!) {
         comments(last: 100) { nodes { body } }
         mergeable
         labels(first: 20) { nodes { name } }
+        timelineItems(last: 50, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
+          nodes {
+            ... on LabeledEvent { __typename createdAt label { name } actor { login } }
+            ... on UnlabeledEvent { __typename createdAt label { name } actor { login } }
+          }
+        }
         autoMergeRequest { enabledAt }
         headRef { name }
         commits(last: 1) {
@@ -166,7 +176,7 @@ def held(run: dict[str, Any]) -> bool:
 
 def approved(pull: dict[str, Any]) -> bool:
     """Whether the newest check `verdict` of the head passed, or failed only to wait for the owner's label (the review approved
-    it: such a head waits in Escalated and a conflict on it goes back to its session). GraphQL hides a private app's name (the reviewer app's check
+    it: such a head waits in Merge and a conflict on it goes back to its session). GraphQL hides a private app's name (the reviewer app's check
     reads `app: null`, measured 2026-10-28), so only GitHub Actions' checks are left out: a workflow job named `verdict`
     would write one, and the ruleset would not count it."""
     return any(name == "verdict" and slug != "github-actions" and (run.get("conclusion") == "SUCCESS" or held(run))
@@ -195,9 +205,26 @@ def labelled(pull: dict[str, Any], name: str) -> bool:
 
 
 def escalated(pull: dict[str, Any]) -> bool:
-    """Whether the pull request carries the label `escalated`: it waits for the owner's merge, so it has no
+    """Whether the pull request carries the label `merge`: it waits for the owner's merge, so it has no
     auto-merge. A conflict on it goes back to its session as on any other pull request."""
-    return labelled(pull, "escalated")
+    return labelled(pull, "merge")
+
+
+def answered(pull: dict[str, Any], owner: str = "") -> bool:
+    """Whether the owner answered a pull request with the label `decide`: it has `owner-approved` too, and the last event of
+    `owner-approved` is a `labeled` that is newer than the last `labeled` of `decide` (GitHub's timeline, as `verdict-rerun`
+    reads the issue events). The newest `owner-approved` event must be the repository `owner`'s (as `verdict.py` `owner_label_stands`); an empty owner gives False.
+    Such a pull request waits for the owner's merge, not for an answer (OWL-235). ISO times
+    of one format compare as text."""
+    if not (labelled(pull, "decide") and labelled(pull, "owner-approved")):
+        return False
+    last: dict[str, tuple[str, str, str]] = {}  # the label's newest event: (time, type, actor)
+    for item in ((pull.get("timelineItems") or {}).get("nodes") or []):
+        name = ((item or {}).get("label") or {}).get("name")
+        if name in ("decide", "owner-approved") and (item.get("createdAt") or "") >= last.get(name, ("", "", ""))[0]:
+            last[name] = (item.get("createdAt") or "", item.get("__typename") or "", str((item.get("actor") or {}).get("login") or ""))
+    mine, theirs = last.get("owner-approved"), last.get("decide")
+    return bool(owner) and mine is not None and mine[1] == "LabeledEvent" and mine[2].casefold() == owner.casefold() and (theirs is None or mine[0] > theirs[0])
 
 
 def unknown(pull: dict[str, Any]) -> bool:
@@ -205,10 +232,11 @@ def unknown(pull: dict[str, Any]) -> bool:
     return pull.get("mergeable") == "UNKNOWN"
 
 
-def choose(reply: dict[str, Any], skip: Collection[int] = ()) -> str:
-    """`update N SHA`, `update N SHA escalated`, `update N SHA lost [auto|escalated]`, `pending N ...` or "" for the query's reply; `skip` holds
+def choose(reply: dict[str, Any], skip: Collection[int] = (), owner: str = "") -> str:
+    """`update N SHA`, `update N SHA escalated`, `update N SHA lost [auto|escalated]`, `update N SHA answered`, `pending N ...` or "" for the query's reply; `skip` holds
     the pull requests this run tried already. No word: auto-merge goes off. `escalated`: the label goes off
     (no auto-merge). `lost`: the pull request has no verdict; then `auto` or `escalated` say what goes off, none says nothing does.
+    `answered`: the owner answered a `decide` with `owner-approved`: the label `decide` goes off, no auto-merge to turn off.
     A lost pull request that has its conflict comment and nothing to turn off is left out: one send-back per head."""
     pulls = [p for p in reply["data"]["repository"]["pullRequests"]["nodes"] if not p.get("isCrossRepository")]  # never a fork's
 
@@ -216,9 +244,13 @@ def choose(reply: dict[str, Any], skip: Collection[int] = ()) -> str:
         return not p["isDraft"] and bool(p.get("headRef")) and checks(p) not in FAILED and approved(p) and p["number"] not in skip
 
     queue = [p for p in pulls if ready(p) and p.get("autoMergeRequest")]
-    # the owner's merges: the label `escalated` (a needs-decision or a round past the third carries `decide`, and has no
+    # the owner's merges: the label `merge` (a needs-decision or a round past the third carries `decide`, and has no
     # successful `verdict`)
     owners = [p for p in pulls if ready(p) and not p.get("autoMergeRequest") and escalated(p)]
+    # the owner's answer to a `decide` (the label `owner-approved`, newer than `decide`): it waits for the owner's merge, so a
+    # conflict sends it back too (OWL-235). GitHub starts no review for it while it conflicts, so the label is never read
+    replied = [p for p in pulls if not p["isDraft"] and bool(p.get("headRef")) and p["number"] not in skip
+               and not p.get("autoMergeRequest") and answered(p, owner)]
     # a ready pull request whose conflict came before its review: GitHub runs no workflow for it, so it has no gates, no
     # review and no check `verdict` (OWL-160). It waits for no merge, so a conflict sends it back too. `decide` waits on the owner
     lost = [p for p in pulls if not p["isDraft"] and bool(p.get("headRef")) and p["number"] not in skip and not has_verdict(p)
@@ -230,11 +262,14 @@ def choose(reply: dict[str, Any], skip: Collection[int] = ()) -> str:
     if mine := [p for p in owners if conflicting(p)]:
         first = min(mine, key=lambda p: p["number"])
         return f"update {first['number']} {first['headRefOid']} escalated"
+    if mine := [p for p in replied if conflicting(p)]:
+        first = min(mine, key=lambda p: p["number"])
+        return f"update {first['number']} {first['headRefOid']} answered"
     if mine := [p for p in lost if conflicting(p)]:
         first = min(mine, key=lambda p: p["number"])
         off = "auto" if first.get("autoMergeRequest") else "escalated" if escalated(first) else ""  # what there is to turn off
         return f"update {first['number']} {first['headRefOid']} lost {off}".rstrip()
-    if waiting := sorted(p["number"] for p in queue + owners + lost if unknown(p)):
+    if waiting := sorted(p["number"] for p in queue + owners + replied + lost if unknown(p)):
         return "pending " + " ".join(map(str, waiting))
     return ""
 
@@ -304,24 +339,31 @@ def conflict(repo: str, pr: str, head: str, kind: Collection[str], env: Mapping[
     words = conflict_words(head)
     # `kind`: the pick's words after the head. A pull request of the queue has none; `lost` has no verdict yet
     lost, auto = "lost" in kind, "auto" in kind or not kind
+    again = (" After the merge of main, the owner removes the label `owner-approved` and adds it again: it must be newer "
+             "than the new head." if "answered" in kind else "")
     note = " Auto-merge is off until the next approve." if auto else ""
     # a lost pull request has no verdict: the rounds count from the earlier reviews, so no round is named
-    after = ("the review runs as the rules of its rounds say" if lost else "the review runs again as round 1")
+    after = ("the review runs as the rules of its rounds say" if lost or "answered" in kind else "the review runs again as round 1")
     comments = gh("api", f"repos/{repo}/issues/{pr}/comments?per_page=100", "--paginate", "--jq", ".[].body")
     if not comments.code and words in comments.out:
         say(f"::notice::PR #{pr}: the conflict on {head} has its comment already")
     else:
         body = (f"{words}{note} An implementer merges main into the branch, resolves the conflict, and marks the pull request "
-                f'ready again: {after} (agents/implementer.md "When a review asks for changes").')
+                f'ready again: {after} (agents/implementer.md "When a review asks for changes").{again}')
         if gh("pr", "comment", pr, "-R", repo, "--body", body).code:
             say(f"::warning::PR #{pr}: the comment on the conflict failed")
             say(f"::notice::PR #{pr}: left as it is, for the next run to write the comment")
             return False
     # a failure from here on only warns: the next pull request still gets its update
-    if "escalated" in kind:
+    if "answered" in kind:
+        # the label `decide` is the owner's wait: the pull request waits on its session now. The label `owner-approved` stays:
+        # the owner adds it again after the merge of main, and it must be newer than the new head
+        if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/decide").code:
+            say(f"::warning::PR #{pr}: the label decide could not be removed: remove it by hand")
+    elif "escalated" in kind:
         # the orchestrator reads the label as a wait on the owner, and the pull request waits on its session now
-        if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/escalated").code:
-            say(f"::warning::PR #{pr}: the label escalated could not be removed: remove it by hand")
+        if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/merge").code:
+            say(f"::warning::PR #{pr}: the label merge could not be removed: remove it by hand")
     elif auto and gh("pr", "merge", pr, "-R", repo, "--disable-auto").code:
         say(f"::warning::PR #{pr}: auto-merge could not be turned off")
     move_to_in_progress(view(repo, pr, "headRefName"), view(repo, pr, "title"), env)
@@ -333,7 +375,7 @@ def update(env: Mapping[str, str]) -> int:
     `mergeable` lazily after main moves (UNKNOWN until then): a pick `pending` reads the pull requests again, WAIT seconds
     apart, READS times at most."""
     repo = env["GITHUB_REPOSITORY"]
-    owner, name = repo.split("/", 1)
+    owner, name = repo.split("/", 1)  # the owner of the repository is the one whose label answers a `decide`
     limit, wait = int(env.get("READS") or 6), float(env.get("WAIT") or 10)
     skip: list[int] = []
     reads = 1
@@ -341,7 +383,7 @@ def update(env: Mapping[str, str]) -> int:
         read = gh("api", "graphql", "-F", f"owner={owner}", "-F", f"name={name}", "-f", f"query={QUERY}")
         if read.code:
             return read.code
-        pick = choose(json.loads(read.out), skip)
+        pick = choose(json.loads(read.out), skip, owner)
         if pick.startswith("pending"):
             waiting = pick.removeprefix("pending ")
             if reads >= limit:
@@ -389,10 +431,12 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) >= 2 and argv[0] == "choose":
         rest = argv[2:]
-        if len(rest) % 2 or any(flag != "--skip" for flag in rest[::2]):
-            print("usage: branch_update.py choose PULLS [--skip N ...]", file=sys.stderr)
+        if len(rest) % 2 or any(flag not in ("--skip", "--owner") for flag in rest[::2]):
+            print("usage: branch_update.py choose PULLS [--skip N ...] [--owner LOGIN]", file=sys.stderr)
             return 2
-        print(choose(json.loads(Path(argv[1]).read_text()), {int(n) for n in rest[1::2]}))
+        owners = [v for f, v in zip(rest[::2], rest[1::2], strict=True) if f == "--owner"]
+        print(choose(json.loads(Path(argv[1]).read_text()), {int(v) for f, v in zip(rest[::2], rest[1::2], strict=True) if f == "--skip"},
+                     owners[-1] if owners else ""))
         return 0
     print(__doc__, file=sys.stderr)
     return 2

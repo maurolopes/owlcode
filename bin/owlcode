@@ -325,6 +325,8 @@ COMMANDS: Mapping[str, tuple[str, str, Callable[[Sequence[str]], list[str]]]] = 
                "the keychain's password)", install_command("unlock")),
     "up": ("up", "after a restart of the Mac, bring the loop back in order: the service's unlock, each project's daemon, the unlock in your "
            "session, then the check; each password is asked on its own line (sudo)", install_command("up")),
+    "login-start": ("login-start on|off", "on: at each login of your account, open a window that runs owlcode up (a LaunchAgent in your "
+                    "home, no sudo); off: remove it", install_command("login-start")),
     "watch": ("watch [--once]", "draw the orchestrator's plan of every team in place, as [service] user, until Ctrl-C; --once prints "
               "it one time (sudo)", watch_command),
     "notify-test": ("notify-test", "send one test line to notify_command, as [service] user (sudo)", notify_test_command),

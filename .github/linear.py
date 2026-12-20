@@ -39,7 +39,7 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
                                                                a new project of the team, the file its content (a feature's
                                                                specification: agents/planner.md); refused when the name is taken
     python3 .github/linear.py escalated KEY                    the issue's stays in the states that wait on the owner
-                                                               ("Decide", "Escalated") as JSON, oldest first: when it
+                                                               ("Decide", "Merge") as JSON, oldest first: when it
                                                                entered and left (ISO 8601; "" when the history does not reach
                                                                the entry) and the state it went to; `verdict.py answered`
                                                                reads which exits were the owner's answers
@@ -63,8 +63,10 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
     python3 .github/linear.py triage-set KEY [--priority urgent|high|medium|low] [--size XS|S|M|L]
                                                                the priority and size of an issue in Triage; refused in any
                                                                other state (the triage: agents/planner.md)
-    python3 .github/linear.py setup TEAM [--dry-run]           the team's states, labels, git automations and triage inbox as
-                                                               agents/README.md "Setting up a product" asks; safe to run again
+    python3 .github/linear.py setup TEAM [--dry-run] [--verbose]
+                                                               the team's states, labels, git automations and triage inbox as
+                                                               agents/README.md "Setting up a product" asks; safe to run again;
+                                                               prints the changes, then `No change: N items` (--verbose lists them)
 
 The API key is in the environment, never a file (AGENTS.md "How to work here": no key in a file on the owner's machine;
 on a runner it is the Actions secret): the variable of the team that the command names, by its TEAM or by its issue
@@ -95,12 +97,12 @@ from typing import Any
 
 ENDPOINT = "https://api.linear.app/graphql"
 TIMEOUT = 30
-ESCALATED = "Escalated"
-# Decide holds an issue with an open choice, Escalated an action of the owner on a pull request (DECISIONS.md "Two states
+MERGE = "Merge"
+# Decide holds an issue with an open choice, Merge an action of the owner on a pull request (DECISIONS.md "Two states
 # wait on the owner"). Both wait on the owner: only the owner moves an issue out of them, but for the decider's answer,
 # a move from Decide to Todo (agents/decider.md).
 DECIDE = "Decide"
-OWNER_STATES = (DECIDE, ESCALATED)
+OWNER_STATES = (DECIDE, MERGE)
 FOLLOW_UP = "follow-up"
 FAST_LANE = "fast-lane"
 # The first line of an issue that an agent files says where it came from (agents/planner.md "The issue"), and a parked
@@ -143,8 +145,10 @@ TEAM_KEYS: dict[str, str] = {}
 # a draft, when it fires there), a review requested, ready to merge, merged. None is no rule: without a rule for an event
 # Linear does nothing, and it refuses a rule for every branch whose state is null (the first run, 2026-10-25); a null
 # state is only for a rule that overrides the default on one branch.
-STATES = ((DECIDE, "unstarted"), ("Todo", "unstarted"), ("In Progress", "started"), ("In Review", "started"), (ESCALATED, "started"),
-          ("Approved", "started"), ("Done", "completed"))
+STATES = ((DECIDE, "unstarted"), ("Todo", "unstarted"), ("In Progress", "started"), ("In Review", "started"), ("Approved", "started"),
+          (MERGE, "started"), ("Done", "completed"))
+# The name that MERGE had before OWL-128: `setup` renames a state of that name in place, so its issues stay in it.
+OLD_MERGE = "Escalated"
 # `needs-judgment` and `intricate` are the difficulty labels: the orchestrator picks a run's model by them. `decided` marks
 # an issue that the decider answered, `overturned` an answer that the owner overturned (agents/decider.md)
 LABELS = ("follow-up", "fast-lane", "hands-off", "restart", "needs-judgment", "intricate", "decided", "overturned")
@@ -191,7 +195,7 @@ SIZES = {"XS": 1, "S": 2, "M": 3, "L": 5}
 # `prioritySortOrder`; no drag checked it yet (a run cannot drag in Linear's app): the owner's check is the issue's
 # "Done when". When the drag sets `sortOrder` instead, this read takes that field.
 AUTOMATIONS: dict[str, str | None] = {"draft": "In Progress", "start": "In Review", "review": None, "mergeable": None, "merge": "Done"}
-COLORS = {DECIDE: "#f2994a", "Todo": "#e2e2e2", "In Progress": "#f2c94c", "In Review": "#bb87fc", ESCALATED: "#eb5757", "Approved": "#4cb782",
+COLORS = {DECIDE: "#f2994a", "Todo": "#e2e2e2", "In Progress": "#f2c94c", "In Review": "#bb87fc", MERGE: "#eb5757", "Approved": "#4cb782",
           "Done": "#5e6ad2", "follow-up": "#5e6ad2", "fast-lane": "#4cb782", "hands-off": "#eb5757", "restart": "#f2994a",
           "needs-judgment": "#d97757", "intricate": "#26b5ce",
           "decided": "#4cb782", "overturned": "#eb5757", AREA: "#4ea7fc",
@@ -670,6 +674,10 @@ class Linear:
         found = ORIGIN_LINE.match(origin)
         if not found:
             raise Failed(f"--from {origin!r} is not `PR #N, round R, HEAD, depth D`")
+        depth = int(origin.rsplit(" ", 1)[1])
+        if depth >= 2:
+            raise Failed(f"a follow-up's review writes no follow-up line (depth {depth}): the finding blocks, is fix_now, "
+                         "or is not written (agents/README.md \"Follow-ups\")")
         count = findings(body)
         if not count:
             raise Failed("the body holds no finding: one checklist line (`- [ ] R1-2 path:line: ...`) each")
@@ -763,7 +771,7 @@ class Linear:
         8601) and `to`, the state it went to. A move from one of them to the other is part of one stay. A stay that has
         not ended is left out, and `entered` is "" when the history (its first 250 entries) does not reach the move into
         it. Linear merges two close moves by one actor into one entry: the owner's answer and the claim after it can show
-        as one move from Decide or Escalated to In Progress, so the exit's state alone does not say who moved the issue
+        as one move from Decide or Merge to In Progress, so the exit's state alone does not say who moved the issue
         (`verdict.py answered` decides)."""
         query = """query History($id: String!) { issue(id: $id) { history(first: 250) { nodes { createdAt
           fromState { name } toState { name } } } } }"""
@@ -905,10 +913,12 @@ class Linear:
         states = self.team(team_key)["states"]
         closed = [str(s["name"]) for s in states if s.get("type") in ("completed", "canceled", "duplicate")]
         canceled = [str(s["name"]) for s in states if s.get("type") == "canceled"]
+        duplicate = [str(s["name"]) for s in states if s.get("type") == "duplicate"]
         issues = [issue for issue in self.issues(team_key, []) if issue["state"] not in closed]
         read = self.trigger_states(team_key, issues, other)
         found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file, read,
-                                                  mise_task_names(root) if root else None, owlcode_command_names(root) if root else None)
+                                                  mise_task_names(root) if root else None, owlcode_command_names(root) if root else None,
+                                                  duplicate)
         return found
 
     def triage_set(self, key: str, priority: str | None, size: str | None) -> None:
@@ -941,14 +951,16 @@ class Linear:
                 "states": sorted(team.get("states", {}).get("nodes", []), key=lambda s: float(s.get("position") or 0)),
                 "automations": [n for n in team.get("gitAutomationStates", {}).get("nodes", []) if not n.get("targetBranch")]}
 
-    def setup_labels(self, key: str, team_id: str, dry: bool) -> list[str]:
+    def setup_labels(self, key: str, team_id: str, dry: bool) -> tuple[list[str], list[str]]:
         """The labels of "The issue states": `follow-up`, `fast-lane`, `hands-off`, `restart`, the difficulty labels
         `needs-judgment` and `intricate`, the decider's `decided` and the owner's `overturned`, and the group Area with one label per area
-        inside it. A label counts when it is the team's or the workspace's; an area's label only inside the group."""
+        inside it. A label counts when it is the team's or the workspace's; an area's label only inside the group.
+        Returns the lines of what changes (or needs the owner) and the lines of what stays."""
         names = [*LABELS, AREA, *AREAS]
         existing = [n for n in self.post(LABELS_QUERY, {"names": names}).get("issueLabels", {}).get("nodes", [])
                     if n.get("team") is None or n["team"].get("key") == key]
         lines: list[str] = []
+        same: list[str] = []
         group: str | None = None
         no_group = False  # the name Area is taken by a label that is not the group: no area label can go in
         for name in names:
@@ -957,7 +969,7 @@ class Linear:
                     and (n.get("parent") or {}).get("name") == parent]
             where = f" (in {AREA})" if parent else ""
             if fits:
-                lines.append(f"label {name}{where}: exists" + (" (the workspace's)" if fits[0].get("team") is None else ""))
+                same.append(f"label {name}{where}: exists" + (" (the workspace's)" if fits[0].get("team") is None else ""))
                 if name == AREA:
                     group = str(fits[0]["id"])
                 continue
@@ -983,18 +995,35 @@ class Linear:
                 raise Failed(f"issueLabelCreate refused for {name}")
             if name == AREA:
                 group = str(made["issueLabel"]["id"])
-        return lines
+        return lines, same
 
-    def setup(self, key: str, dry: bool) -> list[str]:
+    def setup(self, key: str, dry: bool) -> tuple[list[str], list[str]]:
         """Make the team what agents/README.md "Setting up a product" asks for: the states, the labels, the git automations,
         the triage inbox. Each step reads first and changes only what differs, so a second run changes nothing. The lines
-        say what exists and what changes; `dry` sends no mutation."""
+        say what changes (the first list) and what stays (the second); `dry` sends no mutation."""
         team = self.team_setup(key)
         lines: list[str] = []
+        same: list[str] = []
         ids = {str(s["name"]).casefold(): str(s["id"]) for s in team["states"]}
         for name, kind in STATES:
             if name.casefold() in ids:
-                lines.append(f"state {name}: exists")
+                same.append(f"state {name}: exists")
+                continue
+            if name == MERGE and OLD_MERGE.casefold() in ids:
+                # the state that holds the owner's action on a pull request keeps its issues: renamed, and put after Approved
+                old_state = next(s for s in team["states"] if str(s["name"]).casefold() == OLD_MERGE.casefold())
+                approved = next((s for s in team["states"] if s.get("name") == "Approved"), None)
+                position = float(approved["position"]) + 1 if approved and approved.get("position") is not None else old_state.get("position")
+                lines.append(f"state {name}: renamed from {OLD_MERGE}")
+                old_state["name"] = name
+                ids[name.casefold()] = ids.pop(OLD_MERGE.casefold())
+                if dry:
+                    continue
+                mutation = """mutation StateRename($id: String!, $input: WorkflowStateUpdateInput!) { workflowStateUpdate(id: $id, input: $input) {
+                  success } }"""
+                update = {"name": name, "position": position}
+                if not self.post(mutation, {"id": ids[name.casefold()], "input": update}).get("workflowStateUpdate", {}).get("success"):
+                    raise Failed(f"workflowStateUpdate refused for {OLD_MERGE}")
                 continue
             position = max([float(s.get("position") or 0) for s in team["states"] if s.get("type") == kind] or [0.0]) + 1
             lines.append(f"state {name}: new ({kind})")
@@ -1008,13 +1037,15 @@ class Linear:
             if not made.get("success"):
                 raise Failed(f"workflowStateCreate refused for {name}")
             ids[name.casefold()] = str(made["workflowState"]["id"])
-        lines += self.setup_labels(key, team["id"], dry)
+        label_lines, label_same = self.setup_labels(key, team["id"], dry)
+        lines += label_lines
+        same += label_same
         rules = {str(r["event"]): r for r in team["automations"]}
         for event, wanted in AUTOMATIONS.items():
             rule = rules.get(event)
             current = (rule.get("state") or {}).get("name") if rule else None
             if str(current or "").casefold() == (wanted or "").casefold():
-                lines.append(f"automation {event}: {wanted or 'none'} (unchanged)")
+                same.append(f"automation {event}: {wanted or 'none'} (unchanged)")
                 continue
             lines.append(f"automation {event}: {current or 'none'} -> {wanted or 'none'}")
             if dry:
@@ -1031,14 +1062,14 @@ class Linear:
             if not self.post(mutation, {"input": rule_input}).get("gitAutomationStateCreate", {}).get("success"):
                 raise Failed(f"gitAutomationStateCreate refused for {event}")
         if team["triage"]:
-            lines.append("triage: on")
+            same.append("triage: on")
         else:
             lines.append("triage: off -> on")
             if not dry:
                 mutation = "mutation TeamUpdate($id: String!, $input: TeamUpdateInput!) { teamUpdate(id: $id, input: $input) { success } }"
                 if not self.post(mutation, {"id": team["id"], "input": {"triageEnabled": True}}).get("teamUpdate", {}).get("success"):
                     raise Failed("teamUpdate refused for the triage inbox")
-        return lines
+        return lines, same
 
 
 def parser() -> argparse.ArgumentParser:
@@ -1089,7 +1120,7 @@ def parser() -> argparse.ArgumentParser:
     label = sub.add_parser("label", help="add a label to the issue")
     label.add_argument("key")
     label.add_argument("name")
-    sub.add_parser("escalated", help="the issue's stays in Decide or Escalated as JSON").add_argument("key")
+    sub.add_parser("escalated", help="the issue's stays in Decide or Merge as JSON").add_argument("key")
     sub.add_parser("key-from", help="the first issue key in the texts").add_argument("texts", nargs="+")
     listing = sub.add_parser("list", help="the team's issues as JSON, every open one unless --state names states")
     listing.add_argument("team")
@@ -1108,6 +1139,7 @@ def parser() -> argparse.ArgumentParser:
     setup = sub.add_parser("setup", help="the team's states, labels, git automations and triage inbox as the loop needs them")
     setup.add_argument("team")
     setup.add_argument("--dry-run", action="store_true", help="read the team and print the changes; change nothing")
+    setup.add_argument("--verbose", action="store_true", help="also list the items that stay")
     return top
 
 
@@ -1174,8 +1206,15 @@ def run(argv: list[str], post: Post | None = None, environ: Mapping[str, str] | 
             print("set")
         elif args.command == "setup":
             key = args.team.upper()
-            for line in api.setup(key, args.dry_run):
-                print(line)
+            changes, same = api.setup(key, args.dry_run)
+            if changes:
+                print("Will change:" if args.dry_run else "Changed:")
+                for line in changes:
+                    print(line)
+            print(f"No change: {len(same)} items")
+            if args.verbose:
+                for line in same:
+                    print(line)
             if args.dry_run:
                 print("dry run: nothing changed")
             else:

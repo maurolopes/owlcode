@@ -23,7 +23,7 @@ on:
 permissions:
   contents: read
 
-# A run for another label (the Area label at the opening, `escalated`) has a group of its own: it cancels no run of the head. Its
+# A run for another label (the Area label at the opening, `merge`) has a group of its own: it cancels no run of the head. Its
 # jobs run, since a gate job never skips as a whole, and the job `python` copies the last full result of the head. The label `recheck` shares the head's group, so it replaces a run
 # that never left the queue.
 concurrency:

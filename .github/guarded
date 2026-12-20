@@ -3,7 +3,7 @@
 # CODEOWNERS': a pattern and a second word guard a path, a pattern alone takes the guard away again, and the last match
 # wins. `.github/verdict.py guarded` reads this list beside CODEOWNERS, and a file that CODEOWNERS names is the owner's,
 # never guarded. A pull request that changes a guarded file merges on the reviewer's approve only when the verdict's
-# `guards` says `weakens: no` for each such file (agents/reviewer.md "A guarded file"); else its issue waits in Escalated
+# `guards` says `weakens: no` for each such file (agents/reviewer.md "A guarded file"); else its issue waits in Merge
 # for the owner's merge or the label `owner-approved`. AGENTS.md's section "Autonomous runs" and its `## ` headings, and an
 # owner's key of limits.toml, are guarded too: .github/verdict.py holds that (`section_owned`, `limits_owned`).
 # The workflow's prose (agents/README.md, implementer.md, implementer-cases.md, planner.md) and DECISIONS.md check

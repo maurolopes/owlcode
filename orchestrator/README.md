@@ -129,7 +129,7 @@ user as the last step of the move: after each product has its own user, its `pas
 
 **The owner's notice** (OWL-141). The optional top-level key `notify_command` is a command line that the service runs, as its
 own user, with one line of text on its standard input. The loop names no notice service: the command is the owner's own
-script, outside this repository, and it reads its own secret from its own keychain item. Its environment holds `PATH`, `HOME`,
+script, outside this repository, and it reads its own secret from its own keychain item (not for the wait after a restart of the Mac: see below). Its environment holds `PATH`, `HOME`,
 `USER`, `LANG` and `TMPDIR` only: no Linear key, no `GH_TOKEN`. A path in it starts with `/`. The service runs it when:
 
 - an item enters the plan's row `yours` (once for each item and cause: an item that leaves and comes back with the same cause
@@ -143,7 +143,11 @@ script, outside this repository, and it reads its own secret from its own keycha
   day (a start after 09:00 sends no late line for that day), with WHY the text of its `--why`. `install.py` writes the
   config's `notify_command` into the service's arguments as `--notify`, because `service.py` runs on the Command Line Tools'
   Python 3.9 and reads no config: `owlcode install` after a change of the key. The same limit of 10 s, the same environment,
-  and a failed command is one log line. When the check passes, the next line comes from the orchestrator and the service
+  and a failed command is one log line. The service's keychain is locked during this wait, so a command that reads its secret
+  from the keychain cannot run then. A command for this wait keeps its secret in a file that only the service's user can read
+  (mode 600), or in no secret at all. The file holds only the notice service's token (DECISIONS.md "The wait's notify command
+  may keep its token in a file"). `owlcode check` compares the plist's `--notify` with the key, and `owlcode restart` keeps
+  the plist: after an edit of the key, run `owlcode install`. When the check passes, the next line comes from the orchestrator and the service
   sends none.
 
 ```
@@ -372,6 +376,8 @@ that is done already prints one `ok` line and asks nothing: each probe reads the
 A step that fails stops the command with its own line, and the next `owlcode up` starts at the step that is not done.
 Before the first step the service runs no round and writes no halt: each minute its log gets a `waiting:` line that names
 `owlcode up`, and `owlcode check` shows it (measured 2026-12-10, OWL-183).
+
+**The login's window** (`owlcode login-start on`, OWL-220; the owner's call, 2026-12-20). The command runs in the owner's account with no sudo. It writes `~/Library/LaunchAgents/LABEL.login.plist` (`RunAtLoad`, no `KeepAlive`) and `~/Library/Application Support/LABEL/login-start.command`. At each login launchd runs `open` on that file, and Terminal, the default app for `.command`, runs `owlcode up` from the owner's checkout in a window: the owner's own session types the passwords and touches the sensor. The window waits for Enter after the last line. `on` does not load the job, so no window opens at once, and a second `on` changes nothing. `owlcode login-start off` unloads the job and removes both files. `owlcode check` prints one line, `ok   login-start: on` or `ok   login-start: off`, never a FAIL. A start with no person at the boot is not taken: it needs the keychain passwords where root reads them, and FileVault stops a cold start at its unlock screen anyway.
 
 1. The service's session: `owlcode unlock` (`launchctl asuser UID`, then `security unlock-keychain`). It is skipped when the
    lock probe, run in that session, finds the keychain unlocked.

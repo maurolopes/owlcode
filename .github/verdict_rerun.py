@@ -13,23 +13,23 @@ the reviewer approved gives the check `verdict` back, with no new review and no 
         the event's `workflow_run.created_at` when the step has none), and appends `pr=N` there when it wrote the check (`pr=`
         when it did not). Exit 0; gh's code when a read or the write of the check fails
     python3 .github/verdict_rerun.py merge
-        the step "Auto-merge, or Escalated for a code owner's file; the issue back to Approved": auto-merge on (or the owner's
-        files, and the guarded files whose guard check did not pass, wait in Escalated), and the issue to Approved. It
+        the step "Auto-merge, or Merge for a code owner's file; the issue back to Approved": auto-merge on (or the owner's
+        files, and the guarded files whose guard check did not pass, wait in Merge), and the issue to Approved. It
         reads GITHUB_REPOSITORY, GH_TOKEN (the implementer app's), PR, HEAD, BRANCH, REVIEWER (the reviewer app's login:
         its last verdict gives the guard check; with none, each guarded change waits), LINEAR_API_KEY, OWNER, RUN_CREATED (the creation of the gates run), TRIES (5) and WAIT (seconds
         between two tries, 10), and calls `gh`, verdict.py and linear.py. Exit 0; 1 when GitHub refused auto-merge on every
-        try or for a reason that a new try cannot fix (the label `escalated` and the issue in Escalated, as `report` does)
+        try or for a reason that a new try cannot fix (the label `merge` and the issue in Merge, as `report` does)
 
 The decision is main's verdict.py `rerun`: same head, the reviewer's last verdict an approve, the last comment that starts
-the rounds again the implementer app's FAILED_GATES, the gates' conclusion success. The issue waits in Escalated with the
-label `escalated` (implementer.md): the rerun is the owner's answer, so `merge` takes the label off and moves the issue to
+the rounds again the implementer app's FAILED_GATES, the gates' conclusion success. The issue waits in Merge with the
+label `merge` (implementer.md): the rerun is the owner's answer, so `merge` takes the label off and moves the issue to
 Approved. Main's code only: the workflow runs this script from main's checkout, since its steps hold the tokens that write a
 check and turn on auto-merge. A code owner's file, and a guarded file whose guard check in the approve did not pass
 (main's verdict.py `merges`, the decision of `report` too), get no auto-merge here, unless the owner's label `owner-approved`
 stands (as in `report`): GitHub's issue events show that the label's last event is `labeled` by the repository
 owner, and newer than the first gates run of this head (a label older than that was put on an older head). A review's or a
 comment's text proves nothing: the reviewer app posts the model's words. Else the check `verdict` is not passed,
-the issue goes to Escalated and the owner merges, or labels the head `owner-approved`, which alone merges it. Only a rerun (attempt 2 or later) can pass on a head whose gates failed, so a first run starts no job
+the issue goes to Merge and the owner merges, or labels the head `owner-approved`, which alone merges it. Only a rerun (attempt 2 or later) can pass on a head whose gates failed, so a first run starts no job
 (the workflow's `if`).
 
 A write that the issue's record needs (a comment, a move, the label) warns (`::warning::`) and goes on, as the shell did.
@@ -212,13 +212,13 @@ class Issue:
 
 
 def label_escalated(repo: str, pr: str) -> None:
-    if gh("api", "-X", "POST", f"repos/{repo}/issues/{pr}/labels", "-f", "labels[]=escalated").returncode:
-        say("::warning::the label escalated could not be added: add it by hand")
+    if gh("api", "-X", "POST", f"repos/{repo}/issues/{pr}/labels", "-f", "labels[]=merge").returncode:
+        say("::warning::the label merge could not be added: add it by hand")
 
 
 def owners_wait(env: Mapping[str, str], issue: Issue, owned: list[str], waits: str = "") -> int:
     """A pull request that changes a code owner's file, or a guarded file whose guard check did not pass (`waits`, verdict.py
-    `merges`' text), gets no auto-merge: the label escalated, one comment, and the issue in Escalated. Auto-merge goes off
+    `merges`' text), gets no auto-merge: the label merge, one comment, and the issue in Merge. Auto-merge goes off
     first, when it is on."""
     repo, pr, head = env["GITHUB_REPOSITORY"], env["PR"], env["HEAD"]
     if issue.state() == "MERGED":
@@ -238,7 +238,7 @@ def owners_wait(env: Mapping[str, str], issue: Issue, owned: list[str], waits: s
                 f"label, or merges it on GitHub. Files:\n{files}" + (f"\n\n{guards}" if guards else ""))
     else:
         text = f"{start} {guards} The owner adds the label owner-approved, or merges it."
-    issue.say(text, "Escalated")
+    issue.say(text, "Merge")
     return 0
 
 
@@ -256,14 +256,14 @@ def workflow_file_waits(env: Mapping[str, str], files: list[dict[str, object]]) 
               "Ready to merge. It changes a workflow file, which the app cannot merge: the owner merges it on GitHub.")
     if note.returncode:
         raise SystemExit(fail(note))
-    gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/escalated")
+    gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/merge")
     return True
 
 
 def turn_on_auto_merge(env: Mapping[str, str], issue: Issue, files: list[dict[str, object]], tries: int, wait: float) -> int:
     """Up to `tries` tries: "Base branch was modified", "is in clean (unstable, has_hooks) status" and a 5xx answer try again,
     after a read of the pull request: auto-merge on, or a merge, ends the job with success (a 5xx answer can come after GitHub
-    did the work). Any other refusal, and the last failed try: the label escalated and the issue to Escalated with GitHub's
+    did the work). Any other refusal, and the last failed try: the label merge and the issue to Merge with GitHub's
     last answer, and the job fails (OWL-109, as `report` does after OWL-104). The workflow-file test runs before each try."""
     repo, pr, head = env["GITHUB_REPOSITORY"], env["PR"], env["HEAD"]
     attempt = 1
@@ -296,12 +296,12 @@ def turn_on_auto_merge(env: Mapping[str, str], issue: Issue, files: list[dict[st
                   "merge the pull request at once, and the retries did not merge it; a 5xx status is GitHub's own failure; any "
                   "other answer is not tried again). Without auto-merge, nothing updates or merges "
                   f"the pull request. Run the failed job of verdict-rerun again (run {env.get('GITHUB_RUN_ID') or '?'}), "
-                  "turn on auto-merge on GitHub, or merge the pull request on GitHub: the issue then goes to Done.", "Escalated")
+                  "turn on auto-merge on GitHub, or merge the pull request on GitHub: the issue then goes to Done.", "Merge")
         return 1
 
 
 def merge(env: Mapping[str, str]) -> int:
-    """Auto-merge, or Escalated for a code owner's file; the issue back to Approved."""
+    """Auto-merge, or Merge for a code owner's file; the issue back to Approved."""
     repo, pr, head = env["GITHUB_REPOSITORY"], env["PR"], env["HEAD"]
     if not env.get("GH_TOKEN"):
         say("::warning::no implementer app token: turn on auto-merge by hand")
@@ -328,8 +328,8 @@ def merge(env: Mapping[str, str]) -> int:
     code = turn_on_auto_merge(env, issue, files, tries, wait)
     if code:
         return code
-    # auto-merge is on (or the pull request merged): the owner's rerun answered the wait, so the label escalated goes off
-    gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/escalated")
+    # auto-merge is on (or the pull request merged): the owner's rerun answered the wait, so the label merge goes off
+    gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/merge")
     return 0
 
 

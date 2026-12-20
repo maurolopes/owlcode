@@ -31,6 +31,7 @@ def test_each_command_maps_to_its_script_and_arguments(tmp_path: Path, monkeypat
     assert argv(["install", "--config", "x.toml"]) == [*PY, INSTALL, "--", "--config", "x.toml"]
     for name in ("check", "restart", "pause", "resume", "unlock", "up"):
         assert argv([name]) == [*PY, INSTALL, "--", name]
+    assert argv(["login-start", "on"]) == [*PY, INSTALL, "--", "login-start", "on"]
     assert argv(["set", "max_runs=2", "dry_run=false"]) == [*PY, INSTALL, "--", "set", "max_runs=2", "dry_run=false"]
     assert argv(["profile"]) == [*PY, INSTALL, "--", "profile"]
     assert argv(["profile", "pi-ollama"]) == [*PY, INSTALL, "--", "profile", "pi-ollama"]
