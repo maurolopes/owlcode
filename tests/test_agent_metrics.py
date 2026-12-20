@@ -173,9 +173,10 @@ def test_a_run_with_no_edit_prints_the_whole_run(tmp_path):
     rows += read("b", 3000, "r2", str(tmp_path / "bad name.md"), "b" * 20)
     rows += read("c", 2000, "r3", "/elsewhere/c.md", "c" * 30)
     rows += read("d", 2500, "r4", str(tmp_path / "../../home/u/x.md"), "d" * 40)
+    rows += [call("e", 500, ("b1", "Bash", dict(command="cat a"))), result("b1", "s" * 7)]
     reads, tokens, edited, shell = REPORT["claude_reads"](rows, PROMPT, [tmp_path])
     assert REPORT["read_lines"](reads, tokens, edited, shell) == [
-        "Read in the whole run (no file edit): 100 bytes in 4 files (read tool), 0 bytes of shell output, 3,000 input tokens at the largest call",
+        "Read in the whole run (no file edit): 100 bytes in 4 files (read tool), 7 bytes of shell output, 3,000 input tokens at the largest call",
         "Largest reads: a.md 10",
     ], "a path that fails NAME, or is outside the roots (also through `..`), is counted but not printed"
 

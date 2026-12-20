@@ -270,7 +270,7 @@ def main():
             file.writelines(f"{json.dumps(row)}\n" for row in added)
         rows.extend(added)
     lines = list(summary(rows)) or ["Speed: unavailable (no call records)"]
-    if reads and (reads[0] or reads[1] is not None or reads[2] or reads[3]):
+    if reads and (reads[0] or reads[1] is not None or reads[2]):
         lines += read_lines(*reads)
     elif calls := [row for row in rows if row.get("role") == "run"]:
         lines += read_lines(None, max(values(calls, "input"), default=None), False)
