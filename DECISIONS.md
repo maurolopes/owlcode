@@ -129,7 +129,7 @@ say so and ask the owner first.
     pull request that waits for the owner's merge (a code owner's file) is checked for a conflict too, after the
     auto-merge ones, and a conflict on it takes the same path: the comment, its label of the owner's action off and the issue to
     In Progress, so the orchestrator wakes the session that opened the pull request (the owner's call, 2026-11-23). The
-    owner only merges. A real commit after an approve gets a new review, whose verdict moves the issue out of Owner action (Merge before OWL-238)
+    owner only merges. A real commit after an approve gets a new review, whose verdict moves the issue out of Owner action
     (the owner's call, 2026-10-28): the approve no longer covers the code the owner would merge. That move answers
     nothing, so it starts no count: only the owner's answer does (a move from Decide or Owner action to Todo, Backlog,
     Approved or Canceled; the decider's move from Decide to Todo counts as one: the entry "The decider answers an open
@@ -154,7 +154,7 @@ say so and ask the owner first.
   - **GitHub merges on the verdict** (2026-10-25, the owner's call: an approved pull request waited for the owner's
     click, and Linear is where the owner sees what waits). An approve turns on GitHub's auto-merge, and GitHub merges
     when the ruleset lets the pull request through. A pull request that changes a code owner's file gets no auto-merge
-    on the reviewer app's approve: the owner merges it, and its issue goes to Owner action (Merge before OWL-238), a state that waits on the
+    on the reviewer app's approve: the owner merges it, and its issue goes to Owner action, a state that waits on the
     owner (the other is Decide: the entry below), whose notifications come from Linear. The ruleset's code owner review did not hold it (three pull requests
     merged on the reviewer app's approve alone, the owner their author, 2026-10-26). The owner's label
     `owner-approved` is also the owner's merge (2026-11-05, the owner's call): on its head, auto-merge goes on for a
@@ -168,7 +168,7 @@ say so and ask the owner first.
     `--code-owners`); CODEOWNERS stays, since the loop reads it to find a code owner's file.
     The merge is GitHub's, under the ruleset, or the owner's; no agent merges. The state was named Needs decision until
     the same day; "Blocked" was rejected, since it reads as blocked by another task.
-- **Two states wait on the owner: Decide holds an issue with an open choice, Merge holds a pull request that waits for
+- **Two states wait on the owner: Decide holds an issue with an open choice, Owner action holds a pull request that waits for
   the owner's action** (2026-11-24). The rule takes effect in this repository in three steps, since one pull request
   was too large (the owner's comment on OWL-1, 2026-12-06: split over about 400 lines). OWL-1 brings Decide and the
   label `decide` for started work: a run's question, a `needs-decision` verdict and a round past the last go there.
