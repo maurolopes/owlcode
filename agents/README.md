@@ -471,8 +471,10 @@ These rules bound them at both ends.
   priority rises to the highest of its reviews. D is 1 when the pull request's issue does not carry `follow-up`; else it
   is that issue's depth plus 1. An issue's depth is the highest D of its `From:` lines, and a line that names no depth
   counts as depth 1. An issue that a run started takes no more findings: it counts as started from its first run line
-  (`Run: ...`, which the orchestrator writes when it starts the session), not from its move to In Progress. So follow-ups collect while the queue is busy,
-  and they run at once when it is idle, with no timer. The owner accepts it (Todo), splits it, merges it into a
+  (`Run: ...`, which the orchestrator writes when it starts the session), not from its move to In Progress. So a fast-lane follow-up collects until the
+  orchestrator starts it: when it holds `follow_up_hold_findings` findings (4) or is `follow_up_hold_hours` old (24, from its
+  creation; the owner's call, 2026-12-20, OWL-223). No hold for priority Urgent or High, for an issue without `fast-lane`, or
+  for one with a run line. The owner accepts it (Todo), splits it, merges it into a
   duplicate, or cancels it. The implementer that takes it fixes the whole list in one pull request and says in a
   comment which lines it left and why.
 - **Every finding is acted on, or it is not written.** A finding is blocking, `fix_now` (round 1), or a line of the
@@ -794,7 +796,7 @@ head only as text, with main's scripts run in isolated mode ("The review reads m
 
 One rule for the orchestrator and for the owner's own start. An issue can start when it is in Todo, carries no
 `hands-off` label, has no blocker that is still open, and is not size L (an L issue is more than one pull request: the
-planner splits it first). A fast-lane issue in Todo starts like any other. A follow-up (its `From: PR #N` lines at the
+planner splits it first). A fast-lane issue in Todo starts like any other, except a collecting follow-up (`follow-up` and `fast-lane`, priority Medium or Low, no run line yet), which the orchestrator holds until it has `follow_up_hold_findings` findings or is `follow_up_hold_hours` old ("Follow-ups"; the owner starts it at once by hand). A follow-up (its `From: PR #N` lines at the
 top, one for each review it collects: "Follow-ups") starts only when none of those pull requests is open: the reviewer
 files it with the approve, before the merge, and main has the change only after it (a follow-up started twice on a main without the change, and then waited for
 the owner; of 21 fast-lane follow-ups, 8 had a pull request that merged 15 minutes or more after the filing). A

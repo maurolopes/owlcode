@@ -31,7 +31,8 @@ within `max_runs` (a slot stands for a session that works, OWL-134: see "The slo
 tables and each later one from a `[[product]]` table with its team, repo and `run_cwd`; `--check`, `--watch` and
 the state file show each team apart, the queue issue holds all; each started session gets `PYTEST_XDIST_AUTO_NUM_WORKERS`, the
 CPU count of its session endpoint's machine (`cpus`, below) divided by `max_runs` and at least 2, so `pytest -n auto` of the runs together does not overload that machine (the share is a floor: the plugin `.workflow/pytest_workers.py` raises a run's count while the load average shows idle CPUs, see `cpus` below), and its run line says `pytest workers N`), none related to an issue that runs and one per Area while
-`distinct_areas` is on, a follow-up only when its pull request is no longer open, each on the model and
+`distinct_areas` is on, a follow-up only when its pull request is no longer open, and a fast-lane collecting follow-up only when it holds
+`follow_up_hold_findings` findings or is `follow_up_hold_hours` old (`hold_until`; 0 in both keys turns the hold off; OWL-223), each on the model and
 effort level that the issue's difficulty labels map to (the cells of the inference profile in force, `inference_profile`
 and `[profiles.NAME]`; each profile names its harness, whose `[harnesses.NAME]` table holds the prompt
 that starts the skill and the words of a stopped turn), and writes its run line on the issue. A cell may name
