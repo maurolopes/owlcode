@@ -81,7 +81,7 @@ non-blocking: it is `fix_now` (below) or a line of the follow-up issue ("Follow-
 request past round 1. A finding that is none of these (blocking, `fix_now`, a follow-up line) is not written: write
 only what someone acts on. Before you drop one, check it against the floor: "a rule a document should hold and does
 not" passes it, so a wrong sentence in a document is a follow-up line, not wording. On a follow-up's pull request
-(the issue carries `follow-up`) a non-blocking finding that is not `fix_now` is not written: the depth rule ("Follow-ups"). A non-blocking finding the implementer left alone in the fix round is not a new finding.
+(the issue carries `follow-up`) a non-blocking finding that is not `fix_now` is not written: the depth rule ("Follow-ups"; a finding that needs the owner's choice keeps its own issue in Decide). A non-blocking finding the implementer left alone in the fix round is not a new finding.
 
 In round 1 only, mark a non-blocking finding `fix_now: true` when all of these are true: its fix is XS (a few lines,
 its test included), it stays in files that the pull request already changes, and it needs no choice that the issue did

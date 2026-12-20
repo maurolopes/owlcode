@@ -293,7 +293,7 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 | Triage | Backlog | The owner | The owner parks the issue: it waits for a condition or for an open blocker |
 | Backlog | Todo | The owner | The condition holds, or the last blocker closed |
 | Todo | In Progress | The implementer | At its start, before the first change: the move claims the issue, so no second run takes it (Linear's "Draft PR" automation moves it too, later). Before the move, the orchestrator's run line with its start token holds the issue for 10 minutes against every other starter ("Until then the claims have windows") |
-| In Progress | Todo | The implementer | It found a task that must come first (the issue is now blocked by it; not for a change of the loop's files, which goes to Backlog: "Setting up a product"), or its base is on another issue's open pull request (the run linked the issue as blocked by that issue: implementer-cases.md "A task that must come first"), or it is a draft stack whose blocker went to Decide, Escalated or Canceled (implementer-cases.md "A draft stack"), or the issue is harder than its difficulty labels say and it added the missing label before its first push (implementer-cases.md "Harder than its labels") |
+| In Progress | Todo | The implementer | It found a task that must come first (the issue is now blocked by it; not for a change of the loop's files, which goes to Backlog: "Setting up a product"), or its base is on another issue's open pull request (the run linked the issue as blocked by that issue: implementer-cases.md "A task that must come first"), or it is a draft stack whose blocker went to Decide, Escalated, Canceled or Duplicate (implementer-cases.md "A draft stack"), or the issue is harder than its difficulty labels say and it added the missing label before its first push (implementer-cases.md "Harder than its labels") |
 | In Progress | Backlog | The implementer | A flake issue whose test the hunt cannot make fail again: the trigger line and one comment on what it tried ("A flake that did not repeat"); or a product's issue that needs a change of the loop's files first, with the trigger line of "Setting up a product" |
 | In Progress | In Review | Linear, on the ready mark | The pull request is marked ready for review: always the implementer's last step before the review, after every fix is pushed (Linear's "PR opened" automation; the implementer moves it itself when that did not fire) |
 | In Review | In Progress | The reviewer | The verdict is `request-changes` |
@@ -814,11 +814,11 @@ latest verdict asks for changes or a required check failed, or the branch update
 in Approved with its pull request open, can start before that blocker merges. Its branch starts from the blocker's branch
 (`mise run start NAME --from BLOCKER-BRANCH`), and it opens no pull request until the blocker merges: its gates and its
 review then read only its own change against main (implementer-cases.md "A draft stack"). The blocked-by link stays. A blocker
-in Decide, Escalated or Canceled stops the stack, and the stacked issue goes back to Todo with a comment; a blocker in In Progress
+in Decide, Escalated, Canceled or Duplicate stops the stack, and the stacked issue goes back to Todo with a comment; a blocker in In Progress
 for its fix round does not, and the stack merges the blocker's branch after it. A draft stack is marked by its newest
 comment that starts with `Draft stack`, when that comment is the claim `Draft stack on KEY` (the comment `Draft stack ended
 on KEY`, written when the stack goes back to Todo, clears the mark), with its branch on origin and no pull request: such an
-issue in In Progress resumes when its blocker is Done, when its blocker is in Decide, Escalated or Canceled (it then goes back to
+issue in In Progress resumes when its blocker is Done, when its blocker is in Decide, Escalated, Canceled or Duplicate (it then goes back to
 Todo), or when its blocker's branch has commits that the stacked branch does not have.
 
 The list for the owner is one table, a row for each issue that can start, sorted by priority (Urgent first, no priority

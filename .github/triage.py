@@ -234,13 +234,14 @@ def draft_stack_base(issue: Mapping[str, Any]) -> str | None:
 
 
 def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any]], now: datetime,
-                     closed: Collection[str] = (), canceled: Collection[str] = ()) -> list[Case]:
+                     closed: Collection[str] = (), canceled: Collection[str] = (),
+                     duplicate: Collection[str] = ()) -> list[Case]:
     """An issue in In Progress with no open pull request (the key in a branch name), or whose pull request had no push in
     24 hours. A draft stack has no pull request on purpose: it is not listed, unless the issue that its newest "Draft stack
     on KEY" comment names is closed and that comment is older than 24 hours: then its run must open its own pull request.
     KEY is closed when the issue's `blocked_by` holds it in a state of `closed`, else when it is not among `issues` (the
     open ones of the team: a base in another team that is no blocker reads as closed, so link the blocker). A base that
-    `blocked_by` holds in a state of `canceled` gets its own reason: the branch holds the base's commits, so the run
+    `blocked_by` holds in a state of `canceled` or `duplicate` (the team's states of type `duplicate`) gets its own reason: the branch holds the base's commits, so the run
     ends the stack and goes back to Todo, and the next run starts a new branch from main ("A draft stack" step 5)."""
     issues = list(issues)
     open_keys = {str(i["identifier"]).upper() for i in issues}
@@ -256,8 +257,8 @@ def in_progress_idle(issues: Iterable[Mapping[str, Any]], pulls: Sequence[Mappin
                 linked = {str(b["key"]).upper(): b.get("state") for b in issue.get("blocked_by", [])}
                 gone = linked[base] in closed if base in linked else base not in open_keys
                 if base and gone and made is not None and now - made > STALE_PUSH:
-                    if linked.get(base) in canceled:
-                        reason = (f"draft stack on {base}, which was canceled: write `Draft stack ended on {base}` (the branch "
+                    if linked.get(base) in canceled or linked.get(base) in duplicate:
+                        reason = (f"draft stack on {base}, which was {'canceled' if linked[base] in canceled else 'closed as a duplicate'}: write `Draft stack ended on {base}` (the branch "
                                   "holds its commits), go back to Todo and stop: the next run starts a new branch from main")
                     else:
                         reason = f"draft stack on {base}, which is closed: open the pull request"
@@ -484,15 +485,17 @@ def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any
            closed: Collection[str], now: datetime, canceled: Collection[str] = (),
            loop_file: Callable[[str], bool] | None = None,
            trigger_states: Mapping[str, str] | None = None, mise_tasks: Collection[str] | None = None,
-           owlcode_commands: Collection[str] | None = None) -> dict[str, Any]:
+           owlcode_commands: Collection[str] | None = None,
+           duplicate: Collection[str] = ()) -> dict[str, Any]:
     """Every issue in Triage in full, and the cases of each check (an empty list when it found none), with what was read.
     `loop_file` tells a file of the loop in a product (`wrong_team`). `trigger_states` is the state of each issue that a
     Backlog trigger names and that is not open (`backlog_due`). `mise_tasks` and `owlcode_commands` are the repository's
-    task names and `owlcode` commands (`hands_off_stale`); None: not known."""
+    task names and `owlcode` commands (`hands_off_stale`); None: not known. `duplicate` is the team's states of type
+    `duplicate`: a draft stack on a base in one of them gets the canceled reason (`in_progress_idle`)."""
     found: dict[str, list[Case]] = {
         "triage_unset": triage_unset(issues),
         "area_count": area_count(issues, areas),
-        "in_progress_idle": in_progress_idle(issues, pulls, now, closed, canceled),
+        "in_progress_idle": in_progress_idle(issues, pulls, now, closed, canceled, duplicate),
         "backlog_unblocked": backlog_unblocked(issues, closed, canceled),
         "backlog_untriggered": backlog_untriggered(issues),
         "backlog_due": backlog_due(issues, {**{str(i["identifier"]): str(i["state"]) for i in issues}, **(trigger_states or {})},

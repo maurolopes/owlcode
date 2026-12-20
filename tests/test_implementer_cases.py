@@ -15,6 +15,8 @@ LIMIT = 20_000  # the common path stays under 20 kB (OWL-138 "Done when")
 
 # The old brief's sentences that the move changed on purpose, each with the reason.
 REWRITTEN = {
+    "When the blocker is Canceled, do the same, and the comment also says that your branch holds the blocker's commits: the next run starts a new branch from main (`abc-12-short-name-2`) and copies over only your own commits.":
+        'OWL-219: a blocker in Duplicate ends a draft stack like a canceled one',
     'Its pull request\'s latest verdict asks for changes, or a required check failed, or the branch update found a conflict with main (the workflow `branch-update`\'s comment on the pull request), and the pull request is still ready for review: go to "When a review asks for changes".':
         'OWL-156: the resume does steps 3 and 4 first, after the claim at step 2',
     "(Whoever starts the run checks the blockers: the orchestrator, or the owner's own start.)":

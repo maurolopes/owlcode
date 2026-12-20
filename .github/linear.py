@@ -909,10 +909,12 @@ class Linear:
         states = self.team(team_key)["states"]
         closed = [str(s["name"]) for s in states if s.get("type") in ("completed", "canceled", "duplicate")]
         canceled = [str(s["name"]) for s in states if s.get("type") == "canceled"]
+        duplicate = [str(s["name"]) for s in states if s.get("type") == "duplicate"]
         issues = [issue for issue in self.issues(team_key, []) if issue["state"] not in closed]
         read = self.trigger_states(team_key, issues, other)
         found: dict[str, Any] = triage.report(issues, pulls, set(AREAS), closed, datetime.now(UTC), canceled, loop_file, read,
-                                                  mise_task_names(root) if root else None, owlcode_command_names(root) if root else None)
+                                                  mise_task_names(root) if root else None, owlcode_command_names(root) if root else None,
+                                                  duplicate)
         return found
 
     def triage_set(self, key: str, priority: str | None, size: str | None) -> None:
