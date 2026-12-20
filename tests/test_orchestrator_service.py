@@ -16,6 +16,7 @@ import sys
 import tomllib
 import time
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -2491,7 +2492,7 @@ def test_a_key_check_runs_under_sudo_n_with_the_wrapper_and_the_folder_test_and_
     run = _raw_calls(CheckFake(users={"acme-abc": "/Users/acme-abc", "acme-def": "/Users/acme-def"}))
     installer.main(["check", "--config", str(two_users(tmp_path).config)], run=run, out=lambda _: None)
     seen: list[list[str]] = run.seen  # type: ignore[attr-defined]
-    sudo_as = [c for c in seen if c[:2] == ["sudo", "-n"]]
+    sudo_as = [c for c in seen if c[:2] == ["sudo", "-n"] and c != ["sudo", "-n", "-v"]]
     assert sudo_as and all(c[2] == "-u" for c in sudo_as)
     wrapper = ["/usr/bin/python3", "-I", "-c", installer.NO_TERMINAL]
     finds = [c for c in sudo_as if any("find-generic-password" in w for w in c)]
@@ -2504,7 +2505,7 @@ def test_a_key_check_runs_under_sudo_n_with_the_wrapper_and_the_folder_test_and_
 
 class NeedsPassword(CheckFake):
     def __call__(self, cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
-        if list(cmd)[:2] == ["sudo", "-n"] and list(cmd)[3] == "acme-abc":
+        if list(cmd)[:2] == ["sudo", "-n"] and list(cmd)[2:4] != ["-v"] and list(cmd)[3] == "acme-abc":
             return subprocess.CompletedProcess(cmd, 1, "", "sudo: a password is required\n")
         return super().__call__(cmd, **kw)
 
@@ -2604,7 +2605,7 @@ def test_the_probe_of_restart_set_and_profile_gets_the_credential_first(tmp_path
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     installer.require_unlocked(svc(tmp_path), run)
-    assert next(c for c in seen if c[0] == "sudo") == ["sudo", "-v"], "the credential comes before any other sudo call"
+    assert next(c for c in seen if c[0] == "sudo") == ["sudo", "-n", "-v"], "the credential check comes before any other sudo call"
 
 
 def test_a_failed_sudo_v_stops_the_command_with_one_line(tmp_path: Path) -> None:
@@ -2802,3 +2803,216 @@ def test_up_refuses_the_agents_user_and_a_non_admin_before_any_sudo(tmp_path: Pa
 def test_up_names_the_user_that_does_not_exist(tmp_path: Path) -> None:
     code, _, err = UpFake(users={"acme-abc": "/Users/acme-abc"}).up(tmp_path)
     assert code == 1 and "no user acme-def" in err
+
+
+TOUCH_ID = "auth       sufficient     pam_tid.so\n"
+
+
+@pytest.fixture(autouse=True)
+def no_real_sudo_local(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """No test reads the Mac's own /etc/pam.d/sudo_local (OWL-212)."""
+    monkeypatch.setattr(installer, "SUDO_LOCAL", tmp_path / "no-sudo_local")
+
+
+def _prime(tmp_path: Path, text: str | None, cached: bool) -> tuple[list[str], list[list[str]]]:
+    said: list[str] = []
+    seen: list[list[str]] = []
+    local = tmp_path / "sudo_local"
+    if text is not None:
+        local.write_text(text)
+
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(list(cmd))
+        failed = list(cmd) == ["sudo", "-n", "-v"] and not cached
+        return subprocess.CompletedProcess(cmd, 1 if failed else 0, "", "")
+
+    installer.prime_sudo(run, said.append, local)
+    return said, seen
+
+
+def test_a_cached_sudo_credential_asks_and_prints_nothing(tmp_path: Path) -> None:
+    said, seen = _prime(tmp_path, TOUCH_ID, cached=True)
+    assert said == [] and seen == [["sudo", "-n", "-v"]]
+
+
+def test_an_active_pam_tid_line_prints_its_line_before_sudo_v(tmp_path: Path) -> None:
+    said, seen = _prime(tmp_path, TOUCH_ID, cached=False)
+    assert said == [installer.TOUCH_ID_LINE] and seen == [["sudo", "-n", "-v"], ["sudo", "-v"]]
+    assert installer.TOUCH_ID_LINE == ("sudo: Touch ID is on for sudo (/etc/pam.d/sudo_local): touch the sensor, or click "
+                                       "Cancel in its dialog on the Mac's screen to type your password here")
+
+
+@pytest.mark.parametrize("text", ["# auth       sufficient     pam_tid.so\n", "auth sufficient pam_smartcard.so\n", None])
+def test_a_commented_or_missing_pam_tid_line_prints_nothing(tmp_path: Path, text: str | None) -> None:
+    said, seen = _prime(tmp_path, text, cached=False)
+    assert said == [] and seen[-1] == ["sudo", "-v"]
+
+
+def _uncached(fake: Any) -> Any:
+    """`fake` with no cached sudo credential: `sudo -n -v` fails until `sudo -v` ran."""
+    state = {"primed": False}
+
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if list(cmd) == ["sudo", "-v"]:
+            state["primed"] = True
+        if list(cmd) == ["sudo", "-n", "-v"] and not state["primed"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "sudo: a password is required\n")
+        return fake(cmd, **kw)  # type: ignore[no-any-return]
+
+    return run
+
+
+def test_up_and_check_print_the_touch_id_line_through_out_before_sudo_v(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    local = tmp_path / "sudo_local"
+    local.write_text(TOUCH_ID)
+    monkeypatch.setattr(installer, "SUDO_LOCAL", local)
+    fake = UpFake(service_locked=False, locked=())
+    seen: list[list[str]] = []
+    inner = _uncached(fake)
+
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(list(cmd))
+        fake.said.append("RAN " + " ".join(cmd)) if list(cmd) == ["sudo", "-v"] else None
+        return inner(cmd, **kw)  # type: ignore[no-any-return]
+
+    installer.main(["up", "--config", str(two_users(tmp_path).config)], run=run, out=fake.said.append, tty=fake.tty)
+    assert fake.said.index(installer.TOUCH_ID_LINE) < fake.said.index("RAN sudo -v")
+    said: list[str] = []
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text())
+    installer.main(["check", "--config", str(config)], run=_uncached(CheckFake()), out=said.append)
+    assert said[0] == installer.TOUCH_ID_LINE
+
+
+def test_up_prints_the_touch_id_line_again_when_the_credential_expired_at_its_last_password(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    local = tmp_path / "sudo_local"
+    local.write_text(TOUCH_ID)
+    monkeypatch.setattr(installer, "SUDO_LOCAL", local)
+    fake = UpFake(service_locked=False, locked=("agents",))
+    state = {"primed": False}
+
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if list(cmd) == ["sudo", "-v"]:
+            state["primed"] = True
+            fake.said.append("RAN sudo -v")
+        if list(cmd) == ["sudo", "-n", "-v"] and not state["primed"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "sudo: a password is required\n")
+        return fake(cmd, **kw)
+
+    def tty(cmd: Sequence[str]) -> int:
+        state["primed"] = False  # the owner took over 5 minutes at this prompt: the credential expired
+        return fake.tty(cmd)
+
+    installer.main(["up", "--config", str(two_users(tmp_path).config)], run=run, out=fake.said.append, tty=tty)
+    said = fake.said
+    unlock = said.index("typed sudo -u agents")
+    assert said[unlock + 1:unlock + 3] == [installer.TOUCH_ID_LINE, "RAN sudo -v"]
+
+
+# -- the owner's notice while the service waits (OWL-213) ------------------------------------------------------------------
+
+WHY_TEXT = installer.WHY.format(user="orch")
+
+
+def _local(day: int, hour: int, minute: int = 0) -> float:
+    return datetime(2026, 12, day, hour, minute).timestamp()  # a naive time is local, as the notice reads it
+
+
+def _wait(start: float, tries: int, send: Any = None) -> tuple[list[str], list[str]]:
+    """`tries` failed tries one minute apart, then a pass. Returns the lines that the owner got and the log lines."""
+    now, sent, said = [start], [], []
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    codes = [1] * tries + [0]
+    notice = service.WaitNotice(send or sent.append, lambda: now[0])
+    service.wait_then_run(["check"], ["orchestrator"], 60, WHY_TEXT, lambda cmd: codes.pop(0), sleep, lambda cmd: None,
+                          said.append, notice)
+    return sent, said
+
+
+def test_the_wait_sends_one_line_at_its_start_and_none_for_each_retry() -> None:
+    sent, said = _wait(_local(19, 22), 30)
+    assert sent == [f"halted: {WHY_TEXT}"]
+    assert len([line for line in said if service.WAITING in line]) == 30
+
+
+def test_the_wait_sends_one_more_line_at_nine_the_next_day() -> None:
+    sent, _ = _wait(_local(19, 8), 26 * 60)  # a start at 08:00: a line at 09:00 the same day, and one at 09:00 the next day
+    assert sent == [f"halted: {WHY_TEXT}", f"still halted, 1 h: {WHY_TEXT}", f"still halted, 1 d: {WHY_TEXT}"]
+
+
+def test_the_wait_sends_no_line_before_nine_and_none_twice_in_a_day() -> None:
+    sent, _ = _wait(_local(19, 22), 60 * 20)  # 22:00 to 18:00 the next day: 09:00 passes once
+    assert sent == [f"halted: {WHY_TEXT}", f"still halted, 11 h: {WHY_TEXT}"]
+
+
+def test_a_start_after_nine_sends_no_late_line_for_that_day() -> None:
+    sent, _ = _wait(_local(19, 10), 60 * 12)  # 10:00 to 22:00: no line at 09:00 of the same day
+    assert sent == [f"halted: {WHY_TEXT}"]
+
+
+def test_the_notify_command_gets_the_line_and_a_short_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LINEAR_API_KEY", "secret")
+    monkeypatch.setenv("LANG", "C")
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def fake(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((list(argv), kw))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    service.notify_sender("/Users/x/bin/notify --flag", [].append, fake)("halted: x")
+    argv, kw = calls[0]
+    assert argv == ["/Users/x/bin/notify", "--flag"] and kw["input"] == "halted: x\n" and kw["timeout"] == 10
+    assert "LINEAR_API_KEY" not in kw["env"] and set(kw["env"]) <= set(service.NOTIFY_ENV)
+
+
+@pytest.mark.parametrize("failure,line", [
+    (subprocess.TimeoutExpired("notify", 10), "notify failed: timed out after 10 s"),
+    (FileNotFoundError("no"), "notify failed: FileNotFoundError"),
+    (subprocess.CompletedProcess(["notify"], 3, "", ""), "notify failed: exit 3"),
+])
+def test_a_failed_or_slow_notify_command_is_one_log_line_and_the_wait_goes_on(failure: Any, line: str) -> None:
+    def fake(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if isinstance(failure, BaseException):
+            raise failure
+        return failure  # type: ignore[no-any-return]
+
+    log: list[str] = []
+    sent, said = _wait(_local(19, 22), 5, service.notify_sender("notify", log.append, fake))
+    assert sent == [] and [m.split(" ", 1)[1] for m in log] == [line]  # one line: later tries send nothing
+    assert said[-1].endswith("starting the orchestrator")
+
+
+def test_no_notify_command_sends_nothing(tmp_path: Path) -> None:
+    said: list[str] = []
+    codes = iter([1, 0])
+    service.wait_then_run(["check"], ["orchestrator"], 60, "why", lambda cmd: next(codes), lambda s: None, lambda c: None, said.append)
+    assert len(said) == 2  # one waiting line and the start line, no notice
+    assert "--notify" not in plistlib.loads(installer.plist_for(svc(tmp_path)))["ProgramArguments"]
+
+
+def test_the_install_writes_the_notify_command_into_the_service_arguments(tmp_path: Path) -> None:
+    config = tmp_path / "orchestrator.toml"
+    config.write_text('notify_command = "/Users/orch/bin/notify --quiet"\n' + EXAMPLE.read_text())
+    args = plistlib.loads(installer.plist_for(installer.load_service(config)))["ProgramArguments"]
+    assert args[args.index("--notify") + 1] == "/Users/orch/bin/notify --quiet" and args.index("--notify") < args.index("--")
+
+
+@pytest.mark.parametrize("notify,lines", [(["--notify", "/bin/notify"], ["halted: why\n"]), ([], [])])
+def test_main_sends_the_wait_notice_only_with_a_notify_option(monkeypatch: pytest.MonkeyPatch, notify: list[str], lines: list[str]) -> None:
+    sent: list[str] = []
+    codes = iter([1, 1, 0])
+
+    def fake(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if argv[0] == "/bin/notify":
+            sent.append(kw["input"])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, next(codes))
+
+    monkeypatch.setattr(service.subprocess, "run", fake)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    monkeypatch.setattr(service, "execute", lambda cmd: None)
+    assert service.main(["--check", "/bin/check", "--why", "why", *notify, "--", "orchestrator"]) == 0
+    assert sent == lines

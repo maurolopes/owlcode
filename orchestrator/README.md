@@ -123,7 +123,14 @@ script, outside this repository, and it reads its own secret from its own keycha
 - a halt of the starts begins, and when it ends (the owner's own pause and a switch of the daemon that the owner asked for are no
   event; a failed start of the daemon is one);
 - once a day, at the first round from 09:00 of the service's local time, with the counts, only when something waits (a start after
-  09:00 sends no line for that day).
+  09:00 sends no line for that day);
+- the wait after a restart of the Mac (OWL-213): `service.py` waits for its check before the orchestrator runs, so it sends
+  the lines itself: `halted: WHY` when the wait starts, and `still halted, AGE: WHY` at the first try from 09:00 of each later
+  day (a start after 09:00 sends no late line for that day), with WHY the text of its `--why`. `install.py` writes the
+  config's `notify_command` into the service's arguments as `--notify`, because `service.py` runs on the Command Line Tools'
+  Python 3.9 and reads no config: `owlcode install` after a change of the key. The same limit of 10 s, the same environment,
+  and a failed command is one log line. When the check passes, the next line comes from the orchestrator and the service
+  sends none.
 
 ```
 ABC-7 #70 waits on you, 3 min: code owner's file: owner-approved or merge. https://github.com/OWNER/REPO/pull/70
@@ -190,7 +197,7 @@ fact. An expired or revoked key passes it, and shows at the first start (the pro
   Each of these calls is `sudo -n -u USER -H ...` in the owner's own terminal, so the owner's sudo credential holds
   (OWL-117; a call in a new session cannot use it). The credential comes from `sudo -v` before the lock probe of the service's keychain, the first `sudo -n` call of `install`,
   `check`, `restart`, `set` and `profile` (`prime_sudo`; silent while the credential is cached): it may ask for your password in your terminal, and a wrong password stops
-  the command. Only a key check loses its terminal, under sudo, in a small
+  the command. With Touch ID on for sudo (an active `pam_tid.so` line in `/etc/pam.d/sudo_local`), `prime_sudo` prints `sudo: Touch ID is on for sudo (/etc/pam.d/sudo_local): touch the sensor, or click Cancel in its dialog on the Mac's screen to type your password here` before `sudo -v`, which then waits for a dialog on the Mac's screen with no time limit, also for a shell that you reach from another device: click Cancel there (for example through Screen Sharing), or run the command at the Mac (OWL-212). Only a key check loses its terminal, under sudo, in a small
   `/usr/bin/python3 -I -c` wrapper (`NO_TERMINAL`: `setsid`, empty stdin, `execvp`); `test -d` and `LOCK_PROBE` run with
   no wrapper. A sudo that needs a password is one FAIL line with sudo's error, never the command's exit code:
 
