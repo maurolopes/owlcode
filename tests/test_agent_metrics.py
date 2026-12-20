@@ -6,6 +6,8 @@ import re
 import runpy
 import sys
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / ".agents/metrics/report.py"
 REPORT = runpy.run_path(str(SCRIPT))
 
@@ -111,3 +113,108 @@ def test_claude_counts_each_request_once_and_does_not_claim_ttft(tmp_path, monke
     captured = capsys.readouterr()
     assert captured.out.startswith("Local review speed:")
     assert captured.err == "Cannot read the Claude Code transcript.\n"
+
+
+PROMPT = "/implement ABC-123 start 20261122T123456Z-test"
+
+
+def call(request, tokens, *uses):
+    return dict(type="assistant", requestId=request, timestamp="2026-11-22T12:35:00Z",
+                message=dict(model="m", content=[dict(type="tool_use", id=i, name=n, input=x) for i, n, x in uses],
+                             usage=dict(input_tokens=1, cache_read_input_tokens=tokens - 1, output_tokens=5)))
+
+
+def result(use, text):
+    return dict(type="user", timestamp="2026-11-22T12:35:01Z",
+                message=dict(content=[dict(type="tool_result", tool_use_id=use, content=text)]))
+
+
+def read(request, tokens, use, path, text):
+    return [call(request, tokens, (use, "Read", dict(file_path=path))), result(use, text)]
+
+
+def test_the_reads_before_the_first_edit_are_counted(tmp_path):
+    root = tmp_path / "main"
+    work = root / ".claude" / "worktrees" / "abc-123-x"
+    rows = [dict(type="user", timestamp="2026-11-22T12:34:56Z", message=dict(content=PROMPT))]
+    rows += read("a", 1000, "r1", str(root / "AGENTS.md"), "a" * 300)
+    rows += read("b", 2000, "r2", str(work / "agents/README.md"), [dict(type="text", text="b" * 500)])
+    rows += read("c", 3000, "r3", str(work / "agents/README.md"), "b" * 100)
+    rows += [call("d", 4000, ("e1", "Edit", dict(file_path=str(work / "x.py"))))]
+    rows += read("e", 5000, "r4", str(work / "after.md"), "c" * 900)
+    reads, tokens, edited = REPORT["claude_reads"](rows, PROMPT, REPORT["worktree_roots"](work))
+    assert (tokens, edited) == (4000, True)
+    assert REPORT["read_lines"](reads, tokens, edited) == [
+        "Read before the first edit: 900 bytes in 2 files, 4,000 input tokens at the first edit",
+        "Largest reads: agents/README.md 600; AGENTS.md 300",
+    ], "a read after the first edit is not counted, and a path is relative to the worktree or its main checkout"
+
+
+def test_a_run_with_no_edit_prints_the_whole_run(tmp_path):
+    rows = [dict(type="user", timestamp="2026-11-22T12:34:56Z", message=dict(content=PROMPT))]
+    rows += read("a", 1000, "r1", str(tmp_path / "a.md"), "a" * 10)
+    rows += read("b", 3000, "r2", str(tmp_path / "bad name.md"), "b" * 20)
+    rows += read("c", 2000, "r3", "/elsewhere/c.md", "c" * 30)
+    rows += read("d", 2500, "r4", str(tmp_path / "../../home/u/x.md"), "d" * 40)
+    reads, tokens, edited = REPORT["claude_reads"](rows, PROMPT, [tmp_path])
+    assert REPORT["read_lines"](reads, tokens, edited) == [
+        "Read in the whole run (no file edit): 100 bytes in 4 files, 3,000 input tokens at the largest call",
+        "Largest reads: a.md 10",
+    ], "a path that fails NAME, or is outside the roots (also through `..`), is counted but not printed"
+
+
+def test_records_with_no_file_reads_print_the_input_tokens_only(tmp_path, monkeypatch, capsys):
+    run = "ABC-123-20261122T123456Z-test"
+    state = tmp_path / ".local/state/agent-metrics" / f"{run}.jsonl"
+    state.parent.mkdir(parents=True)
+    state.write_text("\n".join(json.dumps(dict(role="run", provider="p", model="m", input=n)) for n in (700, 1500)))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), run])
+    runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "Read before the first edit: n/a (the call records hold no file reads or edits), "
+        "1,500 input tokens at the largest call",
+        "Largest reads: n/a",
+    ]
+
+
+def test_a_claude_report_prints_the_read_lines(tmp_path, monkeypatch, capsys):
+    rows = [dict(type="user", timestamp="2026-11-22T12:34:56Z", message=dict(content=PROMPT))]
+    rows += read("a", 1000, "r1", str(tmp_path / "a.md"), "private file text")
+    rows += [call("b", 2000, ("e1", "Write", dict(file_path=str(tmp_path / "b.md"))))]
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("\n".join(map(json.dumps, rows)))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "ABC-123-20261122T123456Z-test", "--claude-transcript", str(transcript)])
+    runpy.run_path(str(SCRIPT), run_name="__main__")
+    out = capsys.readouterr().out
+    assert out.splitlines()[1:] == [
+        "Read before the first edit: 17 bytes in 1 file, 2,000 input tokens at the first edit",
+        "Largest reads: a.md 17",
+    ]
+    assert "private" not in out
+
+
+def test_a_skill_prompt_after_its_command_message_starts_the_run():
+    text = ("<command-message>implement</command-message>\n<command-name>/implement</command-name>\n"
+            "<command-args>ABC-123 start 20261122T123456Z-test</command-args>")
+    rows = [dict(type="user", timestamp="2026-11-22T12:34:56Z", message=dict(content=text)), call("a", 100)]
+    assert [row["type"] for row in REPORT["run_rows"](rows, PROMPT)] == ["user", "assistant"]
+
+
+@pytest.mark.parametrize("tool", REPORT["EDITS"])
+def test_each_edit_tool_ends_the_count_and_an_error_read_is_no_file(tmp_path, tool):
+    rows = [dict(type="user", timestamp="2026-11-22T12:34:56Z", message=dict(content=PROMPT))]
+    rows += [call("a", 100, ("r1", "Read", dict(file_path=str(tmp_path / "missing.md")))),
+             dict(result("r1", "File does not exist."), message=dict(content=[
+                 dict(type="tool_result", tool_use_id="r1", is_error=True, content="File does not exist.")]))]
+    rows += read("b", 200, "r2", str(tmp_path / "bad name.md"), "b" * 20)
+    rows += [dict(call("c", 300, (tool, tool, dict(file_path="x"))), message=dict(content=[
+        dict(type="tool_use", id="e1", name=tool, input=dict(file_path="x"))]))]
+    reads, tokens, edited = REPORT["claude_reads"](rows, PROMPT, [tmp_path])
+    assert REPORT["read_lines"](reads, tokens, edited) == [
+        "Read before the first edit: 20 bytes in 1 file, n/a input tokens at the first edit",
+        "Largest reads: none",
+    ], "a call with no usage prints n/a, and a run whose only read fails NAME prints none"
