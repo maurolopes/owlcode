@@ -68,12 +68,20 @@ say so and ask the owner first.
     `.github/verdict.py`; the owner's call, 2026-11-09: AGENTS.md was the reason for 22 of 69 owner's merges, and the
     only owned file in 6). A skill's other files and a doc check nothing, so they need no more trust than the code
     (the owner's call, 2026-11-23: of 92 pull requests that the owner merged in one week, 17 changed an owned file that
-    is no guard). `orchestrator/deploy/` and `.workflow/agent_user.py` are not in CODEOWNERS either: a merge runs none of
-    their code, which runs only when the owner runs a command (as root or as the owner), so the owner checks them when
-    they run. The launcher `.workflow/approved_run.py` (owned then, guarded since 2026-12-06) shows their commits and diff since the owner's last yes,
-    asks one yes, records it in a file that only root can write, and runs only the bytes it showed; with no change it
-    asks nothing (the owner's call, 2026-11-23: these files were in up to 36 of those 92 pull requests; `install.py`
-    cannot check its own diff, so the launcher does). The review reads main's copies of its rules, so a pull request
+    is no guard). `orchestrator/deploy/` and `.workflow/agent_user.py` are not in CODEOWNERS either, and since 2026-12-20 they are
+    guarded files (the owner's call, OWL-242; it replaces the call of 2026-11-23, which let them merge on the verdict
+    and had the owner read their diff when they run). They run as root, or through sudo, only when the owner runs a
+    command, and the owner did not read the diff that the launcher printed: from 2026-11-20 to 2026-12-20, 29 pull
+    requests changed `install.py` (2,166 lines) and 14 changed `agent_user.py` (2,501 lines), and the diff "reads like
+    noise in the terminal". A check that nobody reads looks like a guard and is none, so the reviewer's guard check reads
+    each change at the merge (the entry below), and the change waits for the owner when that check does not pass. The
+    owner chose this of three options (A: the owner reads the diff each time; B: the files become a code owner's files;
+    C: this one). The launcher `.workflow/approved_run.py` (owned then, guarded since 2026-12-06) keeps
+    the one stop that no merge check gives: it fetches `origin`, refuses to run when HEAD is not `origin/main` or the fetch
+    fails, prints one line for each pull request that changed a covered file since the owner's last yes (its number, its
+    title and the lines changed), asks one yes, records it in a file that only root can write, and runs only the bytes it
+    showed. `--diff`, or `d` at the question, prints the full diff. `install.py` cannot check its own diff, so the launcher
+    does. The review reads main's copies of its rules, so a pull request
     cannot change the rules of its own review, and the reviewer blocks a line here that names no owner's call or issue.
     `.github/linear.py` stayed the owner's: the review job runs it beside the reviewer app's token (guarded since the
     entry below).
@@ -233,12 +241,12 @@ say so and ask the owner first.
   2026-11-10). So the phone needs no app of ours: the issue is the record, the session host is the view of a run, and
   the pinned issue is the view of the queue.
   - **The owner's check is the install, not the merge** (the owner's call, 2026-11-10: a click per pull request would
-    make the owner the limit of the night runs). `orchestrator/` merges on the verdict and has its own Area,
+    make the owner the limit of the night runs). `orchestrator/` merges on the verdict (but `deploy/`, a guarded folder since 2026-12-20) and has its own Area,
     `orchestrator`. The service never runs the checkout: it runs a copy that the owner installs, after the install
     prints the commits and a dry round of the new and the installed code side by side. It runs as the agents' user,
     never in the owner's account, since its code is agent-written, from a service file and a copy that the agents' user
-    cannot write (`orchestrator/deploy/`, which the owner checks when it runs, through the launcher
-    `.workflow/approved_run.py`). It holds no permission that the agents lack, so a merged change cannot widen its
+    cannot write (`orchestrator/deploy/`, a guarded folder since 2026-12-20, and the owner's launcher
+    `.workflow/approved_run.py` refuses a checkout that is not `origin/main`). It holds no permission that the agents lack, so a merged change cannot widen its
     power; more is a new owner's decision. An update from main with no install was rejected: a broken merge at night
     would stop or misdirect the loop, and nothing but the orchestrator starts the run that fixes it. The code names no
     product (a config file holds the team, the repository and the commands) and no platform outside its service files,

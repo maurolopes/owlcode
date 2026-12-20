@@ -35,8 +35,8 @@ def owners_lines(name: str = "CODEOWNERS") -> list[list[str]]:
 # CODEOWNERS before OWL-124 (the owner's call, 2026-12-06): each pattern with the owner, and each pattern alone
 OLD_OWNED = ("/.github/", "/.githooks/", "/.workflow/", "/.claude/", "/.agents/", "/.agents/skills/*/SKILL.md", "/.pi/", "/agents/",
              "/mise.toml", "/bin/", "/pyproject.toml", "/uv.lock", "/.python-version", "/.gitleaks.toml", "/tests/conftest.py")
-OLD_ALONE = ("/.workflow/agent_user.py", "/.agents/skills/", "/agents/README.md", "/agents/implementer.md",
-             "/agents/implementer-cases.md", "/agents/planner.md")
+# OWL-242: "/.workflow/agent_user.py" is no longer alone (it is guarded with the rest of .workflow/), and "/orchestrator/deploy/" is guarded
+OLD_ALONE = ("/.agents/skills/", "/agents/README.md", "/agents/implementer.md", "/agents/implementer-cases.md", "/agents/planner.md")
 # the owner's files of the call: the workflows and the guard's own files
 OWNERS_FILES = ("/.github/workflows/", "/.github/CODEOWNERS", "/.github/guarded", "/.github/verdict.py", "/agents/reviewer.md",
                 "/agents/verdict.schema.json")
@@ -71,10 +71,11 @@ def test_codeowners_holds_only_the_owners_files_and_the_list_the_rest() -> None:
     # each old owner's path is the owner's or guarded now, and each old path alone is neither
     samples = [".github/linear.py", ".github/workflows/gates.yml", ".githooks/pre-push", ".workflow/start.py", ".claude/settings.json",
                ".agents/guards/kill_by_pid.py", ".agents/skills/queue/SKILL.md", ".pi/x", "agents/reviewer.md", "agents/new.md",
-               "mise.toml", "bin/owlcode", "pyproject.toml", "uv.lock", ".python-version", ".gitleaks.toml", "tests/conftest.py"]
+               "mise.toml", "bin/owlcode", "pyproject.toml", "uv.lock", ".python-version", ".gitleaks.toml", "tests/conftest.py",
+               ".workflow/agent_user.py", "orchestrator/deploy/install.py"]
     changes = [{"filename": name} for name in samples]
     assert sorted(verdict.owned_changes(rules, changes, "", listed=True) + verdict.guarded_changes(rules, guards, changes, "")) == sorted(samples)
-    free = [{"filename": name} for name in (".workflow/agent_user.py", ".agents/skills/queue/queue.py", "agents/README.md",
+    free = [{"filename": name} for name in (".agents/skills/queue/queue.py", "agents/README.md",
                                             "agents/implementer.md", "agents/implementer-cases.md",
                                             "agents/planner.md")]
     assert verdict.owned_changes(rules, free, "", listed=True) == [] and verdict.guarded_changes(rules, guards, free, "") == []
@@ -252,16 +253,19 @@ def test_the_docs_name_owlcode_not_the_old_tasks() -> None:
             assert not old.search((REPO / name).read_text()), name
 
 
-def test_the_scripts_the_owner_runs_merge_on_the_verdict_and_their_launcher_is_guarded():
-    """The owner's call 2026-11-23: `orchestrator/deploy/` and `.workflow/agent_user.py` run only when the owner
-    runs them, so the owner checks them then, through `.workflow/approved_run.py`, which shows their diff since the last yes.
-    The launcher and every other file of `.workflow/` are guarded (the owner's call, 2026-12-06): they merge on the
-    reviewer's guard check."""
-    rules, guards = verdict.read_owners((REPO / ".github" / "CODEOWNERS").read_text()), verdict.read_list(REPO / ".github" / "CODEOWNERS")
-    run_time = [{"filename": n} for n in ("orchestrator/deploy/install.py", "orchestrator/deploy/service.py", ".workflow/agent_user.py")]
-    assert verdict.owned_changes(rules, run_time) == verdict.guarded_changes(rules, guards, run_time) == [], "the verdict merges these"
+def test_the_scripts_the_owner_runs_as_root_are_guarded_at_the_merge_and_not_the_owners_files():
+    """The owner's call 2026-12-20 (OWL-242; it replaces the call of 2026-11-23): `orchestrator/deploy/` and
+    `.workflow/agent_user.py` merge on the reviewer's approve only when its guard check passes, as the launcher
+    `.workflow/approved_run.py` and every other file of `.workflow/` do. The owner did not read the diff that the launcher
+    printed, so the merge is the check. They are no code owner's files (CODEOWNERS): the owner's label is not needed."""
+    rules, guards = verdict.read_owners((REPO / ".github" / "CODEOWNERS").read_text()), verdict.read_list(REPO / ".github" / "guarded")
+    run_time = ["orchestrator/deploy/install.py", "orchestrator/deploy/service.py", ".workflow/agent_user.py"]
+    assert verdict.owned_changes(rules, [{"filename": n} for n in run_time]) == [], "the owner's label is not the guard"
+    assert verdict.guarded_changes(rules, guards, [{"filename": n} for n in run_time]) == run_time
     kept = [".workflow/approved_run.py", ".workflow/start.py", ".workflow/new.py", ".workflow/github_setup.py"]
     assert verdict.guarded_changes(rules, guards, [{"filename": n} for n in kept]) == kept
+    rest = ["orchestrator/orchestrator.py", "orchestrator/README.md", "orchestrator/orchestrator.example.toml"]
+    assert verdict.guarded_changes(rules, guards, [{"filename": n} for n in rest]) == [], "the rest of orchestrator/ merges on the verdict"
 
 
 def test_this_repositorys_agents_md_holds_both_blocks_as_their_files_have_them() -> None:

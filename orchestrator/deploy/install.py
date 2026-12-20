@@ -2,9 +2,10 @@
 """Install the orchestrator as a service. The owner runs it from the owner's account, with sudo.
 
 The owner's calls, 2026-11-09 (DECISIONS.md "Our own orchestrator ..."): `orchestrator/` merges on the verdict, so the owner's
-check is this install, not the merge. This file cannot check itself (a changed copy could skip its own diff), so the owner
-runs it through the launcher `.workflow/approved_run.py` (the owner's call, 2026-11-23): it shows what changed in
-this file, `service.py` and `agent_user.py` since the owner's last yes and asks one yes first. Step (1) below stays: it shows
+check is this install and, since 2026-12-20 (OWL-242), the reviewer's guard check at the merge: this folder is guarded
+(.github/guarded). This file cannot check itself (a changed copy could skip its own diff), so the owner
+runs it through the launcher `.workflow/approved_run.py`: it refuses a checkout that is not `origin/main`, prints one line
+for each pull request that changed this file, `service.py` or `agent_user.py` since the owner's last yes and asks one yes first. Step (1) below stays: it shows
 the commits of `orchestrator.py` and the other installed files too. The service runs a copy owned by root that the agents' user can read but not write,
 never the checkout, from a plist owned by root. Never a plist in that user's home: the agents could edit it, and so point
 the service at other code.
