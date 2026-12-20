@@ -1595,6 +1595,24 @@ def test_the_old_names_of_the_state_merge_are_retired_and_the_example_adds_the_n
     assert "escalated" not in new.replace("escalated_stale", "") and 'merge = "Merge"' in new and 'merge_label = "merge"' in new, summary
 
 
+def test_the_install_renames_escalated_in_read_states_and_a_value_on_many_lines_stops(tmp_path: Path) -> None:
+    """OWL-232: a member of a list is renamed on the same yes; a list on many lines is refused, nothing written."""
+    service_ = svc(tmp_path)
+    text = service_.config.read_text()
+    line = next(x for x in text.splitlines() if x.startswith("read_states ="))
+    assert '"Merge"' in line
+    old = line.replace('"Merge"', '"Escalated"')
+    service_.config.write_text(text.replace(line, old, 1))
+    said: list[str] = []
+    new, summary = installer.plan_config(service_, REAL_REPO, said.append)
+    assert line in new and "Escalated" not in new and summary == "change 1 retired key", summary
+    assert f"-{old}" in said[-1] and f"+{line}" in said[-1]
+    many = 'read_states = [\n  "Todo", "Escalated",\n]'
+    service_.config.write_text(text.replace(line, many, 1))
+    with pytest.raises(installer.Refused, match="a value on many lines"):
+        installer.plan_config(service_, REAL_REPO, lambda _: None)
+
+
 def test_a_retired_table_goes_with_its_lines_and_its_neighbours_stay(tmp_path: Path) -> None:
     import tomllib
 
