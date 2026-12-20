@@ -79,6 +79,21 @@ def test_in_progress_idle_wants_a_pull_request_with_a_recent_push():
     assert found[0]["reason"] == "no open pull request" and found[1]["reason"] == "no push for 52 hours (#11)"
 
 
+def test_in_progress_idle_lists_a_draft_stack_whose_base_issue_is_closed_after_24_hours():
+    def stack(base: str, created: str) -> list[dict[str, str]]:
+        return [{"body": f"Draft stack on {base} (branch abc-9-x)", "created": created}]
+    issues = [issue("ABC-1", "In Review"),
+              issue("ABC-4", "In Progress", comments=stack("ABC-1", "2026-11-01T00:00:00Z")),
+              issue("ABC-5", "In Progress", comments=stack("ABC-9", "2026-11-12T13:00:00Z")),
+              issue("ABC-6", "In Progress", comments=stack("ABC-9", "2026-11-11T11:00:00Z")),
+              issue("ABC-7", "In Progress", comments=stack("ABC-9", "2026-11-01T00:00:00Z")
+                    + [{"body": "Draft stack ended on ABC-9: Escalated", "created": "2026-11-02T00:00:00Z"}])]
+    found = triage.in_progress_idle(issues, [], NOW)
+    assert keys(found) == ["ABC-6", "ABC-7"], "ABC-4 stacks on an open issue; ABC-5 is under 24 hours old"
+    assert found[0]["reason"] == "draft stack on ABC-9, which is closed: open the pull request"
+    assert found[1]["reason"] == "no open pull request"
+
+
 def test_backlog_unblocked_lists_an_issue_whose_blockers_are_all_closed():
     issues = [issue("ABC-1", "Backlog", blocked_by=[{"key": "ABC-7", "state": "Done"}, {"key": "ABC-8", "state": "Canceled"}]),
               issue("ABC-2", "Backlog", blocked_by=[{"key": "ABC-7", "state": "Done"}, {"key": "ABC-9", "state": "In Review"}]),
