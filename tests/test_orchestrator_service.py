@@ -1200,6 +1200,22 @@ def test_a_key_added_before_a_product_table_lands_in_the_table_before_it_not_in_
     assert tomllib.loads(text)["linear"]["read_states"] == ["Todo"] and "read_states" not in tomllib.loads(text)["product"][0]
 
 
+def test_the_install_keeps_the_comment_lines_above_a_key_and_drops_those_after_a_blank_line() -> None:
+    """A comment at column 0 right above a key is that key's comment: the added key brings it. A comment that a blank
+    line parts from the key, or that a table header follows, is not the key's. A synced value keeps the comment that
+    the config has above it, with no second copy."""
+    example = ('# lone comment\n\n# about a\n# on two lines\na = 1   # same line\n  # below\n\n# about b\n\nb = 2\n[t]\n'
+               '# ends the table\n\n[u]\nc = 3\n')
+    assert installer.example_blocks(example)[""]["a"] == ["# about a", "# on two lines", "a = 1   # same line", "  # below"]
+    assert installer.example_blocks(example)[""]["b"] == ["b = 2"]
+    text = installer.add_keys("z = 0\n", installer.missing_keys(example, "z = 0\n"))
+    assert text.count("# about a\n# on two lines\na = 1") == 1 and "lone comment" not in text and "about b" not in text
+    assert tomllib.loads(text) == {"z": 0, "a": 1, "b": 2, "u": {"c": 3}}
+    assert installer.missing_keys(example, text) == {}
+    changed, _, count = installer.sync_example_values(example, text.replace("a = 1", "a = 9"))
+    assert count == 0 and changed.count("# about a") == 1  # `a` is no EXAMPLE_VALUES key: nothing changes, nothing doubles
+
+
 def test_the_install_adds_the_profile_tables_once_and_reads_a_dotted_table_as_a_table_in_a_table() -> None:
     """`[profiles.claude]` is the table `claude` inside `profiles`; read as one name, its keys would count as missing
     at every install and be added twice."""

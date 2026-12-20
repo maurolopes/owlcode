@@ -483,22 +483,32 @@ KEY_LINE = re.compile(r"^([A-Za-z0-9_-]+)\s*=")
 
 
 def example_blocks(text: str) -> dict[str, dict[str, list[str]]]:
-    """The example's keys by table ("" is the top of the file): each key's own line and the comment lines under it that
-    start with a space (the example's habit: a comment goes on the key's line and goes on below it, indented)."""
+    """The example's keys by table ("" is the top of the file): the comment lines of column 0 right above a key (no blank
+    line between), the key's own line, and the comment lines under it that start with a space (the example's habit: a
+    comment goes on the key's line and goes on below it, indented). `_own_lines` gives a block without its first lines."""
     tables: dict[str, dict[str, list[str]]] = {"": {}}
     table, last = "", None
+    above: list[str] = []
     for line in text.splitlines():
         if header := TABLE_LINE.match(line):
-            table, last = header.group(1).strip(), None
+            table, last, above = header.group(1).strip(), None, []
             tables.setdefault(table, {})
         elif key := KEY_LINE.match(line):
             last = tables[table].setdefault(key.group(1), [])
-            last.append(line)
+            last += above + [line]
+            above = []
         elif last is not None and re.match(r"^\s+#", line):
             last.append(line)
+        elif line.startswith("#"):
+            last, above = None, above + [line]
         else:
-            last = None
+            last, above = None, []
     return tables
+
+
+def _own_lines(block: list[str]) -> list[str]:
+    """A key's block without the comment lines above its own line: they stay in the config where they are."""
+    return block[next(i for i, line in enumerate(block) if KEY_LINE.match(line)):]
 
 
 def _section(data: dict[str, Any], table: str) -> dict[str, Any]:
@@ -719,10 +729,10 @@ def sync_example_values(example: str, text: str) -> tuple[str, list[str], int]:
             a, b = _section(want, table), _section(have, table)
             if not table.startswith(prefix) or key not in keys or key not in b or a[key] == b[key]:
                 continue
-            lines, old = _replace_key(lines, table, key, keys[key])
+            lines, old = _replace_key(lines, table, key, _own_lines(keys[key]))
             b[key] = a[key]
             shown += _note(old[:1], "-", f"example's value: {why}") + [f"-{line}" for line in old[1:]]
-            shown += [f"+{line}" for line in keys[key]]
+            shown += [f"+{line}" for line in _own_lines(keys[key])]
             names.append(f"[{table}] {key}")
             count += 1
     out = "\n".join(lines) + "\n" if count else text
