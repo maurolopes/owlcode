@@ -59,7 +59,7 @@ jobs:
         run: python3 ../main/.github/apply_workflow_patch.py ../comments.json ../result.md
 
       # The ready mark needs the implementer app's token: an event of `github.token` starts no workflow, so that mark would
-      # start no review. Both steps run only after a push (the script wrote result.md.applied); a refused patch marks nothing.
+      # start no review. Both steps run only when the script wrote result.md.applied (after a push, or when the patch was on the branch already); a refused patch marks nothing.
       - name: The implementer app's token, which marks the pull request ready
         id: token
         if: hashFiles('result.md.applied') != ''
@@ -68,7 +68,7 @@ jobs:
           client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
           private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
           permission-pull-requests: write
-          permission-contents: read  # OWL-172: a private repository's ready mark failed without a contents permission
+          permission-contents: write  # OWL-172 added read, OWL-231 write: a private repository's ready mark still failed with read
           permission-actions: read  # the ready step reads the runs of the push and of the review
           permission-checks: read  # the guard test_ci.py asks every app token for: no token of this job may write a check
 

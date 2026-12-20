@@ -2,10 +2,11 @@
 """The owner's label applies a workflow patch, for the workflow apply-workflow-patch.yml (agents/README.md "The guards").
 
     python3 .github/apply_workflow_patch.py ready RESULT
-        Runs after a push, with the implementer app's token in GH_TOKEN (not GitHub Actions' token: an event of that token
+        Runs after a push (or after a label whose patch was on the branch already), with the implementer app's token in GH_TOKEN (not GitHub Actions' token: an event of that token
         starts no workflow, so its ready mark would start no review). When the file RESULT.applied exists (the apply
         wrote it), marks the pull request PR of the repository GITHUB_REPOSITORY ready for review when it is a draft, and
-        rewrites RESULT with what happened. It first waits (60 s at most) for a run of the pushed head, then marks, then
+        rewrites RESULT with what happened (the file RESULT.already, which the apply writes when the patch was on the branch
+        already, makes it say "The patch is already on the branch" in place of "The label applied the patch"). It first waits (60 s at most) for a run of the pushed head, then marks, then
         checks (100 s at most) that a run of "Claude Code Review" with a job `start` that runs or ended with a result other than `skipped` (a queued one does not count) began after the mark;
         with none it marks once more (`--undo`, then ready). The text says "the review starts" only when the check found the
         run, else it gives the owner's `gh workflow run` step. Environment too: BRANCH, and READY_POLL_SECONDS,
@@ -14,7 +15,9 @@
         COMMENTS is the reply of `gh api repos/OWNER/REPO/issues/N/comments --paginate --slurp`, flattened or not. Run it in a
         checkout of the pull request's branch. It applies the newest good patch, commits it and pushes the branch, then
         writes one line to the file RESULT: what it pushed (and says that the pull request is not marked ready yet, in case
-        the `ready` step does not run), or why it refused. After a push it writes RESULT.applied too: "FILES at SHORT". It exits 0 for a refusal (the workflow
+        the `ready` step does not run), or why it refused. When the newest patch is on the branch already (`git apply --reverse
+        --check` passes: the owner added the label again after a failed mark), it pushes nothing and writes "The patch is already
+        on the branch", and RESULT.applied and RESULT.already, so the `ready` step marks a draft ready. After a push it writes RESULT.applied too: "FILES at SHORT". It exits 0 for a refusal (the workflow
         comments RESULT on the pull request) and 1 when git fails.
         Environment: SENDER (the label's sender), OWNER (the repository owner), BEFORE (the time of the label: a comment
         that was written or edited after it is not what the owner read), BRANCH. IMPLEMENTER_LOGIN, when set, is the
@@ -145,6 +148,12 @@ def git(*args: str, stdin: str | None = None) -> str:
     return done.stdout.strip()
 
 
+def on_branch(patch: str) -> bool:
+    """True when the patch is on the branch already: its reverse applies to the working tree (git's own check)."""
+    done = subprocess.run(["git", "apply", "--reverse", "--check", "-"], input=patch, text=True, capture_output=True, check=False)
+    return done.returncode == 0
+
+
 def written_outside() -> str | None:
     """After `git apply --index`: the first path git changed that is no file under .github/workflows/, or a link or a
     submodule, else None. The staged diff is git's own result, so it holds what the patch's text can hide (a legacy
@@ -225,28 +234,34 @@ def conflicts(pr: str, repo: str) -> bool:
     return found == ["CONFLICTING"]
 
 
-def conflict_text(applied: str, marked: bool, pr: str) -> str:
+def lead_text(applied: str, already: bool) -> str:
+    """The first words of the comment after the push, or after a label whose patch was on the branch already (OWL-231)."""
+    return f"The patch is already on the branch ({applied})" if already else f"The label applied the patch to {applied}"
+
+
+def conflict_text(applied: str, marked: bool, pr: str, lead: str = "") -> str:
     """OWL-160: GitHub runs no workflow for a pull request that conflicts with main, so no review can start and the owner
     cannot start one by hand either. The way back is the branch update, which the review watchdog starts."""
     done = "marked the pull request ready" if marked else "left the pull request as it is (it is not a draft)"
-    return (f"The label applied the patch to {applied}, and {done}. The pull request conflicts with main, so GitHub starts no "
+    return (f"{lead or lead_text(applied, False)}, and {done}. The pull request conflicts with main, so GitHub starts no "
             "gates and no review for its head. The review watchdog starts the workflow branch-update within about 15 minutes: "
             "it sends the pull request back to its session, which merges main, resolves the conflict and marks the pull "
             "request ready again. Start no review by hand: it cannot run on a conflict.\n")
 
 
-def mark_ready(applied: str, env: Mapping[str, str]) -> str:
-    """The text for the pull request after the push. A draft is marked ready, and the text says that the review starts only
+def mark_ready(applied: str, env: Mapping[str, str], already: bool = False) -> str:
+    """The text for the pull request after the push (or after a label whose patch was on the branch already). A draft is marked ready, and the text says that the review starts only
     after a run of it exists (agents/implementer.md step 6): a mark a few seconds after a push can start no workflow, and
     the review watchdog skips a pull request with the label `merge`, so a missed review would wait with nobody told."""
     pr, repo, branch = env.get("PR", ""), env.get("GITHUB_REPOSITORY", ""), env.get("BRANCH", "")
-    ask = f"The label applied the patch to {applied}. The pull request is not marked ready"
+    lead = lead_text(applied, already)
+    ask = f"{lead}. The pull request is not marked ready"
     view = gh("pr", "view", pr, "-R", repo, "--json", "isDraft", "--jq", ".isDraft")
     if view.returncode or view.stdout.strip() not in ("true", "false"):
         return f"{ask} (it could not be read: {view.stderr.strip()[:200]}): mark it ready to start the review.\n"
     if view.stdout.strip() == "false":
         if conflicts(pr, repo):
-            return conflict_text(applied, False, pr)
+            return conflict_text(applied, False, pr, lead)
         return f"{ask}, because it is not a draft: mark it ready again (`gh pr ready {pr} --undo`, then `gh pr ready {pr}`) to start the review.\n"
     sha = applied.rsplit(" at ", 1)[-1]
     until(lambda: any(str(r.get("headSha", "")).startswith(sha) for r in runs(repo, "--branch", branch, "--json", "headSha")),
@@ -255,7 +270,7 @@ def mark_ready(applied: str, env: Mapping[str, str]) -> str:
         done = gh("pr", "ready", pr, "-R", repo)
         if done.returncode:
             return f"{ask} (the ready mark failed: {done.stderr.strip()[:200]}): mark it ready: the pull request conflicts with main.\n"
-        return conflict_text(applied, True, pr)
+        return conflict_text(applied, True, pr, lead)
     for mark in (1, 2):
         if mark == 2:
             undo = gh("pr", "ready", pr, "-R", repo, "--undo")
@@ -266,8 +281,8 @@ def mark_ready(applied: str, env: Mapping[str, str]) -> str:
         if done.returncode:
             return f"{ask} (the ready mark failed: {done.stderr.strip()[:200]}): mark it ready to start the review.\n"
         if until(lambda since=since: review_started(repo, branch, since), seconds("READY_CHECK_SECONDS", 100)):
-            return f"The label applied the patch to {applied}, and marked the pull request ready: the review starts.\n"
-    return (f"The label applied the patch to {applied} and marked the pull request ready twice, but no review started. "
+            return f"{lead}, and marked the pull request ready: the review starts.\n"
+    return (f"{lead} and marked the pull request ready twice, but no review started. "
             f"Start it by hand: `gh workflow run claude-code-review.yml -R {repo} -f pr={pr}` (leave the round empty).\n")
 
 
@@ -276,12 +291,18 @@ def main(argv: list[str]) -> int:
     if argv[1] == "ready":
         marker = Path(argv[2] + ".applied")
         if marker.exists():
-            Path(argv[2]).write_text(mark_ready(marker.read_text().strip(), env))
+            Path(argv[2]).write_text(mark_ready(marker.read_text().strip(), env, Path(argv[2] + ".already").exists()))
         return 0
     comments = flat(json.loads(Path(argv[1]).read_text()))
     verdict, text = decide(comments, env.get("SENDER", ""), env.get("OWNER", ""), env.get("BEFORE", ""))
     if verdict == "refuse":
         Path(argv[2]).write_text(f"The label did not apply a patch: {text}.\n")
+        return 0
+    if on_branch(text):  # OWL-231: a label that came again after the push (the mark failed): push nothing, try the mark
+        applied = f"{', '.join(sorted(set(paths(text))))} at {git('rev-parse', '--short', 'HEAD')}"
+        Path(argv[2] + ".applied").write_text(applied + "\n")
+        Path(argv[2] + ".already").write_text("\n")
+        Path(argv[2]).write_text(f"The patch is already on the branch ({applied}). The pull request is not marked ready: mark it ready to start the review.\n")
         return 0
     git("apply", "--index", "--whitespace=nowarn", "-", stdin=text)
     outside = written_outside()
