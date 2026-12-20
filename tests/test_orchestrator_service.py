@@ -1212,8 +1212,22 @@ def test_the_install_keeps_the_comment_lines_above_a_key_and_drops_those_after_a
     assert text.count("# about a\n# on two lines\na = 1") == 1 and "lone comment" not in text and "about b" not in text
     assert tomllib.loads(text) == {"z": 0, "a": 1, "b": 2, "u": {"c": 3}}
     assert installer.missing_keys(example, text) == {}
-    changed, _, count = installer.sync_example_values(example, text.replace("a = 1", "a = 9"))
-    assert count == 0 and changed.count("# about a") == 1  # `a` is no EXAMPLE_VALUES key: nothing changes, nothing doubles
+
+
+def test_the_install_adds_a_key_with_its_comment_and_syncs_a_value_below_its_comment_once() -> None:
+    """An added key brings its comment. A synced `decide_prompt` keeps the
+    comment that the config has above it: the example's comment is no second copy in the text or in the diff."""
+    example = '[harnesses.x]\n# about the prompt\ndecide_prompt = "new"\n'
+    shown: list[str] = []
+    missing = installer.missing_keys(example, "[harnesses.x]\n")
+    svc_text = installer.add_keys("[harnesses.x]\n", missing)
+    assert svc_text == example
+    own = installer._own_lines(missing["harnesses.x"]["decide_prompt"])
+    assert own == ['decide_prompt = "new"']
+    installed = '[harnesses.x]\n# about the prompt\ndecide_prompt = "old"\n'
+    text, shown, count = installer.sync_example_values(example, installed)
+    assert count == 1 and text == example and text.count("# about the prompt") == 1
+    assert not any("about the prompt" in line for line in shown) and any('+decide_prompt = "new"' in line for line in shown)
 
 
 def test_the_install_adds_the_profile_tables_once_and_reads_a_dotted_table_as_a_table_in_a_table() -> None:

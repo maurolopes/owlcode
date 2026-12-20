@@ -769,7 +769,9 @@ def plan_config(svc: Service, checkout: Path, out: Callable[[str], None]) -> tup
     for table, keys in missing.items():
         where = f"[{table}]" if table else "the top of the file"
         for block in keys.values():
-            shown += _note(block[:1], "+", f"new in {where}") + [f"+{line}" for line in block[1:]]
+            own = _own_lines(block)
+            above = len(block) - len(own)
+            shown += [f"+{line}" for line in block[:above]] + _note(own[:1], "+", f"new in {where}") + [f"+{line}" for line in own[1:]]
     out(f"the config's changes ({svc.config}):\n" + "\n".join(shown))
     text = add_keys(base, missing) if count else base
     try:  # the text goes over the only copy of root's file: it must parse, and hold every key (a multi-line value breaks it)
