@@ -1322,10 +1322,10 @@ def asks_nothing(run: Run, cmd: Sequence[str], wrap: bool = True) -> subprocess.
     return done
 
 
-def locked_keychain(run: Run, user: str, commands: Sequence[Sequence[str]]) -> tuple[str, int]:
+def locked_keychain(run: Run, user: str, commands: Sequence[Sequence[str]], out: Callable[[str], object] = print) -> tuple[str, int]:
     """The first keychain that `commands` name and that `user` cannot use in this session, with the probe's exit code:
     `LOCKED` for a locked one, another code for a probe that failed (the lock state is not known). ("", 0) when none."""
-    prime_sudo(run)  # the first `sudo -n` call of `check`, `restart`, `set`, `profile` and `install` is a probe (OWL-117)
+    prime_sudo(run, out)  # the first `sudo -n` call of `check`, `restart`, `set`, `profile` and `install` is a probe (OWL-117)
     for keychain in dict.fromkeys(filter(None, map(check_keychain, commands))):
         probe = ["sudo", "-u", user, "-H", "/usr/bin/python3", "-I", "-c", LOCK_PROBE, keychain]
         code = asks_nothing(run, probe, wrap=False).returncode
@@ -1508,7 +1508,7 @@ def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
     # The probe runs in the owner's own security session, which `owlcode unlock` does not reach (it unlocks the service's
     # session): the line names the step of `restart` and `install`. On a locked keychain the install's own lines still
     # print; the service's `--check`, the `which gh` step and the app check, which read that keychain, do not run.
-    keychain, code = locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)])
+    keychain, code = locked_keychain(run, svc.user, [shlex.split(svc.keychain_check)], out)
     locked = code == LOCKED
     if locked:
         out(f"wait the keychain of {svc.user} is locked in this session: run `owlcode up`")

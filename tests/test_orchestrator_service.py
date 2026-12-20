@@ -2845,3 +2845,39 @@ def test_an_active_pam_tid_line_prints_its_line_before_sudo_v(tmp_path: Path) ->
 def test_a_commented_or_missing_pam_tid_line_prints_nothing(tmp_path: Path, text: str | None) -> None:
     said, seen = _prime(tmp_path, text, cached=False)
     assert said == [] and seen[-1] == ["sudo", "-v"]
+
+
+def _uncached(fake: Any) -> Any:
+    """`fake` with no cached sudo credential: `sudo -n -v` fails until `sudo -v` ran."""
+    state = {"primed": False}
+
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if list(cmd) == ["sudo", "-v"]:
+            state["primed"] = True
+        if list(cmd) == ["sudo", "-n", "-v"] and not state["primed"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "sudo: a password is required\n")
+        return fake(cmd, **kw)  # type: ignore[no-any-return]
+
+    return run
+
+
+def test_up_and_check_print_the_touch_id_line_through_out_before_sudo_v(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    local = tmp_path / "sudo_local"
+    local.write_text(TOUCH_ID)
+    monkeypatch.setattr(installer, "SUDO_LOCAL", local)
+    fake = UpFake(service_locked=False, locked=())
+    seen: list[list[str]] = []
+    inner = _uncached(fake)
+
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(list(cmd))
+        fake.said.append("RAN " + " ".join(cmd)) if list(cmd) == ["sudo", "-v"] else None
+        return inner(cmd, **kw)  # type: ignore[no-any-return]
+
+    installer.main(["up", "--config", str(two_users(tmp_path).config)], run=run, out=fake.said.append, tty=fake.tty)
+    assert fake.said.index(installer.TOUCH_ID_LINE) < fake.said.index("RAN sudo -v")
+    said: list[str] = []
+    config = tmp_path / "orchestrator.toml"
+    config.write_text(EXAMPLE.read_text())
+    installer.main(["check", "--config", str(config)], run=_uncached(CheckFake()), out=said.append)
+    assert said[0] == installer.TOUCH_ID_LINE
