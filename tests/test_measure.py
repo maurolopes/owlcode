@@ -90,6 +90,22 @@ def test_the_merge_dwell_of_a_window_that_holds_both_labels_counts_both():
     assert measure.merge_minutes(p) == 120
 
 
+def test_the_dwell_of_each_label_of_the_owners_wait_is_counted_apart():
+    """OWL-238 part 1: the five labels of the state Owner action count like `merge`, each one's own hours; the labels that stand
+    together do not end each other's stay."""
+    p = pr(1, "2026-12-20T10:00:00Z", "2026-12-20T16:00:00Z", labels=[
+        ("LabeledEvent", "patch-needed", "2026-12-20T10:00:00Z"), ("LabeledEvent", "rerun-needed", "2026-12-20T10:30:00Z"),
+        ("UnlabeledEvent", "patch-needed", "2026-12-20T11:00:00Z"), ("LabeledEvent", "workflow", "2026-12-20T11:10:00Z"),
+        ("UnlabeledEvent", "rerun-needed", "2026-12-20T12:00:00Z"), ("LabeledEvent", "merge-needed", "2026-12-20T15:00:00Z")])
+    assert measure.owner_dwell(p) == {"patch-needed": 60, "rerun-needed": 90, "merge-needed": 60}, "merge-needed stays on until the merge"
+    assert measure.merge_minutes(p) == 210
+    rows = dict(measure.loop_numbers([p], "owner"))
+    assert rows["dwell of patch-needed"] == "1 h in all" and rows["dwell of rerun-needed"] == "2 h in all"
+    assert rows["merge dwell"] == "4 h in all" and "dwell of merge" not in rows and "dwell of review-start-needed" not in rows, \
+        "a label that no pull request carried has no row"
+    assert {"owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"} <= set(measure.OWNER_MERGE_LABELS)
+
+
 def test_the_loop_numbers_on_three_pull_requests():
     rc = review("request-changes", 1, "2026-11-01T10:10:00Z", [{"fix_now": True, "file": "a.md"}, {"fix_now": True, "file": "a.py"}])
     a = pr(1, "2026-11-01T10:00:00Z", "2026-11-01T11:00:00Z", additions=50,

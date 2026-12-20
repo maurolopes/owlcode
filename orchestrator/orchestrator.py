@@ -162,6 +162,8 @@ DEFAULT_CELLS = (("claude-sonnet-5-5", "medium"), ("claude-sonnet-5-5", "high"),
 
 
 DEFAULT_LINEAR_KEY_ENV = "LINEAR_API_KEY"
+# The five labels of an action of the owner on a pull request, one for each action (OWL-238; the skill `queue` "The rows")
+OWNER_ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
 KEY_ENV_SHAPE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")  # the name goes into the service's command line: nothing else may
 # A product's session endpoint (`Endpoint`): the address that `paseo --host` takes (host:port, a socket, an SSH target), one
 # word that is no option, and the keychain item of that daemon's password, which `security -s` takes.
@@ -253,6 +255,9 @@ class Config:
     todo: str = "Todo"
     in_progress: str = "In Progress"
     merge: str = "Merge"
+    # The state and the five labels that replace Merge and `merge` (OWL-238, part 1 of 3: the orchestrator reads both and still
+    # writes `merge`; part 2 writes the new names, part 3 removes the old ones)
+    owner_action: str = "Owner action"
     # Decide holds an issue with an open choice (DECISIONS.md "Two states wait on the owner"); linear.py `setup` makes it
     # and the review workflow's scripts name it, so it is no key of the config file
     decide: str = "Decide"
@@ -270,6 +275,7 @@ class Config:
     conflict_comment: str = ""
     conflict_author: str = ""
     merge_label: str = "merge"
+    owner_action_labels: tuple[str, ...] = OWNER_ACTION_LABELS
     decide_label: str = "decide"  # the label on the pull request of an issue in Decide (the review workflow adds it)
     log_file: str = ""  # the [service] table: what `--check` reads
     service_user: str = ""  # the agents' macOS user: the fix of a Paseo daemon on another profile names it
@@ -319,12 +325,13 @@ SCHEMA: tuple[tuple[str, str, str, int], ...] = (
     ("", "state_file", "str", 0), ("", "inference_profile", "str", 0),
     ("run_settings", "judgment_label", "str", 0), ("run_settings", "intricate_label", "str", 0),
     ("linear", "team", "str", 0), ("linear", "script", "str", 0), ("linear", "read_states", "names", 0), ("linear", "todo", "str", 0),
-    ("linear", "in_progress", "str", 0), ("linear", "merge", "str", 0), ("linear", "canceled", "str", 0),
+    ("linear", "in_progress", "str", 0), ("linear", "merge", "str", 0), ("linear", "owner_action", "str", 0), ("linear", "canceled", "str", 0),
     ("linear", "stack_states", "names", 0), ("linear", "closed_states", "names", 0), ("linear", "skip_labels", "names", 0),
     ("linear", "restart_label", "str", 0), ("linear", "too_big_size", "str", 0), ("linear", "areas", "names", 0),
     ("linear", "review_states", "names", 0),
     ("github", "repo", "str", 0), ("github", "required_checks", "names", 0), ("github", "verdict_check", "str", 0),
     ("github", "conflict_comment", "str", 0), ("github", "conflict_author", "str", 0), ("github", "merge_label", "str", 0),
+    ("github", "owner_action_labels", "names", 0),
     ("service", "user", "str", 0), ("service", "install_dir", "str", 0), ("service", "python", "str", 0), ("service", "label", "str", 0),
     ("service", "log_file", "str", 0), ("service", "clone", "str", 0), ("service", "keychain_check", "str", 0),
 )
@@ -525,6 +532,7 @@ def load_config(path: Path) -> Config:
         retry_wait_minutes=whole("", "retry_wait_minutes", 0),
         follow_up_hold_findings=whole("", "follow_up_hold_findings", 0), follow_up_hold_hours=whole("", "follow_up_hold_hours", 0),
         merge=text("linear", "merge"), merge_label=text("github", "merge_label"),
+        owner_action=text("linear", "owner_action"), owner_action_labels=names("github", "owner_action_labels"),
         run_cwd=text("", "run_cwd"), log_dir=text("", "log_dir"), state_file=text("", "state_file"),
         team=text("linear", "team"), linear_script=text("linear", "script"),
         linear_key_env=key_env(data.get("linear") or {}, "[linear]"),
@@ -1807,9 +1815,9 @@ def _queue_order(items: Sequence[Mapping[str, Any]], ahead: set[str], cfg: Confi
 
 
 def waits_on_owner(issue: Mapping[str, Any], cfg: Config) -> bool:
-    """The issue is in a state that waits on the owner: Merge or Decide. Only the owner moves it out, so it gets no
+    """The issue is in a state that waits on the owner: Merge, Owner action or Decide. Only the owner moves it out, so it gets no
     start and holds no Area."""
-    return issue.get("state") in (cfg.merge, cfg.decide)
+    return issue.get("state") in (cfg.merge, cfg.owner_action, cfg.decide)
 
 
 def _holder_kind(issue: Mapping[str, Any], cfg: Config) -> str:
@@ -1827,7 +1835,7 @@ def last_commit(pr: Mapping[str, Any]) -> float | None:
 
 def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Config) -> tuple[str, float | None] | None:
     """Why the issue and its pull request wait on the owner, and since when, or None when they do not: the issue is in
-    Merge or Decide, the pull request carries the label `merge` or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
+    Merge, Owner action or Decide, the pull request carries the label `merge`, one of the five labels of `owner_action_labels` or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
     than its last commit. The reason comes from the newest comment or review that `OWNER_REASONS` knows and that is newer
     than the pull request's last commit: each of them comes after the head it is about, and a fix always pushes a commit,
     so an older one is from a wait that ended. With none: an issue with no pull request holds a question, and else the
@@ -1844,7 +1852,7 @@ def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Conf
     commit = last_commit(pr)
     said = [(t, body) for t, body in said if commit is None or t > commit]
     merge = any(body.startswith(WORKFLOW_MERGE) for _, body in said) and not conflict_after_last_commit(pr, cfg)
-    if not waits_on_owner(issue, cfg) and not labels & {cfg.merge_label, cfg.decide_label} and not merge:
+    if not waits_on_owner(issue, cfg) and not labels & {cfg.merge_label, cfg.decide_label, *cfg.owner_action_labels} and not merge:
         return None
     for t, body in sorted(said, key=lambda s: -s[0]):
         if reason := next((why for pattern, why in OWNER_REASONS if pattern.search(body)), None):

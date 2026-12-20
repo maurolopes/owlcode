@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+import pytest
 import yaml
 
 from tests.conftest import REAL_REPO
@@ -117,6 +118,18 @@ def test_a_needs_decision_and_an_unfinished_escalated_pull_request_are_left_out(
     none; a draft or failed gates are an implementer's round first."""
     for left in (owners(3, verdict="FAILURE"), owners(3, draft=True), owners(3, checks="FAILURE")):
         assert update.choose(reply(left)) == ""
+
+
+@pytest.mark.parametrize("label", ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"])
+def test_each_label_of_an_action_of_the_owner_is_a_wait_for_the_owner_like_merge(label):
+    """OWL-238 part 1: the five labels that replace `merge` hold a pull request in the owner's queue: a conflict on it goes back
+    to its session, and a ready pull request with one of them and no verdict is no lost one."""
+    waiting = pull(3, auto=None, labels=("workflow", label))
+    assert update.escalated(waiting) and update.escalated(pull(3, auto=None, labels=("merge",)))
+    assert not update.escalated(pull(3, auto=None, labels=("workflow",)))
+    assert update.choose(reply(waiting)) == f"update 3 {3:040d} escalated"
+    assert update.choose(reply(waiting, pull(9, auto="2026-10-28T08:00:00Z"))) == f"update 9 {9:040d}", "an auto-merge first"
+    assert update.choose(reply(pull(3, auto=None, labels=("workflow", label), behind=0))) == "", "up to date"
 
 
 def test_a_pull_request_whose_approve_waits_for_the_owners_label_is_checked_like_an_escalated_one():
@@ -297,6 +310,25 @@ def test_a_conflict_goes_back_to_an_implementer_and_the_next_one_is_updated(tmp_
     # the review counts its rounds again from this comment: its first words are the ones verdict.py reads
     body = comments[0].split("--body ", 1)[1]
     assert body.startswith(verdict.CONFLICT), body
+
+
+def test_a_conflict_takes_off_the_label_of_the_action_that_the_pull_request_has(tmp_path: Path):
+    """OWL-238 part 1: the label that goes off is the one that the pull request has (one of the five, or `merge`), never another."""
+    conflict = ("pulls/3/update-branch", '{"message":"merge conflict between base and head","status":"422"}', 1)
+    view = [("pr view 3 -R owner/repo --json headRefName", "abc-1239-x\n", 0), ("pr view 3 -R owner/repo --json title", "A title\n", 0)]
+    pulls = reply(pull(3, auto=None, labels=("workflow", "patch-needed")))
+    files = {".github/linear.py": FAKE_LINEAR}
+    run, calls = run_update(tmp_path / "patch", [conflict, *view, ("issues/3/labels?per_page=100", "workflow\npatch-needed\n", 0),
+                                                 ("issues/3/comments", "", 0)], pulls, more={"LINEAR_API_KEY": "key"}, files=files)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "api -X DELETE repos/owner/repo/issues/3/labels/patch-needed" in calls
+    assert not any("labels/merge" in c or "labels/workflow" in c for c in calls)
+    # a read of the labels that fails, or that finds no label of an action, leaves the old rule: the label `merge` goes off
+    for case, read in (("failed", ("issues/3/labels?per_page=100", "", 1)), ("none", ("issues/3/labels?per_page=100", "workflow\n", 0))):
+        run, calls = run_update(tmp_path / case, [conflict, *view, read, ("issues/3/comments", "", 0)], pulls, more={"LINEAR_API_KEY": "key"},
+                                files=files)
+        assert run.returncode == 0, run.stdout + run.stderr
+        assert "api -X DELETE repos/owner/repo/issues/3/labels/merge" in calls and not any("labels/patch-needed" in c for c in calls), case
 
 
 def test_a_conflict_on_a_pull_request_that_waits_for_the_owners_merge_goes_back_to_its_session(tmp_path: Path):

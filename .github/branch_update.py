@@ -204,10 +204,15 @@ def labelled(pull: dict[str, Any], name: str) -> bool:
     return any(label.get("name") == name for label in ((pull.get("labels") or {}).get("nodes") or []))
 
 
+# The labels of an action of the owner on a pull request: `merge` (the old one, until OWL-238 part 3) and the five that replace it
+# (DECISIONS.md "Two states wait on the owner"). A pull request with one of them waits for the owner.
+ACTION_LABELS = ("merge", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
+
+
 def escalated(pull: dict[str, Any]) -> bool:
-    """Whether the pull request carries the label `merge`: it waits for the owner's merge, so it has no
+    """Whether the pull request carries a label of ACTION_LABELS: it waits for the owner's action, so it has no
     auto-merge. A conflict on it goes back to its session as on any other pull request."""
-    return labelled(pull, "merge")
+    return any(labelled(pull, name) for name in ACTION_LABELS)
 
 
 def answered(pull: dict[str, Any], owner: str = "") -> bool:
@@ -361,9 +366,13 @@ def conflict(repo: str, pr: str, head: str, kind: Collection[str], env: Mapping[
         if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/decide").code:
             say(f"::warning::PR #{pr}: the label decide could not be removed: remove it by hand")
     elif "escalated" in kind:
-        # the orchestrator reads the label as a wait on the owner, and the pull request waits on its session now
-        if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/merge").code:
-            say(f"::warning::PR #{pr}: the label merge could not be removed: remove it by hand")
+        # the orchestrator reads the label as a wait on the owner, and the pull request waits on its session now: each label of
+        # ACTION_LABELS that the pull request has goes off (`merge` when the read of the labels fails: the old rule)
+        read = gh("api", f"repos/{repo}/issues/{pr}/labels?per_page=100", "--jq", ".[].name")
+        found = [n for n in ACTION_LABELS if n in read.out.split()] if not read.code else []
+        for name in found or ["merge"]:
+            if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/{name}").code:
+                say(f"::warning::PR #{pr}: the label {name} could not be removed: remove it by hand")
     elif auto and gh("pr", "merge", pr, "-R", repo, "--disable-auto").code:
         say(f"::warning::PR #{pr}: auto-merge could not be turned off")
     move_to_in_progress(view(repo, pr, "headRefName"), view(repo, pr, "title"), env)

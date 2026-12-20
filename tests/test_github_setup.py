@@ -4,6 +4,8 @@ records each write and sends nothing."""
 from __future__ import annotations
 
 import importlib.util
+import json
+import re
 import shutil
 import subprocess
 import sys
@@ -44,8 +46,16 @@ class FakeGitHub:
         return self.replies.get(path)
 
 
+def right_labels() -> list[dict[str, Any]]:
+    """The repository's labels as GitHub lists them when every label of the loop is as the script wants it."""
+    return [{"name": n, "color": c, "description": t} for n, c, t in [*setup.LABELS, *setup.area_labels({})]]
+
+
+LABELS_PATH = f"repos/{NAME}/labels?per_page=100&page=1"
+
+
 def run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], replies: dict[str, Any], *args: str) -> tuple[FakeGitHub, str, int]:
-    fake = FakeGitHub({f"repos/{NAME}": dict(MERGES), **replies})
+    fake = FakeGitHub({f"repos/{NAME}": dict(MERGES), LABELS_PATH: right_labels(), **replies})
     monkeypatch.setattr(setup, "gh", fake)
     opened: list[str] = []
     monkeypatch.setattr(setup.webbrowser, "open", opened.append)
@@ -147,6 +157,47 @@ def test_the_dry_run_reads_and_prints_and_sends_and_opens_nothing(monkeypatch, c
     assert code == 0 and fake.writes == []
     assert "ruleset: would create 'main'" in said and "variable A: new, 1" in said and "opened" not in said
     assert said.rstrip().endswith("dry run: nothing changed")
+
+
+def test_the_labels_of_the_loop_are_made_set_and_then_left(monkeypatch, capsys) -> None:
+    """OWL-238: a missing label is made, a label whose color or description differs is set, nothing is deleted, and a run after
+    the real one prints "labels: unchanged" and sends nothing."""
+    have = [row for row in right_labels() if row["name"] not in ("patch-needed", "backend", "rerun-needed")]
+    have += [{"name": "Rerun-Needed", "color": "000000", "description": "old"}, {"name": "someone-elses", "color": "ffffff", "description": ""}]
+    fake, said, code = run(monkeypatch, capsys, {LABELS_PATH: have}, "--dry-run")
+    assert code == 0 and not [1 for _, p, _ in fake.writes if "/labels" in p]
+    assert "label patch-needed: would make it (eb5757, The owner reads the workflow patch, then adds apply-workflow-patch)" in said
+    assert "label backend: would make it" in said
+    assert "label rerun-needed: would set color 000000 -> eb5757, description old -> The owner reruns the failed job that the comment names" in said
+    assert "labels: unchanged" not in said and "someone-elses" not in said
+    fake, said, code = run(monkeypatch, capsys, {LABELS_PATH: have})
+    methods = [(m, p) for m, p, _ in fake.writes if "/labels" in p]
+    assert methods == [("POST", f"repos/{NAME}/labels"), ("PATCH", f"repos/{NAME}/labels/Rerun-Needed"), ("POST", f"repos/{NAME}/labels")]
+    assert {b["name"] for m, p, b in fake.writes if m == "POST" and p.endswith("/labels")} == {"patch-needed", "backend"}
+    assert not [1 for m, _, _ in fake.writes if m == "DELETE"], "it never deletes a label"
+    fake, said, code = run(monkeypatch, capsys, {})
+    assert code == 0 and not [1 for _, p, _ in fake.writes if "/labels" in p] and "labels: unchanged" in said, "a second run lists nothing"
+
+
+def test_the_list_of_labels_holds_each_label_of_the_loop_once_within_githubs_limit() -> None:
+    names = [n for n, _, _ in setup.LABELS]
+    assert len(set(names)) == len(names) and names[:5] == ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"]
+    assert {"decide", "owner-approved", "apply-workflow-patch", "recheck", "merge"} <= set(names)
+    assert all(len(t) <= setup.LABEL_TEXT_MAX and re.fullmatch(r"[0-9a-f]{6}", c) for _, c, t in [*setup.LABELS, *setup.area_labels({})])
+    assert [n for n, _, _ in setup.area_labels({})] == ["backend", "frontend", "workflow", "infra", "orchestrator", "docs", "business"]
+
+
+def test_a_products_areas_come_from_the_file_that_linear_py_reads(tmp_path, monkeypatch, capsys) -> None:
+    areas = tmp_path / "areas.json"
+    areas.write_text(json.dumps({"backend": "A long text " * 20, "billing": "x" * 300}))
+    got = setup.area_labels({"LINEAR_AREAS_FILE": str(areas)})
+    assert [n for n, _, _ in got] == ["backend", "billing"] and all(len(t) <= setup.LABEL_TEXT_MAX for _, _, t in got)
+    assert got[0][1] == "26b5ce" and got[1][1] == setup.AREA_COLOR, "a default area keeps its color"
+    areas.write_text(json.dumps({"backend": "My server"}))
+    assert setup.area_labels({"LINEAR_AREAS_FILE": str(areas)}) == [("backend", "26b5ce", "My server")], "the file's text, also for a default name"
+    areas.write_text("[]")
+    with pytest.raises(setup.Failed, match="no JSON object"):
+        setup.area_labels({"LINEAR_AREAS_FILE": str(areas)})
 
 
 def test_no_environment_step_and_no_secret_flag() -> None:

@@ -46,6 +46,13 @@ What it does, each step safe to run again:
    event, and makes the policy "allow pull_request_target" (rule `restrict_action_events`), or sets the files of the
    policy that already allows the event. A private repository, or no such workflow: it prints why it does nothing.
 
+7. The loop's labels (OWL-238), from the one list `LABELS` of this file: each label's name, color and description. The five labels
+   of an action of the owner (`owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`,
+   `review-start-needed`), `decide`, `owner-approved`, `apply-workflow-patch`, `recheck`, `merge` while it lives, and one label
+   for each Area (the default areas, or the JSON object of the file that LINEAR_AREAS_FILE names, as `.github/linear.py` reads it). The
+   script reads the repository's labels first, makes each one that is missing, and sets the color and the description of one that
+   differs. It never deletes a label, and it leaves a label that is not in the list as it is. A second run prints "labels: unchanged".
+
 It talks to GitHub through `gh api` (the owner's `gh auth login`), so it holds no token of its own. --dry-run reads the
 current state and prints what it would change, and changes nothing. Standard library only; Python 3.9
 (`/usr/bin/python3`) and newer.
@@ -56,10 +63,13 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import re
 import subprocess
 import sys
+import urllib.parse
 import webbrowser
+from collections.abc import Mapping
 from typing import Any
 
 RULESET = "main"
@@ -67,6 +77,33 @@ RULESET = "main"
 POLICY = "allow pull_request_target"
 EVENT = "pull_request_target"
 API_VERSION = ["-H", "X-GitHub-Api-Version: 2026-03-10"]  # the Actions policies exist in this version of the REST API
+
+# The loop's GitHub labels: (name, color, description). GitHub keeps a description to 100 characters at most. The colors of the states
+# of Linear (`.github/linear.py` COLORS) where a label stands for a state. `merge` stays until OWL-238 part 3 removes it.
+LABELS: tuple[tuple[str, str, str], ...] = (
+    ("owner-approval-needed", "eb5757", "The owner reads the change, then adds owner-approved"),
+    ("merge-needed", "eb5757", "The owner merges this approved workflow change on GitHub"),
+    ("patch-needed", "eb5757", "The owner reads the workflow patch, then adds apply-workflow-patch"),
+    ("rerun-needed", "eb5757", "The owner reruns the failed job that the comment names"),
+    ("review-start-needed", "eb5757", "The owner marks the pull request ready, or starts the review by hand"),
+    ("decide", "f2994a", "The pull request waits for the owner's choice (the issue is in Decide)"),
+    ("owner-approved", "4cb782", "The owner accepts this pull request: the check verdict passes for its head"),
+    ("apply-workflow-patch", "bb87fc", "The owner has read the patch: its workflow pushes it to the branch"),
+    ("recheck", "95a2b3", "The review watchdog starts a new run of the gates with this label"),
+    ("merge", "eb5757", "The pull request waits for the owner's merge (the old label; the five labels *-needed replace it)"),
+)
+# The default Area labels (`.github/linear.py` DEFAULT_AREAS and COLORS), with a description short enough for GitHub
+AREA_LABELS: dict[str, tuple[str, str]] = {
+    "backend": ("26b5ce", "The server's code: the logic, the store, the API, the emails"),
+    "frontend": ("bb87fc", "The browser app: the pages, the styles, the browser tests"),
+    "workflow": ("f2c94c", "How changes are made: agents/, .github/, the hooks, the gates, the skills"),
+    "infra": ("4cb782", "The deploy, the servers, the backups and the outside services"),
+    "orchestrator": ("d97757", "orchestrator/: the process that starts the runs"),
+    "docs": ("95a2b3", "Markdown only: the rules, the decisions, the plans"),
+    "business": ("f2994a", "No code: legal, tax, accounts, the launch, the owner's own use"),
+}
+LABEL_TEXT_MAX = 100
+AREA_COLOR = "4ea7fc"
 
 ADMIN = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}  # the repository admin role: the owner
 
@@ -387,6 +424,67 @@ def step_variables(repo: str, variables: list[tuple[str, str]], dry: bool) -> No
             print(f"variable {name}: already {value}")
 
 
+def area_labels(environ: Mapping[str, str]) -> list[tuple[str, str, str]]:
+    """The Area labels: the default areas, or the JSON object of the file that LINEAR_AREAS_FILE names (area name to text), as
+    `.github/linear.py` `read_areas` reads it. A text of a file is cut to what GitHub keeps."""
+    where = environ.get("LINEAR_AREAS_FILE", "")
+    if not where:
+        return [(name, color, text) for name, (color, text) in AREA_LABELS.items()]
+    try:
+        with open(where, encoding="utf-8") as handle:
+            found = json.load(handle)
+    except (OSError, ValueError) as err:
+        raise Failed(f"LINEAR_AREAS_FILE cannot be read as JSON ({err})") from None
+    if not isinstance(found, dict) or not found or not all(isinstance(v, str) and k for k, v in found.items()):
+        raise Failed("LINEAR_AREAS_FILE holds no JSON object of area name to text")
+    out = []
+    for name, text in found.items():
+        out.append((str(name), AREA_LABELS.get(name, (AREA_COLOR, ""))[0], text[:LABEL_TEXT_MAX]))
+    return out
+
+
+def current_labels(repo: str) -> dict[str, dict[str, Any]]:
+    """The repository's labels by name (lower case: GitHub keeps one label for each name whatever its case), every page."""
+    found: dict[str, dict[str, Any]] = {}
+    page = 1
+    while True:
+        rows = gh(f"repos/{repo}/labels?per_page=100&page={page}") or []
+        for row in rows:
+            found[str(row["name"]).lower()] = dict(row)
+        if len(rows) < 100:
+            return found
+        page += 1
+
+
+def step_labels(repo: str, info: dict[str, Any] | None, areas: list[tuple[str, str, str]], dry: bool) -> None:
+    """Each label of LABELS and of the areas: made when it is missing, and its color and description set when they differ.
+    Nothing is deleted. A repository that does not exist yet has no labels to read."""
+    if info is None:
+        print("labels: after the repository exists")
+        return
+    have = current_labels(repo)
+    changed = 0
+    for name, color, text in [*LABELS, *areas]:
+        if len(text) > LABEL_TEXT_MAX:
+            raise Failed(f"the description of the label {name} has {len(text)} characters: GitHub keeps {LABEL_TEXT_MAX} at most")
+        row = have.get(name.lower())
+        if row is None:
+            print(f"label {name}: {'would make' if dry else 'making'} it ({color}, {text})")
+            if not dry:
+                gh(f"repos/{repo}/labels", "--method", "POST", body={"name": name, "color": color, "description": text})
+            changed += 1
+            continue
+        diff = {k: v for k, v in (("color", color), ("description", text)) if (row.get(k) or "").lower() != v.lower()}
+        if not diff:
+            continue
+        print(f"label {name}: {'would set' if dry else 'setting'} " + ", ".join(f"{k} {row.get(k) or 'none'} -> {v}" for k, v in diff.items()))
+        if not dry:
+            gh(f"repos/{repo}/labels/{urllib.parse.quote(str(row['name']), safe='')}", "--method", "PATCH", body=diff)
+        changed += 1
+    if not changed:
+        print("labels: unchanged")
+
+
 def step_apps(repo: str, apps: list[str], browser: bool, dry: bool) -> None:
     name = repo.split("/", 1)[1]
     if not apps:
@@ -440,6 +538,7 @@ def main(argv: list[str] | None = None) -> int:
                          args.code_owners, args.bypass_admin)
             step_policy(args.repo, info, args.dry_run)
             step_variables(args.repo, variables, args.dry_run)
+        step_labels(args.repo, info, area_labels(os.environ), args.dry_run)
         step_apps(args.repo, args.app, not args.no_browser, args.dry_run)
     except Failed as e:
         print(f"github-setup: {e}", file=sys.stderr)

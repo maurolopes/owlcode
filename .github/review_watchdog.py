@@ -227,7 +227,8 @@ FAILED = {"failure", "startup_failure"}
 PASSED = {"success", "skipped"}  # the other jobs of a review run whose failed `report` alone may run again
 OWNER_LABEL = "owner-approved"
 MERGE = "merge"
-OWNER_WAITS = (MERGE, "decide")  # the labels of the states Merge and Decide: the pull request waits on the owner
+# the labels of the states Merge (or Owner action: the five labels after `merge`) and Decide: the pull request waits on the owner
+OWNER_WAITS = (MERGE, "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "decide")
 VERDICTS = {"APPROVED", "CHANGES_REQUESTED"}  # the reviewer app's reviews that carry a verdict (it also comments)
 DONE = "completed"
 # a run by hand names its pull request in its title (the review workflow's run-name)

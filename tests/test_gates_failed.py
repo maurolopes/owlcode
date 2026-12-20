@@ -213,6 +213,15 @@ def test_a_failed_read_or_write_changes_nothing_else_and_the_next_run_tries_agai
     assert "::warning::PR #7: the comment on the gates failed" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("label", ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"])
+def test_each_label_of_an_action_of_the_owner_goes_off_as_merge_does(monkeypatch, label):
+    """OWL-238 part 1: failed gates send a pull request that waited for the owner back to its session: the label it has goes off."""
+    tools = Tools(monkeypatch, [graphql(pull(labels=(label, "workflow")))])
+    gates.check(ENV)
+    assert f"api -X DELETE repos/owner/repo/issues/7/labels/{label}" in tools.calls
+    assert not any("labels/workflow" in c for c in tools.calls), "an Area label stays"
+
+
 def test_the_label_escalated_goes_off_and_the_move_needs_a_key_and_a_linear_that_answers(monkeypatch, capsys):
     """A pull request that waited for the owner's merge (a code owner's file) waits on its session now, as for a conflict:
     the label goes off. The move needs the issue's key in the branch or the title, and the Linear key."""

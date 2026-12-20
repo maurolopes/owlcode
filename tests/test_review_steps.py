@@ -371,10 +371,17 @@ LABELS = "issues/7/labels?per_page=100"
     ("off", [(LABELS, "bug\nnot-merge\nundecided\n", 0)], [], False),
     ("unread", [(LABELS, "", 1)], [], True),
     ("refused", [("-X DELETE", "", 1), (LABELS, "merge\n", 0)], ["merge"], True),
+    ("owner-approval", [(LABELS, "bug\nowner-approval-needed\n", 0)], ["owner-approval-needed"], False),
+    ("merge-needed", [(LABELS, "merge-needed\n", 0)], ["merge-needed"], False),
+    ("patch", [(LABELS, "patch-needed\nworkflow\n", 0)], ["patch-needed"], False),
+    ("rerun", [(LABELS, "rerun-needed\n", 0)], ["rerun-needed"], False),
+    ("review-start", [(LABELS, "review-start-needed\n", 0)], ["review-start-needed"], False),
+    ("all", [(LABELS, "decide\nmerge\nowner-approval-needed\nmerge-needed\npatch-needed\nrerun-needed\nreview-start-needed\nowner-approved\n", 0)],
+     ["merge", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "decide"], False),
 ])
 def test_a_round_removes_the_labels_of_the_owners_states(tmp_path: Path, case: str, rules: list, removed: list, warns: bool):
-    """A round no longer waits on the owner: the labels of Merge and Decide go (DECISIONS.md "Two states wait on the
-    owner")."""
+    """A round no longer waits on the owner: the labels of Merge, of Owner action (the five of OWL-238 part 1) and of Decide go,
+    and `owner-approved` stays (DECISIONS.md "Two states wait on the owner")."""
     ran = both(tmp_path / case, "labels/merge", "label-off", rules)
     deleted = [c.rsplit("/", 1)[1] for c in ran.calls if c.startswith("api -X DELETE repos/owner/repo/issues/7/labels/")]
     assert ran.code == 0 and deleted == removed

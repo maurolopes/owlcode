@@ -182,7 +182,7 @@ def test_can_start_a_plain_todo_issue() -> None:
     assert orch.can_start(issue(), CFG)
 
 
-@pytest.mark.parametrize("state", ["Triage", "Backlog", "In Progress", "In Review", "Approved", "Merge", "Done", "Canceled"])
+@pytest.mark.parametrize("state", ["Triage", "Backlog", "In Progress", "In Review", "Approved", "Merge", "Owner action", "Done", "Canceled"])
 def test_can_start_only_from_todo(state: str) -> None:
     assert not orch.can_start(issue(state=state), CFG)
 
@@ -1721,6 +1721,8 @@ def test_config_checks_the_session_host_and_the_numbers(tmp_path: Path) -> None:
     assert CFG.session_host == "herdr" and CFG.claim_grace_seconds == 120 and CFG.claim_wait_seconds == 300
     assert CFG.run_command == 'claude --profile {profile}{review_flag}{workers_flag} --permission-mode {permission} --model {model} --effort {effort} {prompt}' and CFG.skill_prompt == "/implement {key} start {token}"
     assert CFG.merge == "Merge" and CFG.merge_label == "merge"
+    assert CFG.owner_action == "Owner action" and CFG.owner_action_labels == (
+        "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"), "OWL-238: both names are read"
 
 
 @pytest.mark.time_machine(datetime.fromisoformat("2026-11-02T11:00:00+00:00"))
@@ -3805,10 +3807,10 @@ def test_the_old_keys_of_the_state_escalated_are_refused_and_the_new_ones_load(t
 
 def test_a_read_states_list_that_names_escalated_is_refused(tmp_path: Path) -> None:
     """OWL-232: `owlcode install` renames the member, and the loader refuses the old state's name and names the install as the fix."""
-    line = '"Approved", "Merge", "Decide"'
-    assert line in EXAMPLE_TEXT, "the example holds the new state"
+    line = '"Approved", "Merge", "Owner action", "Decide"'
+    assert line in EXAMPLE_TEXT, "the example holds both states (OWL-238)"
     path = tmp_path / "read-states.toml"
-    path.write_text(EXAMPLE_TEXT.replace(line, '"Approved", "Escalated", "Decide"'))
+    path.write_text(EXAMPLE_TEXT.replace(line, '"Approved", "Escalated", "Owner action", "Decide"'))
     with pytest.raises(orch.ConfigError, match=r"read_states names Escalated.*`owlcode install` renames it"):
         orch.load_config(path)
     path.write_text(EXAMPLE_TEXT.replace('read_states = ["Todo"', 'read_states = 5  # ["Todo"', 1))
@@ -4503,8 +4505,9 @@ def test_each_holder_carries_the_kind_that_the_view_marks(tmp_path: Path) -> Non
         "docs": [{"key": "ABC-2", "state": "starting", "kind": "building"}]}
 
 
-def test_an_escalated_issue_holds_no_area_so_no_holder_is_marked_yours(tmp_path: Path) -> None:
-    plan, _ = plan_of(tmp_path, [issue("ABC-4", state="Merge", area="infra")], [pr(4, "abc-4-x")], max_runs=3)
+@pytest.mark.parametrize("state", ["Merge", "Owner action"])
+def test_an_escalated_issue_holds_no_area_so_no_holder_is_marked_yours(tmp_path: Path, state: str) -> None:
+    plan, _ = plan_of(tmp_path, [issue("ABC-4", state=state, area="infra")], [pr(4, "abc-4-x")], max_runs=3)
     assert [h for q in plan["areas"] for h in q["holders"]] == [] and plan["yours"] == [{"key": "ABC-4", "pr": 4, "reason": "not clear: read the issue"}]
     assert "yours" not in orch.MARKS
 
@@ -5270,6 +5273,17 @@ def test_a_stale_pull_request_goes_back_to_a_normal_state() -> None:
     assert status(open_pr(commit=25, checks=(run("verdict", "", ago(1), "IN_PROGRESS"),)), "In Review") == ("in review", "")  # a review started
     assert status(open_pr(draft=True, commit=40))[0] == "stale"
     assert status(open_pr(draft=True, commit=40), busy={"ABC-7"}) == ("building", "")  # a session took it again
+
+
+def test_the_state_owner_action_and_each_of_the_five_labels_wait_on_the_owner_as_merge_does() -> None:
+    """OWL-238 part 1: the orchestrator reads Owner action and the five labels next to Merge and `merge`."""
+    assert orch.waits_on_owner(issue(state="Owner action"), CFG) and orch.waits_on_owner(issue(state="Merge"), CFG)
+    assert not orch.waits_on_owner(issue(state="In Review"), CFG)
+    assert status(open_pr(), "Owner action") == ("waits on the owner", "not clear: read the issue")
+    for label in CFG.owner_action_labels:
+        assert status(open_pr(labels=(label,)), "Approved") == ("waits on the owner", "not clear: read the issue"), label
+        assert status(open_pr(labels=(label, "workflow")), "In Progress") == ("waits on the owner", "not clear: read the issue"), label
+    assert status(open_pr(labels=("workflow",)), "Approved")[0] != "waits on the owner", "an Area label is no wait"
 
 
 def test_what_waits_on_the_owner_and_why() -> None:

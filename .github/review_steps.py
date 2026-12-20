@@ -252,18 +252,19 @@ def facts() -> int:
     return 0
 
 
-# The labels of the states that wait on the owner (DECISIONS.md "Two states wait on the owner"): a round takes them off
-OWNER_LABELS = ("merge", "decide")
+# The labels of the states that wait on the owner (DECISIONS.md "Two states wait on the owner"): a round takes them off. `merge` is
+# the old label of an action of the owner (until OWL-238 part 3); the five after it replace it.
+OWNER_LABELS = ("merge", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "decide")
 
 
 def label_off() -> int:
     """A round starts after the owner's answer or after a fix round: the pull request no longer waits on the owner, so the
-    labels `merge` and `decide` go first. A failure only warns, and the review goes on."""
+    labels of OWNER_LABELS go first. A failure only warns, and the review goes on."""
     pr = env("PR")
     labels = gh("api", repo_api(f"issues/{pr}/labels?per_page=100"), "--jq", ".[].name", check=False)
     if labels.returncode != 0:
-        say("::warning::the labels of the pull request could not be read: remove the labels merge and decide by hand"
-            " if they are there")
+        say("::warning::the labels of the pull request could not be read: remove the labels of the owner's wait (merge, decide, "
+            "owner-approval-needed, merge-needed, patch-needed, rerun-needed, review-start-needed) by hand if they are there")
         return 0
     found = text(labels).split("\n")
     for name in [n for n in OWNER_LABELS if n in found]:

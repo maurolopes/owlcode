@@ -906,6 +906,17 @@ def test_answered_takes_the_answer_states_whatever_the_verdicts():
     assert verdict.answered([stay("2026-10-23T10:00:00Z", "2026-10-25T10:00:00Z", "In Review")], [], BOT) == ""
 
 
+def test_answered_reads_the_stays_that_linear_py_finds_in_owner_action(capsys):
+    """OWL-238 part 1: a stay in Owner action is a stay that waits on the owner (`linear.py escalated`), and its exit to Todo is the
+    owner's answer, as an exit from Merge is."""
+    from tests.test_linear import Fake, linear
+    history = [{"createdAt": "2026-12-20T10:00:00.000Z", "fromState": {"name": "Approved"}, "toState": {"name": "Owner action"}},
+               {"createdAt": "2026-12-20T12:00:00.000Z", "fromState": {"name": "Owner action"}, "toState": {"name": "Todo"}}]
+    assert linear.run(["escalated", "ABC-12"], post=Fake(history=history)) == 0
+    stays = json.loads(capsys.readouterr().out)
+    assert verdict.answered(stays, [], BOT) == "2026-12-20T12:00:00.000Z"
+
+
 def test_answered_on_the_command_line(tmp_path):
     """The review workflow passes `linear.py escalated`'s JSON and the reviews file; an empty stays file (no issue, or a
     failed read) prints nothing, so the count starts at the first verdict, as before."""
