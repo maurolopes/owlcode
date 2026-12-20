@@ -110,6 +110,15 @@ def test_in_progress_idle_gives_a_draft_stack_on_a_canceled_base_its_own_reason(
     assert found[1]["reason"] == "draft stack on ABC-9, which is closed: open the pull request"
 
 
+def test_in_progress_idle_gives_a_draft_stack_on_a_duplicate_base_the_ended_stack_reason():
+    mark = [{"body": "Draft stack on ABC-9 (branch abc-9-x)", "created": "2026-11-01T00:00:00Z"}]
+    dup = issue("ABC-1", "In Progress", comments=mark, blocked_by=[{"key": "ABC-9", "state": "Duplicate"}])
+    found = triage.in_progress_idle([dup], [], NOW, CLOSED, ["Canceled"], ["Duplicate"])
+    assert found[0]["reason"] == ("draft stack on ABC-9, which was closed as a duplicate: write `Draft stack ended on ABC-9` "
+                                  "(the branch holds its commits), go back to Todo and stop: the next run starts a new branch from main")
+    assert triage.in_progress_idle([dup], [], NOW, CLOSED, ["Canceled"])[0]["reason"].endswith("which is closed: open the pull request")
+
+
 def test_backlog_unblocked_lists_an_issue_whose_blockers_are_all_closed():
     issues = [issue("ABC-1", "Backlog", blocked_by=[{"key": "ABC-7", "state": "Done"}, {"key": "ABC-8", "state": "Canceled"}]),
               issue("ABC-2", "Backlog", blocked_by=[{"key": "ABC-7", "state": "Done"}, {"key": "ABC-9", "state": "In Review"}]),
@@ -492,18 +501,22 @@ def test_the_command_reads_the_team_every_open_issue_and_the_pull_requests(capsy
                           inverseRelations={"nodes": [blocker("ABC-1", "Done"), blocker("ABC-2", "Duplicate")]}),
                    listed("ABC-9", "Duplicate"),
                    listed("ABC-10", "Backlog", priority=3, estimate=1, labels=area,
-                          inverseRelations={"nodes": [blocker("ABC-3", "Canceled")]})]]
+                          inverseRelations={"nodes": [blocker("ABC-3", "Canceled")]}),
+                   listed("ABC-11", "In Progress", priority=3, estimate=1, labels=area,
+                          inverseRelations={"nodes": [blocker("ABC-4", "Duplicate")]},
+                          comments={"nodes": [{"createdAt": "2026-10-01T00:00:00Z", "body": "Draft stack on ABC-4 (branch abc-4-x)", "user": None}]})]]
     pulls = [{"number": 3, "headRefName": "abc-7-x", "commits": [{"committedDate": datetime.now(UTC).isoformat()}]}]
     assert linear.run(["triage-checks", "abc"], post=fake, pulls=lambda: pulls) == 0
     found = json.loads(capsys.readouterr().out)
     checks = {name: keys(check["cases"]) for name, check in found["checks"].items()}
     assert checks["triage_unset"] == ["ABC-5"] and checks["area_count"] == ["ABC-5"]
-    assert checks["in_progress_idle"] == [] and checks["wrong_team"] == [], "the loop's own repository: no loop_file"
+    assert checks["in_progress_idle"] == ["ABC-11"] and checks["wrong_team"] == [], "the loop's own repository: no loop_file"
+    assert "closed as a duplicate" in found["checks"]["in_progress_idle"]["cases"][0]["reason"], "the team's Duplicate states"
     assert checks["backlog_unblocked"] == ["ABC-8", "ABC-10"], "a blocker in Duplicate is closed"
     reasons = {c["key"]: c["reason"] for c in found["checks"]["backlog_unblocked"]["cases"]}
     assert reasons["ABC-10"].startswith("a blocker was canceled: ABC-3 (Canceled)")
     assert reasons["ABC-8"].startswith("every blocker is closed")
-    assert "ABC-9" not in json.dumps(found["checks"]) and found["read"]["open_issues"] == 5, "an issue in Duplicate is not open"
+    assert "ABC-9" not in json.dumps(found["checks"]) and found["read"]["open_issues"] == 6, "an issue in Duplicate is not open"
     assert [i["identifier"] for i in found["triage"]] == ["ABC-5"] and found["read"]["open_pull_requests"] == 1
     assert [n for n, _ in fake.calls if n == "Entered"] == []
     assert not {"Move", "Set", "Comment", "Create", "Describe", "Label", "Unlabel"} & {n for n, _ in fake.calls}

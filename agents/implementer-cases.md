@@ -137,15 +137,15 @@ In Review, or in Approved with its pull request open) works ahead of that blocke
 5. When the blocker goes to Decide or Merge, write one comment on your issue that starts with `Draft stack ended on KEY` (it clears
    the mark of step 1; then the blocker's key, its state, and your branch with what it holds), move your issue back to Todo, and stop: the owner's answer can change the blocker's approach.
    The next run starts when the blocker is in review again, and keeps your branch (step 5 of "Before you change a
-   file"). When the blocker is Canceled, do the same, and the comment also says that your branch holds the blocker's
+   file"). When the blocker is Canceled or Duplicate, do the same, and the comment also says that your branch holds the blocker's
    commits: the next run starts a new branch from main (`abc-12-short-name-2`) and copies over only your own commits.
 
 The blocked-by link stays as it is: the start reads it, and the issue tracker shows why the issue waits.
 
 **The resume.** An issue already In Progress is yours when it is a draft stack: the newest of its comments that start
 with "Draft stack" says "Draft stack on KEY" (a later "Draft stack ended on KEY" clears the mark), its branch is on
-origin, and it has no pull request. It resumes when its blocker is Done, when the blocker is in Decide, Merge or
-Canceled (go to step 5 above), or when the blocker's branch has commits that its branch does not have: go on
+origin, and it has no pull request. It resumes when its blocker is Done, when the blocker is in Decide, Merge,
+Canceled or Duplicate (go to step 5 above), or when the blocker's branch has commits that its branch does not have: go on
 at the step above that fits. An issue in In Progress without that mark is an ordinary claim, whatever its
 blocker's state.
 
