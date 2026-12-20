@@ -65,9 +65,10 @@ no SSH login, no Paseo daemon. The service runs there (the installed copy's `run
 the `security` commands that store the service's items at a hidden prompt (`admin_orchestrator`). It also installs mise, mise's
 `gh` and the `paseo` link there, as that user (OWL-77, `orchestrator_tools`).
 
-The owner runs `admin`, `check` and `models` through the launcher `.workflow/approved_run.py`: this script
-merges on the reviewer's verdict, and the launcher shows what changed in it since the owner's last yes and asks one yes
-before it runs this script with the owner's rights.
+The owner runs `admin`, `check` and `models` through the launcher `.workflow/approved_run.py`: this script is a guarded
+file (.github/guarded; the owner's call, 2026-12-20, OWL-242), so it merges on the reviewer's approve only when the
+reviewer's guard check passes. The launcher refuses a checkout that is not `origin/main`, prints one line for each pull
+request that changed this script since the owner's last yes, and asks one yes before it runs the script with the owner's rights.
 
 herdr detects an agent by its pane's foreground process, which is `sudo` behind `sudo -iu`, so the owner's herdr reaches
 the agent over SSH on 127.0.0.1: sshd lets only this user in, from this Mac, with the owner's key for it, and

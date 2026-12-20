@@ -295,9 +295,10 @@ item) until its last session closes. Keep the old password item in the keychain 
 names the old endpoint, the host in force lists it, and a wake and the close of a workspace go to the endpoint that
 listed the key's session, not to the key's new endpoint.
 
-`deploy/` holds the service. It merges on the verdict, and the owner checks it when it runs: each `owlcode` command
-goes through the owner's launcher `.workflow/approved_run.py`, which shows what changed in `install.py`, `service.py`
-and `agent_user.py` since the owner's last yes and asks one yes first. The service is a LaunchAgent (root's plist) in the agents' user domain that runs a
+`deploy/` holds the service. It is a guarded folder (.github/guarded): a change merges on the reviewer's approve only when
+its guard check passes. Each `owlcode` command goes through the owner's launcher `.workflow/approved_run.py`, which
+refuses a checkout that is not `origin/main`, prints one line for each pull request that changed `install.py`,
+`service.py` or `agent_user.py` since the owner's last yes (`d` at the question prints the full diff) and asks one yes first. The service is a LaunchAgent (root's plist) in the agents' user domain that runs a
 copy root owns, never the checkout (after a restart `owlcode unlock` unlocks its keychain in its own
 session; for the orchestrator's own user, the boot job loads it after a restart); `owlcode install` installs it after a dry round of the old and the new code side by side.
 

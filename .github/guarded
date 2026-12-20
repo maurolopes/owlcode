@@ -10,12 +10,13 @@
 # nothing and run nowhere, so they merge on the verdict: the lines with no second word take them out of their folder. A
 # skill's other files check nothing either; its SKILL.md is guarded: its frontmatter can grant tools or declare hooks in
 # the owner's session. A new file in agents/ is guarded until a line here says otherwise. `orchestrator/deploy/` and
-# `.workflow/agent_user.py` run only when the owner runs them, so the owner checks them then: the launcher
-# `.workflow/approved_run.py` shows what changed since the owner's last yes.
+# `.workflow/agent_user.py` run when the owner runs them, as root or through sudo: they are guarded like the rest (the
+# owner's call, 2026-12-20, OWL-242; it replaces the call of 2026-11-23 that let them merge on the verdict). The owner did
+# not read the diff that the launcher `.workflow/approved_run.py` printed, so the merge is the check, and the launcher
+# keeps only the stop that no merge check gives: a checkout that is not `origin/main`.
 /.github/              guarded
 /.githooks/            guarded
 /.workflow/            guarded
-/.workflow/agent_user.py
 /.claude/              guarded
 /.agents/              guarded
 /.agents/skills/
@@ -28,6 +29,7 @@
 /agents/planner.md
 /mise.toml             guarded
 /bin/                  guarded
+/orchestrator/deploy/ guarded
 /pyproject.toml        guarded
 /uv.lock               guarded
 /.python-version       guarded
