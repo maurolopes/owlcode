@@ -15,8 +15,11 @@ on the splitter knowing the form. After the reading below finds no kill, three t
     `pidof`: `PID=$(pgrep x); kill $PID`. The guard cannot tell where `$PID` came from;
   - a shell that reads its script from a pipe, when an earlier command of the line names a kill (`echo pkill x | sh`,
     `{ echo pkill x; } | sh`);
-  - a program, a `source`, or a shell's script that is the output of a substitution, when the substitution names a kill
-    (`$(echo pkill) -f vite`, `eval $(echo pkill x)`, `bash <(echo pkill x)`).
+  - a substitution that names a kill (`$(echo pkill)`) in the words of a program outside READERS, which may run what it
+    prints (`$(echo pkill) -f vite`, `watch $(echo pkill x)`, `sh <<< $(echo pkill x)`), and a `<(...)` that names a kill as
+    the script of a shell or `source` (`bash <(echo pkill x)`);
+  - a command that `xargs` runs (a program outside READERS) or `parallel`, after an earlier command of the line that names
+    a kill (`echo pkill x | xargs sh -c`, `echo pkill x | parallel`).
 A bare `kill`, `pgrep` or `pidof` that is an argument of a program outside READERS, or the value of an assignment, counts as
 a `kill` or a finder in the command (`pgrep x | parallel kill`, `stdbuf -oL pgrep x | xargs kill`, `F=pgrep; kill $($F x)`).
 A part that the guard cannot read at all is refused when it names a kill (a bare `pkill` or `killall`, or `kill` with
@@ -669,8 +672,10 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
                     return True
                 if depth >= DEPTH and any(names_a_kill(bodies[n]) for n in fed):
                     return True
-            # `echo pkill x | sh`: the shell runs what an earlier command printed, which the guard cannot read
-            if before and reads_its_input(run):
+            # `echo pkill x | sh`: the shell runs what an earlier command printed, which the guard cannot read. So does
+            # `xargs` with a program that is no reader (`xargs sh -c`), and `parallel` with no command of its own
+            xargs = any(bare_name(word) == "xargs" for word in simple[:len(simple) - len(run)])
+            if before and (reads_its_input(run) or name == "parallel" or (xargs and name not in READERS)):
                 return True
             if name in BY_NAME:
                 return True
@@ -679,8 +684,9 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
                 return True
             if name not in READERS and name != "eval" and name not in SHELLS:
                 note_words(run[1:], state)
-            # `$(echo pkill) -f vite`, `eval $(echo pkill x)`, `bash <(echo pkill x)`: what a substitution prints runs as a script
-            printed = mark_scripts(run[:1], scripts, "$`")
+            # `$(echo pkill) -f vite`, `watch $(echo pkill x)`, `sh <<< $(echo pkill x)`, `bash <(echo pkill x)`: a program that
+            # is no reader may run what a substitution prints, as its program, its argument or its script
+            printed = mark_scripts(run, scripts, "$`") if name not in READERS else []
             if name in SHELLS or name in ("source", "."):
                 printed += mark_scripts(run[1:], scripts, "<")
             if any(mentions(script) for script in printed):
