@@ -164,7 +164,12 @@ say so and ask the owner first.
   label `decide` for started work: a run's question, a `needs-decision` verdict and a round past the last go there.
   OWL-127 brings the section "Decision" for a new issue, in place of the `Question:` issue (agents/planner.md "The
   issue", State). OWL-128 (2026-12-20) renames Escalated to Merge and the label `escalated` to `merge`: `linear.py setup` renames the
-  state in place, so its issues stay in it. The rule:
+  state in place, so its issues stay in it. OWL-238 (2026-12-20, the owner's call from OWL-234, which was canceled as too large) replaces
+  Merge by the state Owner action and the label `merge` by one label for each action of the owner (`owner-approval-needed`,
+  `merge-needed`, `patch-needed`, `rerun-needed`, `review-start-needed`): a pull request with red gates once waited with `merge` and told the owner
+  to merge what no review had read. The change ships in three parts with no rename (part 1 adds the names and reads them, part 2 writes them,
+  part 3 removes the old names), so that no pull request must merge at a set moment and each part reverts alone (agents/README.md "The issue
+  states"). The rule:
   - One feature is one issue. Its open choice is a section "Decision" in that issue: the question, the options, what
     each costs and a recommendation. This reverses the rule of 2026-11-23 that put each choice in a second issue,
     `Question: ...`, that blocked the work issue: one feature became two issues, and its record was in two places.

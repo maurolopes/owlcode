@@ -1456,3 +1456,26 @@ def test_a_no_verdict_check_of_a_skipped_model_step_is_no_try():
     assert choose(skipped, runs=(passed,), jobs=read) == []
     assert watchdog.failed_reviews([skipped], [passed]) == []
     assert verdict.NO_VERDICT["success"].startswith(watchdog.NO_VERDICT_MODEL_ENDED), "a change in verdict.py would stop the retry"
+
+
+# OWL-238 part 1: the five labels of an action of the owner wait on the owner like `merge`
+
+ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
+
+
+def test_each_label_of_an_action_of_the_owner_waits_on_the_owner_as_merge_does():
+    """A pull request with one of the five labels gets what one with `merge` gets (and nothing that `decide`'s waiting skips):
+    the review's dispatch, the approve note, the conflict, and no recheck, no merge try, no redispatch."""
+    assert set(ACTION_LABELS) | {"merge", "decide"} == set(watchdog.OWNER_WAITS)
+    conflict = {"mergeable": "CONFLICTING"}
+    failed = run(7, status="completed", conclusion="failure")
+    runs = {GATES: [], LEAK: []}
+    for label in ("merge", *ACTION_LABELS):
+        assert choose(pull(7, reviews=(approve(7),), labels=(label,))) == [(7, "approve-note")], label
+        assert choose(pull(7, labels=(label,))) == [(7, "dispatch")], label
+        assert choose(pull(7, labels=(label,), verdict=True)) == [], label
+        assert choose(pull(7, labels=(label,), **conflict)) == [(7, "conflict")], label
+        assert choose(failed_head(labels=(label,)), runs=(failed,), jobs={"1": jobs("review", "report")}) == [], label
+        assert recheck(gated(7, labels=(label,)), runs=runs) == [], label
+        assert merge_names(stuck(7, labels=(label,))) == [], label
+    assert [a["action"] for a in recheck(gated(7, labels=("workflow",)), runs=runs)] == ["recheck"], "an Area label waits for nothing"

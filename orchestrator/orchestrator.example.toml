@@ -263,10 +263,11 @@ halt_notice_area = "orchestrator"   # Area label of the hands-off setup notice i
 team = "ABC"
 # linear_key_env = "LINEAR_API_KEY"   # optional: the variable of this team's Linear key; this is the default (see [[product]] below)
 script = ".github/linear.py"        # the module that reads Linear (its `Linear` class and `http_post`), a path from the working folder
-read_states = ["Todo", "In Progress", "In Review", "Approved", "Merge", "Decide"]   # Decide: an open choice; its issue waits on the owner, as in Merge
+read_states = ["Todo", "In Progress", "In Review", "Approved", "Merge", "Owner action", "Decide"]   # Decide: an open choice; its issue waits on the owner, as in Merge and Owner action
 todo = "Todo"
 in_progress = "In Progress"
 merge = "Merge"
+owner_action = "Owner action"              # the state that replaces Merge (OWL-238): read now, written from part 2 on
 canceled = "Canceled"                      # an issue the owner dropped: its open pull request closes (cancel_grace_minutes)
 stack_states = ["In Review", "Approved"]   # a blocker in one of these, with its pull request open, lets an issue start as a draft stack
 closed_states = ["Done", "Canceled", "Duplicate"]
@@ -291,6 +292,8 @@ conflict_comment = "The branch update found a merge conflict with main."   # the
 conflict_author = "acme-implementer"        # its author: the implementer app's login, as `gh pr list` gives it (its slug).
                                            # A `[[product]]` with its own app pair names its own (see below)
 merge_label = "merge"                   # the label on the pull request of an issue in Merge (agents/README.md "The issue states")
+owner_action_labels = ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"]
+                                        # the five labels that replace `merge` (OWL-238): one for each action of the owner
 
 # More products: one `[[product]]` table for each team after the first; the team and the repo above are the first
 # product's (the tables above). Each names its Linear `team`, its `repo` and `run_cwd` (the agents' clone, where its runs open), and may name `areas`,

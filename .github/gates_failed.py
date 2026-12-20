@@ -42,6 +42,8 @@ from typing import Any, NamedTuple
 HERE = Path(__file__).resolve().parent
 FAILED_GATES = "The gates failed on this approved head"  # verdict.py's FAILED_GATES: the review counts its rounds from it
 VERDICT = "verdict"
+# The labels of an action of the owner on a pull request (branch_update.py ACTION_LABELS): `merge`, and the five that replace it (OWL-238)
+ACTION_LABELS = ("merge", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
 # the conclusions of a completed check run that count as a pass (GitHub's required checks pass on these)
 PASSED = {"SUCCESS", "NEUTRAL"}
 QUERY = """query($owner: String!, $name: String!) {
@@ -180,10 +182,11 @@ def send_back(repo: str, pull: Mapping[str, Any], bad: list[Mapping[str, Any]], 
         # a label of an app starts a new run of the gates (the review watchdog's `recheck`, and any other label), and a pass of it
         # must not merge a head whose gate failed: only the owner's rerun does (verdict-rerun.yml turns auto-merge on again)
         say(f"::warning::PR #{number}: auto-merge could not be turned off: turn it off by hand")
-    if "merge" in [str(n.get("name")) for n in (pull.get("labels") or {}).get("nodes") or []]:
-        # the pull request waited for the owner's merge, and now it waits on its session
-        if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/merge").code:
-            say(f"::warning::PR #{number}: the label merge could not be removed: remove it by hand")
+    for name in [str(n.get("name")) for n in (pull.get("labels") or {}).get("nodes") or []]:
+        if name in ACTION_LABELS:
+            # the pull request waited for the owner's action, and now it waits on its session
+            if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/{name}").code:
+                say(f"::warning::PR #{number}: the label {name} could not be removed: remove it by hand")
     move_to_in_progress(pull, env)
 
 

@@ -170,24 +170,32 @@ def size_band(changed: int) -> str:
     return BANDS[-1][1]
 
 
-OWNER_MERGE_LABELS = ("merge", "escalated")  # the label of the state Merge, and its name before OWL-128 (2026-12-20): a window can hold both
+# the label of the state Merge, its name before OWL-128 (2026-12-20): a window can hold both; and the five labels of the state Owner
+# action that replace it (OWL-238)
+OWNER_MERGE_LABELS = ("merge", "escalated", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
+
+
+def owner_dwell(pr: Mapping[str, Any]) -> dict[str, float]:
+    """Minutes that each label of OWNER_MERGE_LABELS was on the pull request: each labeled event to the next unlabeled event of the
+    same label, or to the merge. A label that was never on is no key."""
+    on: dict[str, str] = {}
+    total: dict[str, float] = {}
+    for e in sorted(pr["timelineItems"]["nodes"], key=lambda e: e.get("createdAt") or ""):
+        name = (e.get("label") or {}).get("name")
+        if name not in OWNER_MERGE_LABELS:
+            continue
+        if e["__typename"] == "LabeledEvent" and name not in on:
+            on[name] = e["createdAt"]
+        elif e["__typename"] == "UnlabeledEvent" and name in on:
+            total[name] = total.get(name, 0.0) + (minutes(on.pop(name), e["createdAt"]) or 0)
+    for name, since in on.items():
+        total[name] = total.get(name, 0.0) + (minutes(since, pr["mergedAt"]) or 0)
+    return total
 
 
 def merge_minutes(pr: Mapping[str, Any]) -> float:
-    """Minutes that the label `merge` (or `escalated`, its old name) was on: each labeled event to the next unlabeled one, or to the merge."""
-    on: str | None = None
-    total = 0.0
-    for e in sorted(pr["timelineItems"]["nodes"], key=lambda e: e.get("createdAt") or ""):
-        if (e.get("label") or {}).get("name") not in OWNER_MERGE_LABELS:
-            continue
-        if e["__typename"] == "LabeledEvent" and on is None:
-            on = e["createdAt"]
-        elif e["__typename"] == "UnlabeledEvent" and on is not None:
-            total += minutes(on, e["createdAt"]) or 0
-            on = None
-    if on is not None:
-        total += minutes(on, pr["mergedAt"]) or 0
-    return total
+    """Minutes that a label of OWNER_MERGE_LABELS (`merge`, `escalated` or one of the five of the state Owner action) was on, in all."""
+    return sum(owner_dwell(pr).values())
 
 
 def check_runs(pr: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
@@ -336,8 +344,13 @@ def loop_numbers(prs: Sequence[Mapping[str, Any]], owner: str, reviewer: str = R
     rows.append(("the owner's wait after the last approve",
                  f"{sum(w or 0 for w in waits) / 60:.0f} h in all, {100 * sum(w or 0 for w in waits) / whole:.0f}% of the ready-to-merge time; "
                  + fmt(median_p90(waits)) if whole else "none"))
-    # merge dwell: the hours the label `merge` (or `escalated`) was on, summed over the pull requests
+    # merge dwell: the hours that a label of the owner's wait was on, summed over the pull requests
     rows.append(("merge dwell", f"{sum(merge_minutes(pr) for pr in prs) / 60:.0f} h in all"))
+    # the dwell of each label: the five labels of the state Owner action (OWL-238) each have a row once a pull request carried them
+    each = [owner_dwell(pr) for pr in prs]
+    for name in OWNER_MERGE_LABELS:
+        if any(name in d for d in each):
+            rows.append((f"dwell of {name}", f"{sum(d.get(name, 0.0) for d in each) / 60:.0f} h in all"))
     # the gates' and the review's durations: each successful check run on the pull request's commits, start to end
     for name in ("python", "web", "review"):
         rows.append((f"check {name}", fmt(median_p90(minutes(r["startedAt"], r["completedAt"]) for pr in prs

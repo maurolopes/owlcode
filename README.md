@@ -121,7 +121,7 @@ owlcode version                                     show the installed commit an
 owlcode models                                      show the inference catalog's valid combinations and token prices
 owlcode models-check                                compare catalog IDs with the providers' model lists, as the agents' user
 owlcode admin [--project TEAM|--orchestrator NAME]  make the agents' group, user and home, and copy agent_user.py there; the user is [service] user of the config, or with --project the agent_user of that team's table, with its clone and Paseo port, or with --orchestrator NAME the orchestrator's own user, with its keychain, mise, gh and the paseo link: no session runs there (sudo)
-owlcode github-setup OWNER/REPO [FLAG ...]          set up a product's GitHub repository as the loop needs it: the merge settings, the ruleset, the Actions policy for `pull_request_target`, the Actions variables and the apps' install pages, with your gh login; --dry-run first, --help for the flags
+owlcode github-setup OWNER/REPO [FLAG ...]          set up a product's GitHub repository as the loop needs it: the merge settings, the ruleset, the Actions policy for `pull_request_target`, the Actions variables, the loop's labels (made when missing, color and description set when they differ, never deleted) and the apps' install pages, with your gh login; --dry-run first, --help for the flags
 ```
 
 Each command runs the script that its `mise` task ran before, through `.workflow/approved_run.py` (`version` runs in the owlcode process, with no script and no sudo; `watch` and `notify-test` run the installed `orchestrator.py` through `sudo` and skip it too; `models-check` runs as the
