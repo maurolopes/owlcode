@@ -155,11 +155,12 @@ def test_a_run_with_no_edit_prints_the_whole_run(tmp_path):
     rows += read("a", 1000, "r1", str(tmp_path / "a.md"), "a" * 10)
     rows += read("b", 3000, "r2", str(tmp_path / "bad name.md"), "b" * 20)
     rows += read("c", 2000, "r3", "/elsewhere/c.md", "c" * 30)
+    rows += read("d", 2500, "r4", str(tmp_path / "../../home/u/x.md"), "d" * 40)
     reads, tokens, edited = REPORT["claude_reads"](rows, PROMPT, [tmp_path])
     assert REPORT["read_lines"](reads, tokens, edited) == [
-        "Read in the whole run (no file edit): 60 bytes in 3 files, 3,000 input tokens at the largest call",
+        "Read in the whole run (no file edit): 100 bytes in 4 files, 3,000 input tokens at the largest call",
         "Largest reads: a.md 10",
-    ], "a path that fails NAME, or is outside the roots, is counted but not printed"
+    ], "a path that fails NAME, or is outside the roots (also through `..`), is counted but not printed"
 
 
 def test_records_with_no_file_reads_print_the_input_tokens_only(tmp_path, monkeypatch, capsys):

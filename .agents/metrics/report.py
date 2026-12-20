@@ -157,7 +157,7 @@ def relative(path, roots):
         return None
     for root in roots:
         try:
-            found = str(Path(path).relative_to(root))
+            found = str(Path(os.path.normpath(path)).relative_to(root))  # `..` cannot leave the root
         except ValueError:
             continue
         return found if NAME.fullmatch(found) else None
