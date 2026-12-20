@@ -1,8 +1,11 @@
 """The kill guard (.agents/guards/kill_by_pid.py), read through the guards' contract: a kill by name or of a process group is refused, wherever
 it stands in the command line (also in a command substitution, `eval` or after a shell keyword), and so is a kill of the PIDs that `pgrep` or
-`pidof` found; a kill by PID, and a command that only names `pkill`, pass. Other runs share the agents' user."""
+`pidof` found; a kill by PID, and a command that only names `pkill`, pass. What the guard cannot read, it refuses (the last tests): a
+command that names `pkill` or `killall` as a bare word, or `kill` next to `pgrep` or `pidof`, is refused unless the guard reads every part
+of it and finds no kill by name. Other runs share the agents' user."""
 
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +23,55 @@ def answer(action: str, python: str = sys.executable) -> dict[str, object]:
 
 def guard(command: str) -> dict[str, object]:
     return answer(json.dumps({"action": "shell", "command": command, "cwd": "/tmp"}))
+
+
+# Each kill form of the issue, crossed with each wrapper form below: a kill by name in a wrapper that the splitter does not know
+# passed once, and the next unknown form would pass too (OWL-209).
+KILL_FORMS = {
+    "pkill": "pkill -f vite",
+    "killall": "killall node",
+    "kill-pgrep": "kill $(pgrep -f vite)",
+    "pgrep-xargs": "pgrep -f vite | xargs kill",
+    "group": "kill -- -1234",
+}
+WRAPPER_FORMS = {
+    "substitution": 'x="$(KILL)"',
+    "backticks": "echo `KILL`",
+    "eval": 'eval "KILL"',
+    "sh-c": "sh -c 'KILL'",
+    "heredoc": "bash <<EOF\nKILL\nEOF",
+    "if": "if true; then KILL; fi",
+    "loop": "for i in 1 2; do KILL; done",
+    "brace": "{ KILL; }",
+    "subshell": "( KILL )",
+    "pipeline": "true | KILL",
+}
+PLAIN_KILL = "kill 1234"
+
+
+@pytest.mark.parametrize("wrapper", WRAPPER_FORMS)
+@pytest.mark.parametrize("kill", KILL_FORMS)
+def test_each_kill_form_in_each_wrapper_form_is_refused(kill: str, wrapper: str) -> None:
+    command = WRAPPER_FORMS[wrapper].replace("KILL", KILL_FORMS[kill])
+    assert guard(command)["allow"] is False, command
+
+
+@pytest.mark.parametrize("wrapper", WRAPPER_FORMS)
+def test_a_plain_kill_by_pid_in_each_wrapper_form_passes(wrapper: str) -> None:
+    command = WRAPPER_FORMS[wrapper].replace("KILL", PLAIN_KILL)
+    assert guard(command) == {"allow": True}, command
+
+
+@pytest.mark.parametrize("command", [  # the six cases that a product found in November, one cause
+    "echo `pkill node`",
+    'x="$(killall node)"',
+    'eval "pkill x"',
+    "if pgrep -f vite >/dev/null; then pkill -f vite; fi",
+    "bash <<EOF\npkill -f vite\nEOF",
+    "{ pgrep -f vite; } | while read p; do kill $p; done",
+])
+def test_the_six_forms_of_the_issue_are_refused(command: str) -> None:
+    assert guard(command)["allow"] is False, command
 
 
 @pytest.mark.parametrize("command", [
@@ -278,6 +330,89 @@ def test_a_kill_by_name_or_of_a_group_is_refused(command: str) -> None:
     'echo "pkill x >&" | cat',  # a quoted `>&` is text
 ])
 def test_a_kill_by_pid_and_other_commands_pass(command: str) -> None:
+    assert guard(command) == {"allow": True}, command
+
+
+def nested(command: str, levels: int) -> str:
+    """The command inside `levels` scripts of `bash -c`: deeper than the guard reads."""
+    for _ in range(levels):
+        command = "bash -c " + shlex.quote(command)
+    return command
+
+
+@pytest.mark.parametrize("command", [
+    # a program that the guard does not know may run its arguments: the bare word `pkill` or `killall` there is refused
+    "find . -name x -exec pkill vite \\;",
+    "find /tmp -maxdepth 1 -execdir killall node {} +",
+    "watch pkill vite",
+    "setsid killall node",
+    "parallel pkill ::: vite node",
+    "ssh localhost pkill vite",
+    "alias k=pkill",
+    "export STOP=killall",
+    "CMD=killall; $CMD node",
+    "FOO=1 BAR=/usr/bin/pkill",
+    # `kill` and `pgrep` or `pidof` in one command, and the PIDs of the kill are not plain numbers
+    "PID=$(pgrep -f vite); kill $PID",
+    'pids=$(pidof node); kill -9 "$pids"',
+    "pgrep -f vite > pids.txt; kill $(cat pids.txt)",
+    "pgrep -f vite > pids.txt; xargs kill < pids.txt",
+    "pgrep -f vite | wc -l; kill $pid",
+    "if pgrep -f vite; then kill $pid; fi",
+    # a shell that reads its script from a pipe, fed by a command that names a kill
+    "echo pkill vite | sh",
+    "printf 'killall node\\n' | bash",
+    "echo 'kill $(pgrep -f vite)' | sh",
+    "echo 'pkill x' | tee run.sh | bash -s",
+    # a part that the guard stops reading: a script deeper than DEPTH, and a line it cannot split
+    pytest.param(nested("pkill -f vite", 5), id="deep: pkill f vite"),
+    pytest.param(nested("echo $(killall node)", 5), id="deep: echo killall node"),
+    pytest.param(nested("kill $(pgrep -f vite)", 5), id="deep: kill pgrep f vite"),
+    pytest.param(nested("echo 'pkill x'", 5), id="deep: echo pkill x"),  # the guard cannot tell text from a command
+    "pkill -f vite 'unclosed",
+    "killall node \\",
+    'kill $(pgrep -f vite) "unclosed',
+])
+def test_a_command_that_the_guard_cannot_read_and_that_names_a_kill_is_refused(command: str) -> None:
+    done = guard(command)
+    assert done["allow"] is False, command
+    assert "by their PID" in str(done["message"])
+
+
+@pytest.mark.parametrize("command", [
+    # the word as data: a program that only reads or prints its arguments
+    "grep pkill agents/implementer.md",
+    "grep -rn killall .",
+    "rg pkill",
+    "git log -S pkill",
+    "gh search code killall",
+    "man pkill",
+    "which killall",
+    "type pkill",
+    "echo pkill",
+    "echo killall node | cat",
+    "case $x in pkill) kill 1234;; esac",
+    "for pkill in a b; do echo $pkill; done",
+    # a kill by a plain PID, with a finder in the same command
+    "pgrep -f vite; kill 1234",
+    "pgrep -f vite >/dev/null && kill $!",
+    "sleep 100 & pgrep sleep | wc -l; kill %1",
+    "if pgrep x; then kill -9 1234 5678; fi",
+    "kill -l; pgrep x",
+    # no kill is named, whatever the guard cannot read
+    "kill $PID",
+    "kill %1",
+    "ls | bash",
+    "cat run.sh | sh",
+    "echo hello | sh",
+    pytest.param(nested("kill 1234", 5), id="deep: kill 1234"),
+    pytest.param(nested("echo hello", 5), id="deep: echo hello"),
+    pytest.param(nested("ls", 5), id="deep: ls"),
+    "echo 'unclosed pkill",
+    "ls 'unclosed",
+    "ls \\",
+])
+def test_a_command_that_names_no_kill_or_reads_clean_passes(command: str) -> None:
     assert guard(command) == {"allow": True}, command
 
 

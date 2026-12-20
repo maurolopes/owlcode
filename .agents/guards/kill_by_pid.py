@@ -4,6 +4,21 @@ kill can stop another run's server or browser (the rule: agents/implementer.md "
 PIDs that `pgrep` or `pidof` found is a kill by name too: `kill $(pgrep -f NAME)` and `pgrep -f NAME | xargs kill` are
 refused. A plain `kill PID` passes.
 
+The rule: what the guard cannot read, it refuses (OWL-209). A shell form that the splitter below does not know passed
+once (a substitution, `eval`, a heredoc and a brace group each needed one more rule), so a kill by name must not depend
+on the splitter knowing the form. After the reading below finds no kill, three things still refuse a command:
+  - a bare word `pkill` or `killall` (the shell's word, with its quotes gone) that is an argument, or the value of an
+    assignment, unless the program only reads or prints its arguments (READERS: `grep`, `rg`, `git`, `man`, `echo`, ...):
+    `find -exec pkill x +`, `watch pkill x`, `CMD=killall; $CMD x`, `alias k=pkill`. A word in a longer quoted string
+    (`echo 'never pkill'`) is text and passes;
+  - a `kill` with an argument that is no plain PID (a number, `$!`, a job `%1`) in a command that also runs `pgrep` or
+    `pidof`: `PID=$(pgrep x); kill $PID`. The guard cannot tell where `$PID` came from;
+  - a shell that reads its script from a pipe, when an earlier command of the pipeline names a kill (`echo pkill x | sh`).
+A part that the guard cannot read at all is refused when it names a kill outside a quoted string (a bare `pkill` or
+`killall`, or `kill` with `pgrep` or `pidof`): a line that cannot be split (an open quote), and a script, an `eval` or a
+heredoc body that lies deeper than DEPTH. A name that an expansion builds (`$CMD`, `${p}ill`) names no kill, so the guard
+does not find it. A command that names no kill is never refused for what the guard cannot read.
+
 The command is split into simple commands at `;`, `&&`, `||`, `|`, `&`, parentheses and line ends; each one's program is
 found past the shell's keywords (`if`, `then`, `do`, `{`, `!`, ...), variable assignments and wrappers (`sudo`,
 `env`, `nohup`, `timeout`, `xargs`, ...). A loop, a brace group, a subshell, an `if` or a `case` that `pgrep` or `pidof`
@@ -13,8 +28,7 @@ whole body, and what such a body prints, or a body that ran a finder, feeds the 
 double quotes) are read the same way. The body of a heredoc is no command: it is taken out first, and only the command
 substitutions of a body whose delimiter is not quoted are read. The exception is a heredoc that a shell reads as
 its script (`bash <<EOF`, `cat <<EOF | sh`, `source /dev/stdin <<EOF`): its body is read as a script, quoted delimiter or
-not. A command that cannot be split (an open quote)
-passes: the shell would refuse it too. Standard library only.
+not. Standard library only.
 """
 
 from __future__ import annotations
@@ -24,7 +38,9 @@ import shlex
 
 MESSAGE = ("Stop only the processes you started, by their PID (agents/implementer.md): no `pkill`, no `killall`, no `kill` "
            "of the PIDs that `pgrep` or `pidof` found, and no `kill` of a process group (a negative PID or -1). Other runs "
-           "share this machine. Keep the PID when you start a process (`echo $!`) and run `kill PID`.")
+           "share this machine. Keep the PID when you start a process (`echo $!`) and run `kill PID`. The guard also "
+           "refuses a command that it cannot read and that names `pkill` or `killall`, `pkill` or `killall` as an argument "
+           "of a program that it does not know, and `kill` of a variable next to `pgrep` or `pidof`.")
 BY_NAME = {"pkill", "killall"}
 SEPARATORS = {";", "&&", "||", "|", "&", "|&", "(", ")", ";;"}
 SHELLS = {"sh", "bash", "zsh", "dash"}
@@ -61,6 +77,16 @@ OPENERS: set[str] = set().union(*CLOSERS.values())
 Heredocs = tuple[list[str], set[int]]  # the bodies of a line's heredocs, and the numbers of the literal ones
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 GROUP = re.compile(r"^-(\d+|\$.*|`.*)$")  # -1234, -1, -$pid, -$(cat pid): a process group, or every process
+PLAIN_PID = re.compile(r"\d+|\$!|%[%+\-\d]*")  # 1234, `$!` (the last background job), `%1` (a job): no finder made it
+# A program that only reads or prints its arguments: `pkill` as its argument is text, no command to run
+READERS = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "gh", "man", "which", "whereis", "type", "echo", "printf",
+           "cat", "less", "more", "head", "tail", "wc", "ls", "stat", "file", "diff", "sort", "uniq", "cut", "sed", "awk",
+           "test", "[", "[[", "true", "false", ":", "cd"}
+# A bare word of a script: `pkill` or `killall`, `kill`, or a finder, with no letter, dot or dash next to it (a path before it is fine)
+NAME_WORD = r"(?<![\w.-])(?:[\w./-]*/)?(?:%s)(?![\w-])"
+BY_NAME_WORD = re.compile(NAME_WORD % "pkill|killall")
+FINDER_WORD = re.compile(NAME_WORD % "pgrep|pidof")
+KILL_WORD = re.compile(NAME_WORD % "kill")
 
 
 def heredocs(command: str, outer: Heredocs | None = None) -> tuple[str, list[str], list[str], set[int]]:
@@ -372,8 +398,8 @@ def program(simple: list[str]) -> list[str]:
     """The words from the program on: past the shell's keywords, variable assignments, redirections, wrappers and their
     options."""
     skipped = keywords(simple)
-    if skipped and skipped[-1] in ("for", "select"):
-        return []  # `for p in WORDS`: the words are no command
+    if skipped and skipped[-1] in ("for", "select", "case"):
+        return []  # `for p in WORDS`, `case WORD in PATTERN`: the words are no command
     at = len(skipped)
     if skipped and skipped[-1] == "time":
         at -= 1  # `time` is a wrapper too: its options are skipped below
@@ -400,9 +426,9 @@ def program(simple: list[str]) -> list[str]:
     return []
 
 
-def kills_a_group(arguments: list[str]) -> bool:
-    """`kill`'s arguments name a process group or every process: a PID that is negative. The first option is the signal
-    (`-9`, `-TERM`, `-s TERM`, `-n 9`), so `kill -9 1234` passes and `kill -9 -1234` does not."""
+def pid_words(arguments: list[str]) -> list[str]:
+    """The PIDs of `kill`'s arguments. The first option is the signal (`-9`, `-TERM`, `-s TERM`, `-n 9`), so in `kill -9
+    1234` the PID is 1234."""
     at = 0
     if at < len(arguments) and arguments[at] in ("-s", "-n"):
         at += 2
@@ -411,7 +437,82 @@ def kills_a_group(arguments: list[str]) -> bool:
     pids = [word for word in arguments[at:] if word != "--"]
     if not pids and at == 1:
         pids = arguments[:1]  # `kill -1` with nothing after it: the issue's case, read as the PID -1 (every process)
-    return any(GROUP.match(word) for word in pids)
+    return pids
+
+
+def kills_a_group(arguments: list[str]) -> bool:
+    """`kill`'s arguments name a process group or every process: a PID that is negative, so `kill -9 1234` passes and
+    `kill -9 -1234` does not."""
+    return any(GROUP.match(word) for word in pid_words(arguments))
+
+
+def has_a_plain_pid(arguments: list[str]) -> bool:
+    """`kill` has PIDs that are all plain (a number, `$!`, a job) or lists signals (`kill -l`): no finder made them."""
+    if arguments[:1] in (["-l"], ["-L"]):
+        return True
+    pids = pid_words(arguments)
+    return bool(pids) and all(PLAIN_PID.fullmatch(word) for word in pids)
+
+
+def by_name_word(word: str) -> bool:
+    """The shell word is `pkill` or `killall` (with a path before it, or as the value of an assignment: `CMD=killall`)."""
+    value = word.split("=", 1)[1] if ASSIGNMENT.match(word) else word
+    return value.rsplit("/", 1)[-1] in BY_NAME
+
+
+def unquoted(text: str) -> str:
+    """The script without its quoted text, as the shell reads it: a single-quoted string, and a double-quoted one but for its
+    command substitutions (which run), are gone, and each backslash with them. A quoted string of one plain word stays
+    (`'pkill' x` runs `pkill`). An open quote takes the rest of the text: the shell waits for more."""
+    kept: list[str] = []
+    at = 0
+    while at < len(text):
+        char = text[at]
+        if char == "\\":
+            kept.append(text[at + 1:at + 2])
+            at += 2
+        elif char in "'\"":
+            kept.append(" ")
+            inside: list[str] = []
+            at += 1
+            while at < len(text) and text[at] != char:
+                if char == '"' and text[at] == "\\":
+                    at += 2
+                elif char == '"' and (text[at:at + 2] == "$(" or text[at] == "`"):
+                    closer = "`" if text[at] == "`" else ")"
+                    end = text.find(closer, at + 2)
+                    end = len(text) if end < 0 else end + 1
+                    kept.append(" " + text[at:end] + " ")
+                    at = end
+                else:
+                    inside.append(text[at])
+                    at += 1
+            at += 1
+            if re.fullmatch(r"[\w./-]+", "".join(inside)):
+                kept.append("".join(inside))
+        else:
+            kept.append(char)
+            at += 1
+    return "".join(kept)
+
+
+def names_a_kill(text: str) -> bool:
+    """The text has a bare word `pkill` or `killall`, or both `kill` and `pgrep` or `pidof`. Quotes are not read here: the
+    text of a script that is too deep to read is a quoted string of its outer script, and it runs."""
+    return bool(BY_NAME_WORD.search(text) or (KILL_WORD.search(text) and FINDER_WORD.search(text)))
+
+
+def mentions(line: str) -> bool:
+    """The line, which the splitter cannot split, names a kill outside a quoted string."""
+    return names_a_kill(unquoted(line))
+
+
+class Reading:
+    """What a whole command shows, over every script that refused() reads: a finder ran, and a `kill` took PIDs that are not plain."""
+
+    def __init__(self) -> None:
+        self.finder = False
+        self.loose_kill = False
 
 
 def unmasked(word: str, scripts: list[str]) -> str:
@@ -472,19 +573,36 @@ class Body:
         self.kills = kills  # a `kill` of a PID runs in it: a redirection of its closer can feed it PIDs found by name
 
 
-def refused(command: str, depth: int = 0, outer: Heredocs | None = None) -> bool:
-    """The command stops processes by name or a process group. `outer` holds the heredoc bodies of the line that this
-    command is a part of: a substitution's script keeps their marks."""
+def refused(command: str) -> bool:
+    """The command stops processes by name or a process group, or the guard cannot be sure that it does not (the module's
+    docstring: what the guard cannot read, it refuses)."""
+    state = Reading()
+    return reads_a_kill(command, state) or (state.finder and state.loose_kill)
+
+
+def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs | None = None) -> bool:
+    """The command, read as a script, stops processes by name or a process group, or names a kill in a part that it cannot
+    read. `outer` holds the heredoc bodies of the line that this command is a part of: a substitution's script keeps their
+    marks. `state` collects what every script of the command shows."""
     text, body_scripts, bodies, literal = heredocs(command, outer)
     found = (bodies, literal)
     masked, scripts = substitutions(uncommented(text))
-    if depth < DEPTH and any(refused(script, depth + 1, found) for script in scripts + body_scripts):
+    if depth < DEPTH:
+        if any(reads_a_kill(script, state, depth + 1, found) for script in scripts + body_scripts):
+            return True
+    elif any(names_a_kill(script) for script in scripts + body_scripts):  # a script deeper than DEPTH is not read
         return True
     open_bodies: list[Body] = []  # the open loops, groups, subshells, `if` and `case` bodies, innermost last
-    for pipeline in pipelines(masked) or []:
+    lines = pipelines(masked)
+    if lines is None:  # an open quote or a lone backslash: the splitter cannot read the line
+        return mentions(unmasked(masked, scripts))
+    for pipeline in lines:
         found_by_name = False  # an earlier command of the pipeline prints PIDs found by name: `pgrep x | xargs kill`
         fed: list[int] = []  # the heredocs of the pipeline so far: `cat <<EOF | sh` feeds the body to the shell
+        earlier_names = False  # an earlier command of the pipeline names a kill: `echo pkill x | sh`
         for simple in pipeline:
+            before = earlier_names
+            earlier_names = earlier_names or names_a_kill(" ".join(unmasked(word, scripts) for word in simple))
             marks = [int(n) for w in simple for n in re.findall(MARK + r"(\d+)" + MARK, w) if int(n) < len(scripts)]
             for word in keywords(simple):
                 if word in CLOSERS and open_bodies and open_bodies[-1].opener in CLOSERS[word]:
@@ -510,12 +628,24 @@ def refused(command: str, depth: int = 0, outer: Heredocs | None = None) -> bool
             found_by_name = found_by_name or any(body.fed_by_name for body in open_bodies)
             fed += heredoc_marks(simple, bodies)
             run = program(simple)
+            # `CMD=killall; $CMD x`, `alias k=pkill`: a name that is stored to run later is a kill that no reading finds
+            if any(ASSIGNMENT.match(word) and by_name_word(word) for word in simple[:len(simple) - len(run)]):
+                return True
             if not run:
                 continue
             name = run[0].rsplit("/", 1)[-1]
-            if depth < DEPTH and fed and reads_its_input(run) and any(refused(bodies[n], depth + 1, found) for n in fed):
+            if fed and reads_its_input(run):
+                if depth < DEPTH and any(reads_a_kill(bodies[n], state, depth + 1, found) for n in fed):
+                    return True
+                if depth >= DEPTH and any(names_a_kill(bodies[n]) for n in fed):
+                    return True
+            # `echo pkill x | sh`: the shell runs what an earlier command printed, which the guard cannot read
+            if before and reads_its_input(run):
                 return True
             if name in BY_NAME:
+                return True
+            # `find -exec pkill x +`, `watch pkill x`: a program that the guard does not know may run its arguments
+            if name not in READERS and any(by_name_word(word) for word in run[1:]):
                 return True
             if name == "kill":
                 marks = [int(n) for word in run[1:] for n in re.findall(MARK + r"(\d+)" + MARK, word) if int(n) < len(scripts)]
@@ -523,18 +653,24 @@ def refused(command: str, depth: int = 0, outer: Heredocs | None = None) -> bool
                     return True
                 if open_bodies:
                     open_bodies[-1].kills = True
-            if name in FINDERS and open_bodies:
-                open_bodies[-1].prints_by_name = True
+                state.loose_kill = state.loose_kill or not has_a_plain_pid(run[1:])
+            if name in FINDERS:
+                state.finder = True
+                if open_bodies:
+                    open_bodies[-1].prints_by_name = True
             found_by_name = found_by_name or name in FINDERS
-            if depth >= DEPTH:
-                continue
-            if name == "eval" and refused(" ".join(unmasked(word, scripts) for word in run[1:]), depth + 1, found):
-                return True
-            if name in SHELLS:
-                # `-c` or joined flags such as `-lc`: the script is the first word after it
-                flag = next((i for i, w in enumerate(run[1:-1], 1) if re.fullmatch(r"-[a-z]*c[a-z]*", w)), None)
-                if flag is not None and refused(unmasked(run[flag + 1], scripts), depth + 1, found):
+            if name == "eval" or name in SHELLS:
+                if depth >= DEPTH:
+                    if any(names_a_kill(unmasked(word, scripts)) for word in run[1:]):  # a script deeper than DEPTH is not read
+                        return True
+                    continue
+                if name == "eval" and reads_a_kill(" ".join(unmasked(word, scripts) for word in run[1:]), state, depth + 1, found):
                     return True
+                if name in SHELLS:
+                    # `-c` or joined flags such as `-lc`: the script is the first word after it
+                    flag = next((i for i, w in enumerate(run[1:-1], 1) if re.fullmatch(r"-[a-z]*c[a-z]*", w)), None)
+                    if flag is not None and reads_a_kill(unmasked(run[flag + 1], scripts), state, depth + 1, found):
+                        return True
     return False
 
 
