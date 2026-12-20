@@ -3,7 +3,7 @@
 
 The user NAME (USER below: the repository's name) is a Standard user (never an admin) whose primary group is `agents`, not `staff`. It holds the
 project and scoped keys only: the implementer GitHub App's key (never the owner's login, which the ruleset `main` lets
-bypass every rule), a Claude token, a Linear key and, when the owner stores one, the measuring OpenRouter key (it is
+merge a pull request past every rule), a Claude token, a Linear key and, when the owner stores one, the measuring OpenRouter key (it is
 not production's, its own monthly cap; a session gets it as MEASURE_OPENROUTER_API_KEY, never as OPENROUTER_API_KEY, so a
 model call needs the run's own step, as the product's rules for a measurement say), and when the owner stores one, the Ollama
 Cloud key of the inference profiles `pi-ollama` (PROFILES, `session
