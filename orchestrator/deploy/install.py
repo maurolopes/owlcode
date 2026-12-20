@@ -67,8 +67,9 @@ The settings are the `[service]` table of the orchestrator's config file, outsid
     owlcode resume    # end the pause
     owlcode restart   # one dry round on the config as it is, then a restart of the service, then `check`
     owlcode up        # after a restart of the Mac: the service's unlock, each project's daemon, the unlock in your session, `check`
+    owlcode login-start on|off   # a LaunchAgent in your home that opens a window with `owlcode up` at each login (OWL-220; no sudo)
 
-Each owlcode command (bin/owlcode) runs `/usr/bin/python3 -I .workflow/approved_run.py orchestrator/deploy/install.py -- [install | check | restart | unlock | up | set | profile | pause | resume]`,
+Each owlcode command (bin/owlcode) runs `/usr/bin/python3 -I .workflow/approved_run.py orchestrator/deploy/install.py -- [install | check | restart | unlock | up | login-start on|off | set | profile | pause | resume]`,
 which runs `/usr/local/bin/python3 -I orchestrator/deploy/install.py ...` after the yes.
 """
 
@@ -1536,11 +1537,12 @@ def service_user_lines(svc: Service, run: Run) -> list[tuple[bool, str]]:
     return [_line(False, f"the service's user {user} holds {what}: no session may run there") for what in held]
 
 
-def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
+def check(svc: Service, run: Run, out: Callable[[str], None], home: Path | None = None) -> int:
     """The installed copy's `orchestrator.py --check` as the agents' user, through the installed `agent_user.py run` (the
     keys of the service), then the install's own properties, each product's agents' user (`project_lines`), the keys
     in that user's keychain (`key_lines`), the reach of the orchestrator's own app (`app_lines`; a failed lock probe of the service's keychain gives one FAIL line and no app check, OWL-119) and, for the orchestrator's own user, its boot job
-    (`boot_lines`) and what a session would leave there (`service_user_lines`). The exit code is 1 when either part fails."""
+    (`boot_lines`) and what a session would leave there (`service_user_lines`), and, before them, one line for the owner's `login-start` (on or off; never a FAIL, OWL-220).
+    The exit code is 1 when either part fails."""
     require_owner(svc, run)
     # `agent_user.py run` unlocks a locked keychain, which asks for a password on a terminal that the check has captured:
     # the owner types blind and the password shows (OWL-118). The probe never asks, and `--no-unlock` is the second guard.
@@ -1564,8 +1566,67 @@ def check(svc: Service, run: Run, out: Callable[[str], None]) -> int:
     rows = (own_properties(svc, run, locked) + project_lines(svc, run) + key_lines(svc, run)
             + app + boot_lines(svc, run) + service_user_lines(svc, run))
     rows = list(dict.fromkeys(rows))  # a sudo that needs a password fails in two functions: one line (OWL-117)
+    out(_line(True, login_state(svc, home or Path.home()))[1])  # its own call: the lines of the install stay one block
     out("\n".join(line for _, line in rows))
     return 1 if done is None or done.returncode != 0 or not all(ok for ok, _ in rows) else 0
+
+
+LOGIN_ON = "login-start: on"
+LOGIN_OFF = "login-start: off"
+
+
+def login_plist(svc: Service, home: Path) -> Path:
+    """The owner's LaunchAgent of `owlcode login-start` (OWL-220): in the owner's own home, never in `/Library`. It runs
+    only as the owner, at the owner's login, so it has no key and no root."""
+    return home / "Library" / "LaunchAgents" / f"{svc.label}.login.plist"
+
+
+def login_script(svc: Service, home: Path) -> Path:
+    """The `.command` file that the LaunchAgent opens: the default app for it (Terminal) runs it in a window."""
+    return home / "Library" / "Application Support" / svc.label / "login-start.command"
+
+
+def login_state(svc: Service, home: Path) -> str:
+    """`login-start: on` when the owner's LaunchAgent exists, else `login-start: off`."""
+    return LOGIN_ON if login_plist(svc, home).exists() else LOGIN_OFF
+
+
+def login_command(checkout: Path) -> str:
+    """The window's script: `owlcode up` from the owner's checkout, as the owner types it, then a wait for Enter so the
+    owner can read its last line."""
+    folder, owlcode = shlex.quote(str(checkout)), shlex.quote(str(checkout / "bin" / "owlcode"))
+    return f"#!/bin/sh\ncd {folder} || exit 1\n{owlcode} up\nprintf '\\nPress Enter to close this window. '\nread _\n"
+
+
+def write_if_changed(path: Path, data: bytes, mode: int) -> None:
+    """Write `data` unless the file has it already, so a second `login-start on` changes nothing."""
+    if path.exists() and path.read_bytes() == data and (path.stat().st_mode & 0o777) == mode:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    path.chmod(mode)
+
+
+def login_start(svc: Service, checkout: Path, action: str, run: Run, out: Callable[[str], None], home: Path) -> int:
+    """`owlcode login-start on|off` (OWL-220), from the owner's account and with no sudo. `on` writes the owner's
+    LaunchAgent (`RunAtLoad`, no `KeepAlive`) that opens the `.command` file with `open` at each login: the owner's own
+    session then types the passwords of `owlcode up`. It does not load the job: launchd loads it at the next login, so no
+    window opens now. `off` unloads the job and removes both files."""
+    require_owner(svc, run)
+    who = run(["id", "-un"], cwd=AGENT_CWD).stdout.strip()
+    plist, script = login_plist(svc, home), login_script(svc, home)
+    if action == "on":
+        write_if_changed(script, login_command(checkout).encode(), 0o755)
+        job = {"Label": f"{svc.label}.login", "ProgramArguments": ["/usr/bin/open", str(script)], "RunAtLoad": True}
+        write_if_changed(plist, plistlib.dumps(job), 0o644)
+        out(f"ok   {LOGIN_ON}: each login of {who} opens a window that runs owlcode up")
+        return 0
+    uid = run(["id", "-u"], cwd=AGENT_CWD).stdout.strip()
+    run(["launchctl", "bootout", f"gui/{uid}/{svc.label}.login"], cwd=AGENT_CWD)  # not loaded: an error that changes nothing
+    for path in (plist, script):
+        path.unlink(missing_ok=True)
+    out(f"ok   {LOGIN_OFF}")
+    return 0
 
 
 def restart(svc: Service, run: Run, out: Callable[[str], None]) -> int:
@@ -2023,14 +2084,15 @@ def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callabl
 
 def main(argv: Sequence[str] | None = None, run: Run = run_cmd, ask: Callable[[str], str] = input,
          out: Callable[[str], None] = print, tty: Callable[[Sequence[str]], int] = run_tty,
-         account: Callable[[], tuple[str, list[str]]] = account_groups) -> int:
+         account: Callable[[], tuple[str, list[str]]] = account_groups, home: Path | None = None) -> int:
     parser = argparse.ArgumentParser(description="Install the orchestrator as a service: the commits, two dry rounds, a yes.")
-    parser.add_argument("action", nargs="?", choices=("install", "check", "restart", "unlock", "up", "set", "profile", "pause", "resume"),
+    parser.add_argument("action", nargs="?", choices=("install", "check", "restart", "unlock", "up", "login-start", "set", "profile", "pause", "resume"),
                         default="install",
                         help="check: run the installed copy's health check as the agents' user, then check the install's own properties; "
                              "restart: a dry round on the installed config, a restart of the service, then check; "
                              "unlock: unlock the agents' keychain in the service's own session (after each restart of the Mac); "
                              "up: after a restart of the Mac, do the unlock, each project's daemon start, the unlock in your session and check; "
+                             "login-start on|off: at each login of your account, open a window that runs owlcode up; "
                              "set KEY=VALUE ...: change top-level keys of the config, checked on a copy first, then a restart; "
                              "profile [NAME]: list the inference profiles and switch to the one you pick (or NAME), as set does; "
                              "pause / resume: hold the new starts until resume")
@@ -2044,9 +2106,13 @@ def main(argv: Sequence[str] | None = None, run: Run = run_cmd, ask: Callable[[s
             return 1
         svc = load_service(args.config)
         if args.action == "check":
-            return check(svc, run, out)
-        if args.items and args.action not in ("set", "profile"):
+            return check(svc, run, out, home)
+        if args.items and args.action not in ("set", "profile", "login-start"):
             raise Refused(f"{args.action} takes no arguments")
+        if args.action == "login-start":
+            if args.items not in (["on"], ["off"]):
+                raise Refused("owlcode login-start on|off: say on or off")
+            return login_start(svc, args.checkout, args.items[0], run, out, home or Path.home())
         if args.action == "set":
             return set_config(svc, args.items, run, out)
         if args.action == "profile":
