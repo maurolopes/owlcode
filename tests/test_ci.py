@@ -335,7 +335,7 @@ def test_the_verdict_is_written_with_the_reviewer_apps_token():
 
 def product_workflows(folder: Path) -> set[str]:
     """The workflow files that .workflow/loop-files.txt leaves out (`!.github/workflows/NAME`): each repository's own
-    (its gates, its caches), which its own tests check. Only the folder of this repository's workflows has them."""
+    (its gates, its caches, its deploy), which its own tests check. Only the folder of this repository's workflows has them."""
     if folder != REVIEW.parent:
         return set()
     lines = (REPO / ".workflow" / "loop-files.txt").read_text().splitlines()
@@ -348,6 +348,11 @@ def workflow_paths(folder: Path = REVIEW.parent) -> list[Path]:
     paths = sorted(p for pattern in ("*.yml", "*.yaml") for p in folder.glob(pattern) if p.name not in product_workflows(folder))
     assert REVIEW.name in [p.name for p in paths], "the workflows are not where the tests read them"
     return paths
+
+
+def test_a_product_can_own_its_deploy_workflow():
+    """loop-files.txt leaves out `deploy.yml`, so a repository's own deploy workflow is no loop workflow (OWL-243)."""
+    assert "deploy.yml" in product_workflows(REVIEW.parent)
 
 
 def test_the_workflow_tests_read_every_workflow_file(tmp_path: Path):
@@ -1866,7 +1871,7 @@ WATCH_RUNNER = "${{ vars.LOOP_WATCH_RUNNER || 'ubuntu-latest' }}"
 GITHUB_RUNNER = "ubuntu-latest"
 # A short job (seconds of gh, git and the standard-library scripts) runs on GitHub's runner, which starts in
 # seconds; on Namespace it waited in the queue behind the gates. The long jobs keep Namespace's caches and fast CPUs.
-# The loop's workflows; a repository's own workflows (its gates, its caches) are in its own tests.
+# The loop's workflows; a repository's own workflows (its gates, its caches, its deploy) are in its own tests.
 RUNNERS = {
     "apply-workflow-patch.yml": {"apply": GITHUB_RUNNER},
     "attribution.yml": {"attribution": GITHUB_RUNNER},
@@ -1884,7 +1889,7 @@ RUNNERS = {
 def test_every_job_runs_on_the_runner_chosen_for_it():
     """A new job, or a job moved to another runner, fails here until RUNNERS names it: the choice is made on purpose."""
     found = {path.name: {name: job.get("runs-on") for name, job in yaml.safe_load(path.read_text())["jobs"].items()}
-             for path in workflow_paths()}  # a repository's own workflows (its gates, its caches): its own tests
+             for path in workflow_paths()}  # a repository's own workflows (its gates, its caches, its deploy): its own tests
     assert found == RUNNERS
 
 
