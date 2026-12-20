@@ -4482,6 +4482,15 @@ def test_the_hands_off_issues_in_todo_make_one_count(tmp_path: Path) -> None:
     assert orch.render(three, T0, 54, 40, False)[-1] == "  yours  3 hands-off: /queue"
 
 
+def test_an_issue_in_todo_of_size_l_is_in_yours_with_the_reason_split_first(tmp_path: Path) -> None:
+    # OWL-241: the same reason as `/implement` with no key; size M, another state and a skip label are not listed
+    issues = [issue("ABC-5", size="L"), issue("ABC-6", size="M"), issue("ABC-7", state="In Progress", size="L"),
+              issue("ABC-8", size="L", labels=("hands-off",))]
+    plan, _ = plan_of(tmp_path, issues, [])
+    assert plan["yours"] == [{"key": "ABC-5", "pr": None, "reason": "L: split first"}]
+    assert "ABC-5 L: split first" in "\n".join(orch.plan_text(plan, []))
+
+
 def test_with_no_skipped_issue_the_plan_shows_no_hands_off_line(tmp_path: Path) -> None:
     plan, _ = plan_of(tmp_path, [issue("ABC-2", area="docs")], [])
     assert plan["hands_off"] == 0
