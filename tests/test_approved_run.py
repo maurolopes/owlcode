@@ -394,7 +394,9 @@ def test_a_head_that_is_not_origin_main_is_refused_with_the_fix_and_runs_nothing
     commit(repo, "a local commit that no pull request merged", push=False, **{"app/x.py": "x = 1\n"})
     ahead = refused("ahead")
     assert ahead.startswith(f"HEAD ({git(repo, 'rev-parse', 'HEAD')[:7]}) has 1 commit that origin/main (") and "lacks, so no pull request merged it" in ahead
-    assert ahead.endswith(f"check out main and run `git -C {where} pull --ff-only`. Nothing ran")
+    assert ahead.endswith(f"keep them on a branch (`git -C {where} branch NAME`) or merge them through a pull request, then run "
+                          f"`git -C {where} switch main && git -C {where} reset --hard origin/main`. Nothing ran")
+    assert "pull --ff-only" not in ahead, "it would do nothing for a local commit on main"
     commit(other, "ABC-11: diverges", **{"app/y.py": "y = 1\n"})
     assert "has 1 commit that origin/main" in refused("diverged")
     git(repo, "reset", "-q", "--hard", "origin/main")  # the fetch above moved origin/main
@@ -447,9 +449,37 @@ def test_the_fetch_runs_with_a_clean_environment_and_no_prompt(repo, state, monk
 
     monkeypatch.setattr(launcher.subprocess, "run", spy)
     monkeypatch.setenv("GIT_SSH_COMMAND", "touch /tmp/abc-242-never")
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/owl-242-agent.sock")
     assert Run(repo, state)(AGENT, "--") == 0
+    assert seen["SSH_AUTH_SOCK"] == "/tmp/owl-242-agent.sock", "the owner's key agent still reaches an ssh remote"
     assert "GIT_SSH_COMMAND" not in seen and seen["GIT_TERMINAL_PROMPT"] == "0"
     assert seen["stdin"] == subprocess.DEVNULL and seen["cmd"][-2:] == ["origin", "+refs/heads/main:refs/remotes/origin/main"]
+
+
+def test_a_fetch_that_cannot_start_refuses_and_a_user_with_no_entry_in_the_password_file_still_fetches(repo, state, monkeypatch):
+    real = subprocess.run
+
+    def no_git(cmd, **kwargs):
+        if "fetch" in cmd:
+            raise FileNotFoundError(2, "No such file or directory")
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(launcher.subprocess, "run", no_git)
+    run = Run(repo, state)
+    assert run(AGENT, "--") == 1 and run.ran == []
+    assert run.lines[0].startswith("cannot run git fetch origin (No such file or directory): the launcher cannot show that this checkout is main")
+    monkeypatch.undo()
+    monkeypatch.setattr(launcher.pwd, "getpwuid", lambda uid: (_ for _ in ()).throw(KeyError(uid)))
+    monkeypatch.setenv("HOME", str(repo.parent))
+    assert Run(repo, state)(AGENT, "--") == 0, "the fetch falls back to HOME"
+
+
+def test_the_summary_of_a_root_commit_and_of_a_merge_with_no_body(repo):
+    root = git(repo, "rev-list", "--max-parents=0", "HEAD")
+    assert launcher.Git(repo).lines_changed(root, [], [INSTALL, AGENT]) == {INSTALL: (1, 0), AGENT: (1, 0)}
+    assert launcher.title_of("Merge pull request #5 from acme/abc-5-x", "") == ("#5", "Merge pull request #5 from acme/abc-5-x")
+    assert launcher.title_of("Merge pull request #5 from acme/abc-5-x", "\n  ABC-5: the title  \n") == ("#5", "ABC-5: the title")
+    assert launcher.title_of("a plain commit on main", "its body") == ("", "a plain commit on main")
 
 
 def test_the_guarded_files_and_the_state_are_the_issues():

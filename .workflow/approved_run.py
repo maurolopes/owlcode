@@ -235,7 +235,8 @@ class Git:
             fix = f"run `git -C {where} pull --ff-only`"
             what = f"is {behind} commit{'' if behind == 1 else 's'} behind origin/{MAIN} ({main[:7]})"
         else:
-            fix = f"check out {MAIN} and run `git -C {where} pull --ff-only`"
+            fix = (f"keep them on a branch (`git -C {where} branch NAME`) or merge them through a pull request, then run "
+                   f"`git -C {where} switch {MAIN} && git -C {where} reset --hard origin/{MAIN}`")
             what = (f"has {ahead} commit{'' if ahead == 1 else 's'} that origin/{MAIN} ({main[:7]}) lacks, "
                     f"so no pull request merged {'it' if ahead == 1 else 'them'}")
         raise Refused(f"HEAD ({head[:7]}) {what}: {fix}. Nothing ran")
