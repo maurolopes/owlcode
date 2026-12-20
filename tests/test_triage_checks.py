@@ -144,9 +144,10 @@ def test_backlog_due_lists_a_trigger_date_that_is_past_and_not_one_of_today_or_l
 def test_backlog_due_reads_no_source_in_parentheses_and_no_lower_bound_date():
     issues = [issue("ABC-1", "Backlog", description="Take it when: someone runs X by hand (the triage, 2026-11-08).\n"),
               issue("ABC-2", "Backlog", description="Take it when: the owner runs the walkthrough ([ABC-7](https://linear.app/x/issue/ABC-7/s), phase b).\n"),
-              issue("ABC-3", "Backlog", description="Take it when: one of its checks fails again in the gates after 2026-12-03.\n"),
+              issue("ABC-3", "Backlog", description="Take it when: one of its checks fails again in the gates after 2026-11-03.\n"),
               issue("ABC-4", "Backlog", description="Take it when: since 2026-11-01 the gates fail twice\n"),
               issue("ABC-5", "Backlog", description="Take it when: 3 days after [ABC-7](https://linear.app/x/issue/ABC-7/s) is deployed.\n"),
+              issue("ABC-7", "Backlog", description="Take it when: X happens (the triage (2026-11-08), phase b)\n"),
               issue("ABC-6", "Backlog", description="Take it when: 2026-11-10, or sooner at the owner's call (2026-11-01)\n")]
     found = {c["key"]: c["reason"] for c in due(issues, {"ABC-7": "Done"})}
     assert list(found) == ["ABC-5", "ABC-6"]
