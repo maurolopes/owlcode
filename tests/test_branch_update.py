@@ -46,7 +46,8 @@ CHECKS = {"SUCCESS": [check_run("python", "SUCCESS", 10)], "FAILURE": [check_run
 
 def pull(number: int, behind: int = 1, auto: str | None = "2026-10-28T10:00:00Z", checks: str | None = "SUCCESS",
          draft: bool = False, verdict: str | None = "SUCCESS", app: str | None = None, mergeable: str | None = None,
-         labels: tuple[str, ...] = (), runs: list[dict] | None = None, said: tuple[str, ...] = ()) -> dict:
+         labels: tuple[str, ...] = (), runs: list[dict] | None = None, said: tuple[str, ...] = (),
+         events: tuple[tuple[str, str, str] | tuple[str, str, str, str], ...] = ()) -> dict:
     """One pull request as the query reads it. GraphQL gives the reviewer app's check `app: null` (measured 2026-10-28).
     `runs` replaces the head's checks that `checks` names, and the verdict's when it holds one. `behind` names the pull
     requests that main does not merge into cleanly: 1 and more, GitHub's CONFLICTING; 0, MERGEABLE (`mergeable` says other)."""
@@ -57,6 +58,8 @@ def pull(number: int, behind: int = 1, auto: str | None = "2026-10-28T10:00:00Z"
     return {"number": number, "isDraft": draft, "headRefOid": f"{number:040d}", "mergeable": mergeable or ("CONFLICTING" if behind else "MERGEABLE"),
             "autoMergeRequest": {"enabledAt": auto} if auto else None,
             "headRef": {"name": f"branch-{number}"}, "comments": {"nodes": [{"body": b} for b in said]}, "labels": {"nodes": [{"name": n} for n in labels]},
+            "timelineItems": {"nodes": [{"__typename": e[0], "createdAt": e[2], "label": {"name": e[1]}, "actor": {"login": e[3] if len(e) > 3 else "owner"}}
+                                        for e in events]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]}}
 
 
@@ -673,3 +676,50 @@ def test_a_lost_pull_request_is_sent_back_once_per_head(tmp_path: Path):
     assert update.choose(reply(pull(3, verdict=None, said=(words,)))) == f"update 3 {3:040d} lost auto", "auto-merge still on: the retry"
     run, calls = run_update(tmp_path, [], reply(told), more={"LINEAR_API_KEY": "key"}, files={".github/linear.py": FAKE_LINEAR})
     assert run.returncode == 0 and updates(calls) == [] and not any(c.startswith(("pr ", "api -X")) for c in calls), "only the read: no update, comment or move"
+
+
+def replied(number: int, decide: str = "2026-12-20T16:00:00Z", approved: str = "2026-12-20T16:29:00Z", **more) -> dict:
+    """OWL-235: a pull request with `decide` that the owner answered with `owner-approved` (the times of the two `labeled` events)."""
+    events = (("LabeledEvent", "decide", decide), ("LabeledEvent", "owner-approved", approved))
+    return pull(number, auto=None, verdict="FAILURE", labels=("workflow", "decide", "owner-approved"), events=events, **more)
+
+
+def as_owner(reply_: dict, skip: set[int] | tuple = ()) -> str:
+    return update.choose(reply_, skip, "owner")
+
+
+def test_a_conflicting_pull_request_with_decide_is_sent_back_only_when_the_owner_answered_it():
+    decide_only = pull(3, auto=None, verdict="FAILURE", labels=("decide",), events=(("LabeledEvent", "decide", "2026-12-20T16:00:00Z"),))
+    assert as_owner(reply(decide_only)) == "", "decide alone waits on the owner"
+    assert as_owner(reply(replied(3))) == f"update 3 {3:040d} answered", "owner-approved newer than decide"
+    assert as_owner(reply(replied(3, approved="2026-12-20T15:00:00Z"))) == "", "owner-approved older than decide"
+    gone = replied(3) | {"timelineItems": {"nodes": [*replied(3)["timelineItems"]["nodes"],
+                                                    {"__typename": "UnlabeledEvent", "createdAt": "2026-12-20T17:00:00Z",
+                                                     "label": {"name": "owner-approved"}}]}}
+    assert as_owner(reply(gone)) == "", "the owner took the label off"
+    assert as_owner(reply(replied(3, behind=0))) == "", "no conflict"
+    assert as_owner(reply(replied(3, draft=True))) == ""
+    no_event = pull(3, auto=None, verdict="FAILURE", labels=("decide", "owner-approved"),
+                    events=(("LabeledEvent", "owner-approved", "2026-12-20T16:29:00Z"),))
+    assert as_owner(reply(no_event)) == f"update 3 {3:040d} answered", "no event of decide: the answer is the newer"
+    assert as_owner(reply(replied(3)), {3}) == ""
+    assert as_owner(reply(replied(3, mergeable="UNKNOWN"))) == "pending 3"
+    assert as_owner(reply(replied(3), owners(9))) == f"update 9 {9:040d} escalated", "the owner's merges first"
+    assert as_owner(reply(lost(2), replied(3))) == f"update 3 {3:040d} answered", "before the lost ones"
+    other = pull(3, auto=None, verdict="FAILURE", labels=("decide", "owner-approved"), events=(("LabeledEvent", "decide", "2026-12-20T16:00:00Z"), ("LabeledEvent", "owner-approved", "2026-12-20T16:29:00Z", "some-app")))
+    assert as_owner(reply(other)) == "", "R1-1: a label by another login is no answer"
+    assert update.choose(reply(replied(3))) == "", "R1-1: no owner given: no answer"
+
+
+def test_the_conflict_of_an_answered_pull_request_takes_decide_off_and_says_to_add_the_label_again(tmp_path: Path):
+    conflict = ("pulls/3/update-branch", '{"message":"merge conflict between base and head","status":"422"}', 1)
+    view = [("pr view 3 -R owner/repo --json headRefName", "abc-1233-x\n", 0), ("pr view 3 -R owner/repo --json title", "A title\n", 0)]
+    run, calls = run_update(tmp_path, [conflict, *view, ("issues/3/comments", "", 0)], reply(replied(3)),
+                            more={"LINEAR_API_KEY": "key"}, files={".github/linear.py": FAKE_LINEAR})
+    assert run.returncode == 0, run.stdout + run.stderr
+    comments = [c for c in calls if c.startswith("pr comment 3")]
+    assert len(comments) == 1 and comments[0].split("--body ", 1)[1].startswith(verdict.CONFLICT)
+    assert "its rounds say" in comments[0] and "as round 1" not in comments[0], "R1-2"
+    assert "adds it again" in comments[0] and "Auto-merge is off" not in comments[0]
+    assert "api -X DELETE repos/owner/repo/issues/3/labels/decide" in calls
+    assert not any("--disable-auto" in c or "labels/merge" in c or "labels/owner-approved" in c for c in calls)
