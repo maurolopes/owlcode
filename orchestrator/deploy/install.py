@@ -1964,6 +1964,7 @@ def up(svc: Service, run: Run, tty: Callable[[Sequence[str]], int], out: Callabl
                           "keychain's password, then owlcode up again")
     else:
         out(f"ok   the keychain of {svc.user} is unlocked in your session")
+    prime_sudo(run, out)  # the credential may have expired at the password prompt above: `check` prints only FAIL and wait lines (OWL-212)
     lines: list[str] = []
     code = check(svc, run, lines.append)
     shown = [line for text in lines for line in text.splitlines() if line.startswith(("FAIL", "wait"))]

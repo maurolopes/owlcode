@@ -2881,3 +2881,28 @@ def test_up_and_check_print_the_touch_id_line_through_out_before_sudo_v(tmp_path
     config.write_text(EXAMPLE.read_text())
     installer.main(["check", "--config", str(config)], run=_uncached(CheckFake()), out=said.append)
     assert said[0] == installer.TOUCH_ID_LINE
+
+
+def test_up_prints_the_touch_id_line_again_when_the_credential_expired_at_its_last_password(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    local = tmp_path / "sudo_local"
+    local.write_text(TOUCH_ID)
+    monkeypatch.setattr(installer, "SUDO_LOCAL", local)
+    fake = UpFake(service_locked=False, locked=("agents",))
+    state = {"primed": False}
+
+    def run(cmd: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        if list(cmd) == ["sudo", "-v"]:
+            state["primed"] = True
+            fake.said.append("RAN sudo -v")
+        if list(cmd) == ["sudo", "-n", "-v"] and not state["primed"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "sudo: a password is required\n")
+        return fake(cmd, **kw)
+
+    def tty(cmd: Sequence[str]) -> int:
+        state["primed"] = False  # the owner took over 5 minutes at this prompt: the credential expired
+        return fake.tty(cmd)
+
+    installer.main(["up", "--config", str(two_users(tmp_path).config)], run=run, out=fake.said.append, tty=tty)
+    said = fake.said
+    unlock = said.index("typed sudo -u agents")
+    assert said[unlock + 1:unlock + 3] == [installer.TOUCH_ID_LINE, "RAN sudo -v"]
