@@ -283,12 +283,23 @@ def test_facts_write_the_guarded_changes_for_the_reviewers_guard_check(tmp_path:
     assert "::warning::the guarded changes could not be read" in ran.log
 
 
+# A code-changed.sh for the tests: a Markdown file is docs, any other file is code
+DOCS_ARE_MARKDOWN = """#!/bin/sh
+while IFS= read -r f || [ -n "$f" ]; do
+  case $f in *.md) ;; *) echo true; exit 0 ;; esac
+done
+echo false
+"""
+
+
 def test_facts_read_a_conflict_and_a_docs_change(tmp_path: Path):
     work, head = repository(tmp_path / "conflict", {"f.txt": "a\n"}, {"f.txt": "b\n", "README.md": "x"}, {"f.txt": "c\n"})
     ran = both(tmp_path / "docs", "facts", "facts", facts_rules(), facts_env(head), work)
     assert {k: outputs(ran)[k] for k in ("merge", "code")} == {"merge": "conflict", "code": "true"}
     docs, head = repository(tmp_path / "docs-repo", {"a.txt": "a"}, {"agents/README.md": "x"})
-    ran = both(tmp_path / "docs-only", "facts", "facts", facts_rules(), facts_env(head), docs)
+    # code-changed.sh is each repository's own (a product names its own docs): a planted one, so a product's copy passes too
+    ran = both(tmp_path / "docs-only", "facts", "facts", facts_rules(), facts_env(head), docs,
+               trusted_files={"code-changed.sh": DOCS_ARE_MARKDOWN})
     assert outputs(ran)["code"] == "false"
     assert "needed" not in outputs(ran) and "gates needed" not in ran.log
 

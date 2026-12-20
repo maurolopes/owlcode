@@ -22,8 +22,8 @@ description = "Fill a new worktree's caches in the background (mise run start st
 run = "true"
 
 [tasks.gates]
-description = "The gates: Ruff, mypy strict, pytest, and gitleaks over the history"
-run = ["uv run ruff check", "uv run mypy", "uv run pytest -q", "gitleaks git --no-banner --redact ."]
+description = "The gates: Ruff, mypy strict, pytest, the listed tests in a product-shaped tree (.workflow/product_check.py), and gitleaks over the history"
+run = ["uv run ruff check", "uv run mypy", "uv run pytest -q", "uv run python .workflow/product_check.py", "gitleaks git --no-banner --redact ."]
 
 [tasks."gates:ci"]
 description = "The gates as CI runs them"
