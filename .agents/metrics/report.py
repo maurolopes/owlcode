@@ -178,9 +178,12 @@ def claude_reads(rows, prompt, roots):
     """What the read tool returned before the run's first file edit, and the input tokens of the call that made it.
 
     It returns the reads (the path as the tool got it, the path to print or None, and the bytes of the result as the
-    model got it), the input tokens, and whether the run edited a file. With no edit, the tokens are those of the run's largest call.
+    model got it), the input tokens, whether the run edited a file, and the bytes of the shell tool's results (`Bash`;
+    only the output, no command is read). With no edit, the tokens are those of the run's largest call.
     """
     pending = {}
+    shell = set()
+    shell_bytes = 0
     reads = []
     largest = None
     for row in run_rows(rows, prompt):
@@ -188,27 +191,32 @@ def claude_reads(rows, prompt, roots):
             tokens = input_tokens((row.get("message") or {}).get("usage"))
             uses = [block for block in blocks(row) if block.get("type") == "tool_use"]
             if any(block.get("name") in EDITS for block in uses):
-                return reads, tokens, True
+                return reads, tokens, True, shell_bytes
             if tokens is not None:
                 largest = max(largest or 0, tokens)
             pending.update((block.get("id"), (block.get("input") or {}).get("file_path"))
                            for block in uses if block.get("name") == "Read" and isinstance(block.get("input"), dict))
+            shell.update(block.get("id") for block in uses if block.get("name") == "Bash")
             continue
         for block in blocks(row):
-            if block.get("type") != "tool_result" or block.get("tool_use_id") not in pending:
+            if block.get("type") != "tool_result" or block.get("tool_use_id") not in pending.keys() | shell:
                 continue
-            path = pending.pop(block["tool_use_id"])
-            if block.get("is_error"):
-                continue  # a missing file or a refused read: no file was opened
             content = block.get("content")
             texts = [content] if isinstance(content, str) else [
                 part.get("text") for part in content if isinstance(part, dict)] if isinstance(content, list) else []
             size = sum(len(text.encode()) for text in texts if isinstance(text, str))
+            if block["tool_use_id"] in shell:
+                shell.discard(block["tool_use_id"])
+                shell_bytes += size  # a failed command's output is output too
+                continue
+            path = pending.pop(block["tool_use_id"])
+            if block.get("is_error"):
+                continue  # a missing file or a refused read: no file was opened
             reads.append((path, relative(path, roots), size))
-    return reads, largest, False
+    return reads, largest, False, shell_bytes
 
 
-def read_lines(reads, tokens, edited):
+def read_lines(reads, tokens, edited, shell_bytes=0):
     """The two lines of what a run read. `reads` is None when the harness's records hold no file reads."""
     count = "n/a" if tokens is None else f"{tokens:,}"
     if reads is None:
@@ -227,7 +235,8 @@ def read_lines(reads, tokens, edited):
                    key=lambda item: (-item[0], item[1]))
     files = f"{len(sizes)} file" + ("" if len(sizes) == 1 else "s")
     largest = "; ".join(f"{path} {size:,}" for size, path in named[:3]) or "none"
-    return [f"{head}: {sum(size for _, _, size in reads):,} bytes in {files}, {count} input tokens {at}",
+    return [f"{head}: {sum(size for _, _, size in reads):,} bytes in {files} (read tool), "
+            f"{shell_bytes:,} bytes of shell output, {count} input tokens {at}",
             f"Largest reads: {largest}"]
 
 
@@ -261,7 +270,7 @@ def main():
             file.writelines(f"{json.dumps(row)}\n" for row in added)
         rows.extend(added)
     lines = list(summary(rows)) or ["Speed: unavailable (no call records)"]
-    if reads and (reads[0] or reads[1] is not None or reads[2]):
+    if reads and (reads[0] or reads[1] is not None or reads[2] or reads[3]):
         lines += read_lines(*reads)
     elif calls := [row for row in rows if row.get("role") == "run"]:
         lines += read_lines(None, max(values(calls, "input"), default=None), False)
