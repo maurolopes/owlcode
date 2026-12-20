@@ -295,3 +295,7 @@ def test_the_header_of_gates_yml_names_the_steps_of_the_task_gates() -> None:
     for command in task:
         (name,) = [name for start, name in names.items() if command.startswith(start)]
         assert name in header, f"the header of gates.yml does not name the step `{command}`"
+    for start, name in names.items():
+        assert (name in header) == any(command.startswith(start) for command in task), (
+            f"the header of gates.yml and the task gates disagree on `{name}`"
+        )
