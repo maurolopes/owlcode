@@ -1102,6 +1102,12 @@ def own_properties(svc: Service, run: Run, locked: bool = False) -> list[tuple[b
     waits = shlex.split(prog[prog.index("--check") + 1]) if "--check" in prog[:-1] else []
     rows.append(_line("-w" in waits or ("find-generic-password" not in waits and bool(waits)),
                       f"the plist's --check holds -w, so a locked keychain waits (found: {' '.join(waits) or 'no --check'})"))
+    # the wait's notice (OWL-213): `owlcode restart` keeps the plist, so an edit of `notify_command` needs `owlcode install` (OWL-214)
+    sent = prog[prog.index("--notify") + 1] if "--notify" in prog[:-1] else ""
+    rows.append(_line(sent == svc.notify_command,
+                      f"the plist's --notify is the config's notify_command ({sent or 'none'})" if sent == svc.notify_command else
+                      f"the plist's --notify is {sent or 'none'}, the config's notify_command is {svc.notify_command or 'none'}: "
+                      "run `owlcode install`, because a restart keeps the plist and the wait sends its lines with the old command"))
     # a team with a key of its own in a second Linear workspace: the plist has a lookup for its variable
     for var in svc.keys:
         rows.append(_line(any(a.startswith(f"{var}=") for a in prog) and "--env-from" in prog,

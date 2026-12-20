@@ -115,7 +115,7 @@ user as the last step of the move: after each product has its own user, its `pas
 
 **The owner's notice** (OWL-141). The optional top-level key `notify_command` is a command line that the service runs, as its
 own user, with one line of text on its standard input. The loop names no notice service: the command is the owner's own
-script, outside this repository, and it reads its own secret from its own keychain item. Its environment holds `PATH`, `HOME`,
+script, outside this repository, and it reads its own secret from its own keychain item (not for the wait after a restart of the Mac: see below). Its environment holds `PATH`, `HOME`,
 `USER`, `LANG` and `TMPDIR` only: no Linear key, no `GH_TOKEN`. A path in it starts with `/`. The service runs it when:
 
 - an item enters the plan's row `yours` (once for each item and cause: an item that leaves and comes back with the same cause
@@ -129,7 +129,10 @@ script, outside this repository, and it reads its own secret from its own keycha
   day (a start after 09:00 sends no late line for that day), with WHY the text of its `--why`. `install.py` writes the
   config's `notify_command` into the service's arguments as `--notify`, because `service.py` runs on the Command Line Tools'
   Python 3.9 and reads no config: `owlcode install` after a change of the key. The same limit of 10 s, the same environment,
-  and a failed command is one log line. When the check passes, the next line comes from the orchestrator and the service
+  and a failed command is one log line. The service's keychain is locked during this wait, so a command that reads its secret
+  from the keychain cannot run then. A command for this wait keeps its secret in a file that only the service's user can read
+  (mode 600), or in no secret at all. `owlcode check` compares the plist's `--notify` with the key, and `owlcode restart` keeps
+  the plist: after an edit of the key, run `owlcode install`. When the check passes, the next line comes from the orchestrator and the service
   sends none.
 
 ```
