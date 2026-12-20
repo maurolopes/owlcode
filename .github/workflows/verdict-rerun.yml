@@ -2,12 +2,12 @@
 # review and no new round. Only the owner reruns a failed job (the apps have no "Actions: write", the owner's call,
 # 2026-11-04). The decision is main's .github/verdict.py `rerun`: same head, the reviewer's last verdict an approve, the last
 # comment that starts the rounds again the implementer app's FAILED_GATES, the gates' conclusion success. The issue waits in
-# Merge with the label `merge` (implementer.md): the rerun is the owner's answer, so this job takes the label off
+# Owner action with the label `rerun-needed` (implementer.md): the rerun is the owner's answer, so this job takes the labels of that wait off
 # and moves the issue to Approved. Main's code only: this job holds the tokens that write a check and turn on auto-merge.
 # The check `verdict` is the guard of a code owner's file (OWL-168): it passes here only when the owner's label
 # `owner-approved` stands (as in `report`, the same rule), and the label alone merges. GitHub's issue events show the label's last event is `labeled` by the repository owner, and newer than the
 # first gates run of this head (a label older than that was put on an older head). A review's or a comment's text proves
-# nothing: the reviewer app posts the model's words. Else the issue goes to Merge and waits for the label.
+# nothing: the reviewer app posts the model's words. Else the issue goes to Owner action and waits for the label.
 # Only a rerun (attempt 2 or later) can pass on a head whose gates failed, so a first run starts
 # no job (a run that changes nothing has no job). The two steps only call main's .github/verdict_rerun.py
 # (a change of the logic needs no workflow patch).
@@ -78,7 +78,7 @@ jobs:
           GH_TOKEN: ${{ steps.reviewer.outputs.token }}
         run: python3 -I .github/verdict_rerun.py check
 
-      - name: Auto-merge, or Merge for a code owner's file; the issue back to Approved
+      - name: Auto-merge, or Owner action for a code owner's file; the issue back to Approved
         if: steps.check.outputs.pr != ''
         env:
           PR: ${{ steps.check.outputs.pr }}

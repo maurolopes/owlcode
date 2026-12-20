@@ -9,7 +9,7 @@
 #   refusal is reported as below. A clean merge in the rare race (the state
 #   changed after the read) is GitHub's merge commit, which the review workflow's `carry` gives the approve's check.
 # - A run also starts when a run of the review workflow completes and one of its jobs ran. Only such a run
-#   can change what `choose` reads: the job `report` turns auto-merge on or gives the label `merge`, and the job `carry`
+#   can change what `choose` reads: the job `report` turns auto-merge on or gives a label of the owner's action, and the job `carry`
 #   gives the head its check `verdict`. A run whose jobs all skipped (45 of the last 85, conclusion `skipped`) changes nothing.
 #   A first run of the gates starts no `update`: it changes no branch and no auto-merge. Each `update`
 #   took a machine of the 8 that the Namespace profile has, and 164 of the 187 `update` jobs of 2026-11-04 were such runs.
@@ -20,10 +20,10 @@
 # - A conflict: one comment per head on the pull request, auto-merge off (the next approve turns it on again), and the
 #   issue to In Progress, so an implementer merges main and the review runs again. A comment that fails changes nothing
 #   else, so the next run writes it. Then the next pull request.
-# - An approved pull request that waits for the owner's merge (the label `merge`: it changes a code owner's file) is
+# - An approved pull request that waits for the owner's merge (a label of the owner's action: it changes a code owner's file) is
 #   checked the same way, after the auto-merge ones. A conflict on one takes the same path (the owner's call,
-#   2026-11-23): what it gives back is its session, so it has no auto-merge to turn off and loses the label
-#   `merge` instead, which the orchestrator reads as a wait on the owner. The owner only merges.
+#   2026-11-23): what it gives back is its session, so it has no auto-merge to turn off and loses its label
+#   of the owner's action instead, which the orchestrator reads as a wait on the owner. The owner only merges.
 # - The `if` matches a run by `workflow_run.path`, never by `workflow_run.name` (OWL-83): the review workflow sets `run-name`, so
 #   GitHub gives its run's `name` as the pull request's title, and a test on the name is never true.
 # The job runs main's code only, with no checkout of a branch (agents/README.md "The guards"). It does nothing without the
