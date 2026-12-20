@@ -22,8 +22,9 @@ on the splitter knowing the form. After the reading below finds no kill, three t
     the script of a shell or `source` (`bash <(echo pkill x)`);
   - a command that `xargs` runs (a program outside READERS) or `parallel`, after an earlier command of the line that names
     a kill (`echo pkill x | xargs sh -c`, `echo pkill x | parallel`);
-  - a `>(...)` whose script runs what it reads (a shell that reads its input, `parallel`, `xargs`), when its command names a
-    kill or a pipe feeds it (`echo pkill x > >(sh)`, `echo pkill x | tee >(sh)`).
+  - a `>(...)` whose script runs what it reads (a shell that reads its input, `parallel`, `xargs`), when the command that
+    holds it names a kill anywhere, in a body, a heredoc or a quoted string too: the guard cannot tell which command feeds
+    it (`echo pkill x > >(sh)`, `echo pkill x | tee >(sh)`, `{ echo pkill x; } > >(sh)`, `exec > >(sh); echo pkill x`).
 A here-string that a shell reads (`bash <<< 'pkill x'`) is read as the shell's script, as a heredoc's body is.
 A bare `kill`, `pgrep` or `pidof` that is an argument of a program outside READERS, or the value of an assignment, counts as
 a `kill` or a finder in the command (`pgrep x | parallel kill`, `stdbuf -oL pgrep x | xargs kill`, `F=pgrep; kill $($F x)`).
@@ -671,6 +672,8 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
     elif any(names_a_kill(script) for script in scripts + body_scripts):  # a script deeper than DEPTH is not read
         return True
     open_bodies: list[Body] = []  # the open loops, groups, subshells, `if` and `case` bodies, innermost last
+    # the guard cannot tell which command of the line feeds a `>(...)`: a body, `exec >`, a heredoc body (all in `command`)
+    names_command = names_a_kill(command)
     lines = pipelines(masked)
     if lines is None:  # an open quote or a lone backslash: the splitter cannot read the line
         return mentions(unmasked(masked, scripts))
@@ -680,10 +683,9 @@ def reads_a_kill(command: str, state: Reading, depth: int = 0, outer: Heredocs |
         fed: list[int] = []  # the heredocs of the pipeline so far: `cat <<EOF | sh` feeds the body to the shell
         for place, simple in enumerate(pipeline):
             before = earlier_names and place > 0  # a pipe feeds this command (a closed body is a pipeline of its own)
-            names_here = names_a_kill(" ".join(unmasked(word, scripts) for word in simple))
-            earlier_names = earlier_names or names_here
+            earlier_names = earlier_names or names_a_kill(" ".join(unmasked(word, scripts) for word in simple))
             # `echo pkill x > >(sh)`, `echo pkill x | tee >(sh)`: a `>(...)` is a pipe, and its script runs what it reads
-            if (names_here or before) and any(runs_its_input(script) for script in mark_scripts(simple, scripts, ">")):
+            if names_command and any(runs_its_input(script) for script in mark_scripts(simple, scripts, ">")):
                 return True
             marks = [int(n) for w in simple for n in re.findall(MARK + r"(\d+)" + MARK, w) if int(n) < len(scripts)]
             for word in keywords(simple):
