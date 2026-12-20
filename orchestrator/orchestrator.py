@@ -18,7 +18,7 @@ idle (`wake_events`, at any round while the fix waits). When no session took the
 session for the fix (the owner's call, 2026-11-16): within `max_runs`, with the run line `Run: MODEL, effort EFFORT (fix
 round of PR #N)`, and never beside a busy session of the key (or one that this process started and the host does not list). One start for each wait: when that session also
 takes no fix within a second `claim_wait_seconds`, or the pull request waits for a fix again after it, the orchestrator moves the
-issue to Merge with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
+issue to Owner action, and puts the label `review-start-needed` on the pull request, with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
 start, within `max_runs` (a slot stands for a session that works: `Runner.held`, OWL-134): none related to an issue that runs, and one per Area while `distinct_areas` is on. A
 follow-up (`From: PR #N`) starts only when pull request N is no longer open (`unmerged_origin`; each of its
 `From: PR #N` lines for a follow-up that collects several reviews' findings). A fast-lane collecting follow-up (`follow-up` and `fast-lane`, not Urgent or High, no run line) also waits until it holds
@@ -254,9 +254,11 @@ class Config:
     read_states: tuple[str, ...] = ()
     todo: str = "Todo"
     in_progress: str = "In Progress"
+    # The old state Merge and the old label `merge`: the orchestrator still reads them (an issue or a pull request can hold them
+    # until part 3 of OWL-238 removes them), and writes neither: they are no key of the config file since part 2 (OWL-239)
     merge: str = "Merge"
-    # The state and the five labels that replace Merge and `merge` (OWL-238, part 1 of 3: the orchestrator reads both and still
-    # writes `merge`; part 2 writes the new names, part 3 removes the old ones)
+    merge_label: str = "merge"
+    # The state and the five labels that replace them: the orchestrator reads and writes these
     owner_action: str = "Owner action"
     # Decide holds an issue with an open choice (DECISIONS.md "Two states wait on the owner"); linear.py `setup` makes it
     # and the review workflow's scripts name it, so it is no key of the config file
@@ -274,7 +276,6 @@ class Config:
     verdict_check: str = "verdict"
     conflict_comment: str = ""
     conflict_author: str = ""
-    merge_label: str = "merge"
     owner_action_labels: tuple[str, ...] = OWNER_ACTION_LABELS
     decide_label: str = "decide"  # the label on the pull request of an issue in Decide (the review workflow adds it)
     log_file: str = ""  # the [service] table: what `--check` reads
@@ -325,12 +326,12 @@ SCHEMA: tuple[tuple[str, str, str, int], ...] = (
     ("", "state_file", "str", 0), ("", "inference_profile", "str", 0),
     ("run_settings", "judgment_label", "str", 0), ("run_settings", "intricate_label", "str", 0),
     ("linear", "team", "str", 0), ("linear", "script", "str", 0), ("linear", "read_states", "names", 0), ("linear", "todo", "str", 0),
-    ("linear", "in_progress", "str", 0), ("linear", "merge", "str", 0), ("linear", "owner_action", "str", 0), ("linear", "canceled", "str", 0),
+    ("linear", "in_progress", "str", 0), ("linear", "owner_action", "str", 0), ("linear", "canceled", "str", 0),
     ("linear", "stack_states", "names", 0), ("linear", "closed_states", "names", 0), ("linear", "skip_labels", "names", 0),
     ("linear", "restart_label", "str", 0), ("linear", "too_big_size", "str", 0), ("linear", "areas", "names", 0),
     ("linear", "review_states", "names", 0),
     ("github", "repo", "str", 0), ("github", "required_checks", "names", 0), ("github", "verdict_check", "str", 0),
-    ("github", "conflict_comment", "str", 0), ("github", "conflict_author", "str", 0), ("github", "merge_label", "str", 0),
+    ("github", "conflict_comment", "str", 0), ("github", "conflict_author", "str", 0),
     ("github", "owner_action_labels", "names", 0),
     ("service", "user", "str", 0), ("service", "install_dir", "str", 0), ("service", "python", "str", 0), ("service", "label", "str", 0),
     ("service", "log_file", "str", 0), ("service", "clone", "str", 0), ("service", "keychain_check", "str", 0),
@@ -430,8 +431,10 @@ def load_config(path: Path) -> Config:
     # An older copy of the config holds the retired key: loaded as it is, it would never see a conflict again, and say nothing.
     if "conflict_marker" in (data.get("github") or {}):
         raise ConfigError(f"{path}: [github] conflict_marker is retired: set conflict_comment and conflict_author instead (`owlcode install` removes the key and adds those two)")
-    # A copy made before the state Escalated became Merge (OWL-128) holds the old names: loaded as they are, they are unknown keys.
-    for table, old, new_key in (("linear", "escalated", "merge"), ("github", "escalated_label", "merge_label")):
+    # A copy made before the state Escalated became Merge (OWL-128), or before Merge became Owner action (OWL-239), holds the old
+    # names: loaded as they are, they are unknown keys.
+    for table, old, new_key in (("linear", "escalated", "owner_action"), ("github", "escalated_label", "owner_action_labels"),
+                                ("linear", "merge", "owner_action"), ("github", "merge_label", "owner_action_labels")):
         if old in (data.get(table) or {}):
             raise ConfigError(f"{path}: [{table}] {old} is retired: set {new_key} instead (`owlcode install` removes the key and adds {new_key})")
     listed = (data.get("linear") or {}).get("read_states")
@@ -531,7 +534,6 @@ def load_config(path: Path) -> Config:
         started_elsewhere_seconds=whole("", "started_elsewhere_seconds", 0),
         retry_wait_minutes=whole("", "retry_wait_minutes", 0),
         follow_up_hold_findings=whole("", "follow_up_hold_findings", 0), follow_up_hold_hours=whole("", "follow_up_hold_hours", 0),
-        merge=text("linear", "merge"), merge_label=text("github", "merge_label"),
         owner_action=text("linear", "owner_action"), owner_action_labels=names("github", "owner_action_labels"),
         run_cwd=text("", "run_cwd"), log_dir=text("", "log_dir"), state_file=text("", "state_file"),
         team=text("linear", "team"), linear_script=text("linear", "script"),
@@ -1224,6 +1226,9 @@ def rerun_pending(pr: Mapping[str, Any], why: str, since: float, now: float, cfg
 BUSY_WAIT = "fix waits: its session is busy"  # the plan's reason for a fix that no session took while a session of the key works
 SLOT_WAIT = "fix waits: a slot"  # ... and while no free slot is the only thing that a new session lacks
 ESCALATION = "This issue waits for a fix"  # the first words of the orchestrator's escalation comment
+# The label of that escalation: the table of the five (the skill `queue` "The rows") has no row for "no session took the fix", and the
+# owner's step, a move of the issue to Todo, starts a session as the owner's start of a review does (OWL-239; the pull request's text says why)
+ESCALATION_LABEL = "review-start-needed"
 
 
 def escalated_since(issue: Mapping[str, Any], since: float) -> bool:
@@ -3456,7 +3461,7 @@ def halt_notice(cfg: Config, api: Any, cause: str | None, at: float) -> None:
     if open_notice is None:
         if cause:
             api.create(cfg.team, f"Orchestrator halted: {cause}"[:240], f"{HALT_NOTICE}\n\n{body}",
-                       ["hands-off", cfg.halt_notice_area], cfg.merge, "high", assignee="me")
+                       ["hands-off", cfg.halt_notice_area], cfg.owner_action, "high", assignee="me")
         return
     key = open_notice["identifier"]
     # Linear returns comments oldest first. A resume ends the incident even if the move to Done fails.
@@ -4223,10 +4228,10 @@ class Runner:
             # Label, comment, move. A failed write leaves the rest for the next round: the label is idempotent, and the
             # comment is written once per event (`escalated_since`). One issue's failure never stops the others.
             try:
-                self.writes.label(int(pr["number"]), self.cfg.merge_label)
+                self.writes.label(int(pr["number"]), ESCALATION_LABEL)
                 if not escalated_since(issue, event_at):
                     self.writes.comment(key, body)
-                self.writes.move(key, self.cfg.merge)
+                self.writes.move(key, self.cfg.owner_action)
             except Exception as e:  # the next round tries again; the other issues and the plan go on
                 lines.append(Event("escalation_failed", key, f"escalation of {key} failed: {type(e).__name__}: {e}", type(e).__name__))
                 continue

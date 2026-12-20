@@ -1586,13 +1586,28 @@ def test_a_retired_key_alone_is_removed_with_no_new_key(tmp_path: Path) -> None:
 
 
 def test_the_old_names_of_the_state_merge_are_retired_and_the_example_adds_the_new_ones(tmp_path: Path) -> None:
-    """OWL-128: an installed config with `escalated` and `escalated_label` loses them and gets `merge` and `merge_label`."""
-    service_ = _with_retired(tmp_path, "")
-    text = service_.config.read_text().replace('merge = "Merge"', 'escalated = "Escalated"', 1).replace('merge_label = "merge"', 'escalated_label = "escalated"', 1)
-    assert "escalated_label" in text and "\nmerge_label" not in text
+    """OWL-128: an installed config with `escalated` and `escalated_label` loses them; OWL-239: the keys `merge` and `merge_label` too.
+    The example's `owner_action` and `owner_action_labels` come in their place."""
+    import tomllib
+
+    service_ = _without(tmp_path, "owner_action", "owner_action_labels")
+    text = service_.config.read_text().replace("\nin_progress =", '\nescalated = "Escalated"\nin_progress =', 1)
+    text = text.replace("\nconflict_author =", '\nescalated_label = "escalated"\nconflict_author =', 1)
+    assert "escalated_label" in text and "\nowner_action" not in text
     service_.config.write_text(text)
     new, summary = installer.plan_config(service_, REAL_REPO, lambda _: None)
-    assert "escalated" not in new.replace("escalated_stale", "") and 'merge = "Merge"' in new and 'merge_label = "merge"' in new, summary
+    assert "escalated" not in new.replace("escalated_stale", "") and 'owner_action = "Owner action"' in new and "owner_action_labels = [" in new, summary
+    assert summary == "change 2 retired keys and add 2 keys", summary
+    # the keys of part 1's example, `merge` and `merge_label`, go on the same yes, and the keys of the part-1 install stay
+    (tmp_path / "part1").mkdir()
+    service_ = svc(tmp_path / "part1")
+    text = service_.config.read_text().replace("\nowner_action =", '\nmerge = "Merge"\nowner_action =', 1)
+    text = text.replace("\nowner_action_labels =", '\nmerge_label = "merge"\nowner_action_labels =', 1)
+    assert 'merge = "Merge"' in text and 'merge_label = "merge"' in text
+    service_.config.write_text(text)
+    new, summary = installer.plan_config(service_, REAL_REPO, lambda _: None)
+    assert summary == "change 2 retired keys", summary
+    assert "\nmerge =" not in new and "\nmerge_label =" not in new and tomllib.loads(new) == tomllib.loads(EXAMPLE.read_text())
 
 
 def test_the_install_renames_escalated_in_read_states_and_a_value_on_many_lines_stops(tmp_path: Path) -> None:

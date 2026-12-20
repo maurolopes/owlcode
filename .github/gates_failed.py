@@ -24,7 +24,7 @@ that comment is left as it is (a rerun of the gates that fails again on the same
 its rounds again from the comment. The workflow has one concurrency group, so its runs follow each other and a
 later run finds the comment of an earlier one. A comment that fails changes nothing else: the next run writes it. A pull request that merged or
 closed since the read keeps its issue (once, a review that ended after the merge moved a Done issue back). A pull request
-with the label `merge` (it changes a code owner's file and waited for the owner's merge) waits on its session now, so
+with a label of ACTION_LABELS (it changes a code owner's file and waited for the owner's action) waits on its session now, so
 the label goes off, as for a conflict (.github/branch_update.py). The job runs main's code only: it holds the implementer
 app's token. Standard library only (DECISIONS.md "Tooling"); the runner's python3 is 3.12.
 """

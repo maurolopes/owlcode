@@ -110,7 +110,7 @@ implementer fixes it in the fix round (agents/README.md "Follow-ups"). It is not
   `commit`). It marks no finding `fix_now` and writes no new non-blocking finding: a new finding is written only when it
   meets the merge bar. When blocking findings remain after round 3, the verdict is `needs-decision`. Open `fix_now`
   findings alone never make it `needs-decision`. There is no round 4.
-- The round number is given to you. Rounds count since the owner last answered the issue in Decide or Merge (agents/README.md
+- The round number is given to you. Rounds count since the owner last answered the issue in Decide or Owner action (Merge before OWL-238; agents/README.md
   "Review rounds"), so after the owner's answer you review the whole pull request again as round 1, with the answer as
   part of the issue. Three events on an approved pull request start the count again too, each with a comment on the pull
   request: a conflict that the branch update found, failed gates on the approved head, and a branch update that changed
@@ -213,6 +213,6 @@ it is` (or `closed`) at the top of the review's summary, and file the follow-up 
 case. Else: `python3 .github/linear.py state KEY Approved` after an approve, `state KEY "In
 Progress"` after a request-changes, and after a needs-decision `comment KEY --body-file FILE` with the question and
 `state KEY Decide` (DECISIONS.md "Two states wait on the owner"). After an approve, the workflow turns on auto-merge, or
-moves the issue to Merge when the pull request changes a code owner's file or a guarded file whose entry in `guards`
+moves the issue to Owner action when the pull request changes a code owner's file or a guarded file whose entry in `guards`
 is not `no`: you do neither. The workflow also adds the
 label `decide` to the pull request after a needs-decision: you do not.

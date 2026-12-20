@@ -59,4 +59,4 @@ owner can start one by hand with `/implement KEY`.
 4. End as "When you are done" step 7 of `agents/implementer.md` says: end the turn after the ready mark and the check
    that a review started, and do not wait in the session. The orchestrator's message starts each later step (a fix
    round, a late gate failure, a branch-update conflict). Also end the turn at a needs-decision (the issue in
-   Decide) and at an action of the owner (the issue in Merge). End with the pull request's link and the issue's state.
+   Decide) and at an action of the owner (the issue in Owner action, with the label of the action on its pull request). End with the pull request's link and the issue's state.

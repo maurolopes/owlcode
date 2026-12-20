@@ -869,7 +869,8 @@ def test_the_session_that_took_no_fix_in_a_second_wait_escalates_and_the_comment
         lines = runner.fix_round([waiting_issue(fix_comment(T0 + 300))], [make()], dry=False)
         assert lines == [f"escalated ABC-7 ({why}: the session started for the fix did not take it in 5 min)"], why
         assert [d[:2] for d in writes.done] == [("label", "7"), ("comment", "ABC-7"), ("move", "ABC-7")], why
-        assert writes.done[0][2] == "merge" and writes.done[2][2] == "Merge"
+        assert writes.done[0][2] == "review-start-needed" and writes.done[2][2] == "Owner action", "OWL-239: the new names, never `merge` or Merge"
+        assert orch.ESCALATION_LABEL in CFG.owner_action_labels
         assert "started one session for the fix" in writes.done[1][2] and "Move the issue to Todo" in writes.done[1][2] and "/implement" not in writes.done[1][2]
         assert len(host.starts) == 1, "no second start"
         runner.fix_round([waiting_issue(fix_comment(T0 + 300))], [make()], dry=False)  # the next round tries the writes again
@@ -2714,7 +2715,7 @@ def test_the_setup_notice_reuses_the_open_issue_and_closes_it_on_recovery() -> N
     orch.halt_notice(EXAMPLE, api, "model not found", T0)
     args, kwargs = api.create.call_args
     assert args[:2] == ("ABC", "Orchestrator halted: model not found")
-    assert args[3:] == (["hands-off", "orchestrator"], "Merge", "high") and kwargs == {"assignee": "me"}
+    assert args[3:] == (["hands-off", "orchestrator"], "Owner action", "high") and kwargs == {"assignee": "me"}
     api.issues.return_value = [{"identifier": "ABC-9", "state": "Triage", "description": args[2], "comments": []}]
     orch.halt_notice(EXAMPLE, api, "model not found", T0 + 300)
     api.comment.assert_not_called()
@@ -3795,14 +3796,20 @@ def test_the_retired_conflict_marker_and_half_a_conflict_pair_are_refused(tmp_pa
     assert both_off.conflict_comment == "" == both_off.conflict_author
 
 
-def test_the_old_keys_of_the_state_escalated_are_refused_and_the_new_ones_load(tmp_path: Path) -> None:
-    """OWL-128: `[linear] escalated` and `[github] escalated_label` became `merge` and `merge_label`."""
-    for old, new_key, old_line in (("escalated", "merge", 'merge = "Merge"'), ("escalated_label", "merge_label", 'merge_label = "merge"')):
-        assert old_line in EXAMPLE_TEXT, "the example holds the new key"
+def test_the_old_keys_of_the_state_escalated_and_of_merge_are_refused_and_the_new_ones_load(tmp_path: Path) -> None:
+    """OWL-128: `[linear] escalated` and `[github] escalated_label` became `merge` and `merge_label`; OWL-239: those became `owner_action`
+    and `owner_action_labels`. Each of the four old keys is refused, and names the install as the fix."""
+    for table, old, new_key in (("linear", "escalated", "owner_action"), ("github", "escalated_label", "owner_action_labels"),
+                                ("linear", "merge", "owner_action"), ("github", "merge_label", "owner_action_labels")):
+        assert f"\n{new_key} = " in EXAMPLE_TEXT, "the example holds the new key"
+        assert f"\n{old} = " not in EXAMPLE_TEXT, "and none of the old ones"
         path = tmp_path / f"{old}.toml"
-        path.write_text(EXAMPLE_TEXT.replace(old_line, old_line.replace(new_key, old, 1)))
-        with pytest.raises(orch.ConfigError, match=f"{old} is retired: set {new_key} instead"):
+        path.write_text(EXAMPLE_TEXT.replace(f"\n[{table}]\n", f'\n[{table}]\n{old} = "x"\n', 1))
+        with pytest.raises(orch.ConfigError, match=f"\\[{table}\\] {old} is retired: set {new_key} instead.*`owlcode install` removes the key"):
             orch.load_config(path)
+    loaded = orch.load_config(tmp_path / "ok.toml") if (tmp_path / "ok.toml").write_text(EXAMPLE_TEXT) else None
+    assert loaded and loaded.owner_action == "Owner action" and loaded.merge == "Merge" and loaded.merge_label == "merge", \
+        "Merge and `merge` are no key of the file, but the orchestrator still reads them until part 3"
 
 
 def test_a_read_states_list_that_names_escalated_is_refused(tmp_path: Path) -> None:
