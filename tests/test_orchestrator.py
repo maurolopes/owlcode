@@ -2970,6 +2970,12 @@ def test_the_installed_copy_loads_hosts_py_from_its_own_folder_only(tmp_path: Pa
     assert alone.returncode != 0 and str(copy / "hosts.py") in alone.stderr and "planted" not in alone.stdout + alone.stderr
 
 
+def test_a_sibling_that_python_cannot_load_stops_the_start_with_its_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(orch.importlib.util, "spec_from_file_location", lambda name, path: None)
+    with pytest.raises(ImportError, match=r"cannot load .*/orchestrator/hosts\.py"):
+        orch.sibling("hosts")
+
+
 def test_orchestrator_py_takes_one_list_of_names_from_hosts_py_and_hosts_py_imports_nothing_of_it() -> None:
     """mypy reads the names from the import under TYPE_CHECKING, and the run gets them from `HOST_NAMES`: one list."""
     source = REAL_REPO / "orchestrator"
