@@ -21,7 +21,8 @@ takes no fix within a second `claim_wait_seconds`, or the pull request waits for
 issue to Escalated with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
 start, within `max_runs` (a slot stands for a session that works: `Runner.held`, OWL-134): none related to an issue that runs, and one per Area while `distinct_areas` is on. A
 follow-up (`From: PR #N`) starts only when pull request N is no longer open (`unmerged_origin`; each of its
-`From: PR #N` lines for a follow-up that collects several reviews' findings).
+`From: PR #N` lines for a follow-up that collects several reviews' findings). A fast-lane collecting follow-up (`follow-up` and `fast-lane`, not Urgent or High, no run line) also waits until it holds
+`follow_up_hold_findings` findings or is `follow_up_hold_hours` old (`hold_until`, OWL-223).
 Each run gets the model and the effort level that the issue's difficulty labels map to (`run_settings`: the cells of the
 `[profiles.NAME]` table that `inference_profile` names): the run command takes them as `{model}` and
 `{effort}`, the profile's name as `{profile}` (with `{review_flag}` after it: ` --review-profile NAME` in a mixed start) and its `permission_mode` as `{permission}`, the run's share of pytest workers as `{workers_flag}` or `{workers_env}` (the run line then says `; pytest workers N`), and the orchestrator writes the run line
