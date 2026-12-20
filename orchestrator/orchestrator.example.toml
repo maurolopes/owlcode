@@ -74,7 +74,8 @@ session_host = "herdr"
 # The owner's notice (OWL-141): a command line that the service runs as its own user, with one line of text on its standard
 # input, when an item enters the plan's row `yours`, when a halt of the starts begins and ends, and once a day from 09:00
 # (the service's local time) while something waits. Its environment holds PATH, HOME, USER, LANG and TMPDIR only: no Linear key,
-# no GH_TOKEN. The command reads its own secret from its own keychain item. A path starts with `/`: no `~`. Off when left out.
+# no GH_TOKEN. The service also sends the wait after a restart of the Mac (OWL-213: `owlcode install` writes the command into
+# its arguments). The command reads its own secret from its own keychain item. A path starts with `/`: no `~`. Off when left out.
 # notify_command = "/Users/NAME/bin/notify"
 # The local review (agents/README.md "The local review"): `.workflow/agent_user.py` gives every session its command
 # as LOCAL_REVIEW_COMMAND, whatever starts the session, on the session's inference profile. Its model and effort
