@@ -4,6 +4,11 @@ kill can stop another run's server or browser (the rule: agents/implementer.md "
 PIDs that `pgrep` or `pidof` found is a kill by name too: `kill $(pgrep -f NAME)` and `pgrep -f NAME | xargs kill` are
 refused. A plain `kill PID` passes.
 
+The guard stops a careless habit, not a hostile run. It refuses the common forms, and it reads a substitution, `eval`,
+`sh -c` and a heredoc. It is no security boundary: a script file, another language or a built name passes (`echo pkill
+x > k.sh; sh k.sh`, `python3 -c 'import os; os.kill(...)'`), and the guard does not try to refuse them (DECISIONS.md
+"The kill guard guards against a careless habit").
+
 The command is split into simple commands at `;`, `&&`, `||`, `|`, `&`, parentheses and line ends; each one's program is
 found past the shell's keywords (`if`, `then`, `do`, `{`, `!`, ...), variable assignments and wrappers (`sudo`,
 `env`, `nohup`, `timeout`, `xargs`, ...). A loop, a brace group, a subshell, an `if` or a `case` that `pgrep` or `pidof`
