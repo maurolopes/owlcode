@@ -347,6 +347,10 @@ and the plan's row `yours` lists the key with `no session claimed it after 2 sta
 again. The owner moves the issue out of Todo and back, which starts the count again. A setup failure is no try: its start line
 stays on the issue, and the count skips it (a restart of the service forgets that skip).
 
+**An issue of size L gets no start** (OWL-241). An issue in Todo whose size is `too_big_size` (`[linear]`, default `L`) is more than
+one pull request (agents/implementer.md step 2), so the service starts no run for it. The plan's row `yours` lists the key with `L: split first`,
+and the owner's notice sends one line for it (the first bullet of "The owner's notice"). The owner has the planner split the issue.
+
 **An open choice gets no run** (OWL-127). An issue in Todo that could start, whose text has a section "Decision" (a heading
 `Decision`) and no answer, gets no start: the round moves it back to Decide and writes one comment, so no session makes a
 worktree for it (DECISIONS.md "Two states wait on the owner"). An answer is a line in that section, or a comment, that
