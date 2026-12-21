@@ -3,9 +3,14 @@
 # (hidden ones too); `*` and `**` skip a name that starts with a dot, so a hidden folder or file has its own line; a line
 # that starts with `!` takes files out. .github/leak_guard.py reads this list (`mise run leak:count`). Each repository's
 # own files stay out: its code, its own skills, its documents (AGENTS.md, DECISIONS.md, README.md), its guards
-# (.github/CODEOWNERS, .github/guarded), its own workflows (its gates, its caches, its deploy) with their scripts, and its own tests. The loop's tests
+# (.github/CODEOWNERS, .github/guarded), its own workflows (its gates, its caches, its deploy) with their scripts, and its own tests. Most of the loop's tests
 # check only the loop's workflows (tests/test_ci.py `product_workflows`): a repository checks its own workflows in its
-# own tests.
+# own tests. Four tests read every file of .github/workflows/, a repository's own workflows too, so these rules hold for
+# them as well: a `run:` block has at most 5 code lines (tests/test_workflow_run_blocks.py); no `uses:` names a
+# repository of the owner (tests/test_attribution.py `test_no_workflow_calls_a_workflow_of_the_owners_other_repositories`);
+# a job that runs a script with a GraphQL `commits(` query gives its app token `permission-contents` (tests/test_ci.py
+# `test_each_app_token_that_runs_a_commits_graphql_query_has_contents`); no condition matches a run by its name
+# (tests/test_branch_update.py `test_no_workflow_matches_a_run_by_its_name`).
 
 # The agents' briefs, and the two blocks of a product's AGENTS.md (agents/AGENTS-block.md, agents/AUTONOMOUS-block.md:
 # loop_sync.py also compares the text between their markers). The orchestrator (orchestrator/) is not here: the service
