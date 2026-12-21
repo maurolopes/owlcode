@@ -663,8 +663,8 @@ What keeps an agent from merging its own work, or from changing the rules that w
 - **The git hooks** stay the guard on every clone (no commit on main, no push to it, the fast checks before a push).
 - **The guards of a run**. Two guards stop a tool call before it runs. The edit guard
   (`.agents/guards/edit_in_worktree.py`) refuses a change to a file of the main checkout (the commit hook is the second
-  guard). The kill guard (`.agents/guards/kill_by_pid.py`) refuses a kill by name or of a process group, so one run
-  cannot stop another run's server (agents/implementer.md "While you work"). Both run from one entry point,
+  guard). The kill guard (`.agents/guards/kill_by_pid.py`) refuses the common forms of a kill by name or of a process group, so one run
+  does not stop another run's server by habit (it is no security boundary: DECISIONS.md "The kill guard guards against a careless habit") (agents/implementer.md "While you work"). Both run from one entry point,
   `.agents/guards/guard.py`, with one contract for every harness. The input is one action as JSON: `{"action": "edit",
   "path": FILE, "cwd": FOLDER}` or `{"action": "shell", "command": COMMAND, "cwd": FOLDER}`. The answer is `{"allow":
   true}` or `{"allow": false, "message": TEXT}`, with the text that the agent sees. An action of another kind passes.

@@ -456,3 +456,11 @@ say so and ask the owner first.
   environment. The command is the owner's own, outside this repository, so the loop names no notice service (the
   repository is public). The reason: Linear sends no notice of the owner's own actions, and 33 questions waited a median of
   about 2 hours from 2026-11-22 to 2026-12-06.
+- **The kill guard guards against a careless habit, not against a hostile run** (2026-12-21, the owner's call; OWL-209,
+  OWL-248). A run that writes `pkill -f vite` in a cleanup stops the servers of other runs: the guard
+  (`.agents/guards/kill_by_pid.py`) refuses that and the forms like it. Shell is a full language, so a script file,
+  another language or a built name always passes a splitter that is made by hand. A new rule of the guard is for a form
+  that a run really wrote. A review does not block on an adversarial form that no run wrote. The reason: OWL-209's
+  pull request went through two cycles of three review rounds, each round with a narrower adversarial form. If runs
+  stop each other's processes in practice, the fix is in the operating system (one user per run, or a process group that
+  the orchestrator owns), not in the splitter.
