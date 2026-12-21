@@ -444,7 +444,7 @@ def test_the_fetch_runs_with_a_clean_environment_and_no_prompt(repo, state, monk
 
     def spy(cmd, **kwargs):
         if "fetch" in cmd:
-            seen.update(kwargs["env"], cmd=cmd, stdin=kwargs["stdin"])
+            seen.update(kwargs["env"], cmd=cmd, stdin=kwargs["stdin"], session=kwargs.get("start_new_session"))
         return real(cmd, **kwargs)
 
     monkeypatch.setattr(launcher.subprocess, "run", spy)
@@ -453,6 +453,7 @@ def test_the_fetch_runs_with_a_clean_environment_and_no_prompt(repo, state, monk
     assert Run(repo, state)(AGENT, "--") == 0
     assert seen["SSH_AUTH_SOCK"] == "/tmp/owl-242-agent.sock", "the owner's key agent still reaches an ssh remote"
     assert "GIT_SSH_COMMAND" not in seen and seen["GIT_TERMINAL_PROMPT"] == "0"
+    assert seen["session"] is True, "the fetch has no controlling terminal, so it cannot use the owner's sudo ticket"
     assert seen["stdin"] == subprocess.DEVNULL and seen["cmd"][-2:] == ["origin", "+refs/heads/main:refs/remotes/origin/main"]
 
 
