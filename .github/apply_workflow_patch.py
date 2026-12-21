@@ -153,10 +153,21 @@ def git(*args: str, stdin: str | None = None) -> str:
     return done.stdout.strip()
 
 
-def on_branch(patch: str) -> bool:
-    """True when the patch is on the branch already: its reverse applies to the working tree (git's own check)."""
-    done = subprocess.run(["git", "apply", "--reverse", "--check", "-"], input=patch, text=True, capture_output=True, check=False)
+def checks(patch: str, *flags: str) -> bool:
+    """True when `git apply --check` passes for the patch (git's own check; git finds a hunk at any offset)."""
+    done = subprocess.run(["git", "apply", "--check", *flags, "-"], input=patch, text=True, capture_output=True, check=False)
     return done.returncode == 0
+
+
+def on_branch(patch: str) -> bool:
+    """True when the patch is on the branch already: its reverse applies and it does not apply forward. When both pass (OWL-236),
+    the post-image block stands elsewhere in the file as well, so the patch is not known to be on the branch: see `ambiguous`."""
+    return checks(patch, "--reverse") and not checks(patch)
+
+
+def ambiguous(patch: str) -> bool:
+    """True when the patch applies forward and in reverse: git cannot tell a fresh patch from one on the branch."""
+    return checks(patch, "--reverse") and checks(patch)
 
 
 def written_outside() -> str | None:
@@ -317,6 +328,11 @@ def main(argv: list[str]) -> int:
     verdict, text = decide(comments, env.get("SENDER", ""), env.get("OWNER", ""), env.get("BEFORE", ""))
     if verdict == "refuse":
         Path(argv[2]).write_text(f"The label did not apply a patch: {text}.\n")
+        return 0
+    if ambiguous(text):  # OWL-236: the two checks pass, so "already on the branch" is a guess: push nothing, mark nothing
+        Path(argv[2]).write_text("The label did not apply a patch: the patch applies both forward and in reverse (its changed lines "
+                                 "stand in the file twice), so the script cannot tell if it is on the branch already. Check the branch "
+                                 "by hand: if the patch is there, mark the pull request ready; if not, apply it by hand.\n")
         return 0
     if on_branch(text):  # OWL-231: a label that came again after the push (the mark failed): push nothing, try the mark
         applied = f"{', '.join(sorted(set(paths(text))))} at {git('rev-parse', '--short', 'HEAD')}"

@@ -415,3 +415,32 @@ def test_a_conflict_on_a_pull_request_that_is_ready_already_is_named_too(tmp_pat
 def test_a_failed_ready_mark_on_a_conflict_asks_the_owner_to_mark_it_ready(tmp_path: Path):
     text, _ = ready_run(tmp_path, fake_gh(tmp_path, mergeable="CONFLICTING", ready_fails=True))
     assert "the ready mark failed: denied" in text and "conflicts with main" in text
+
+
+CONTEXT = (
+    "diff --git a/.github/workflows/x.yml b/.github/workflows/x.yml\n"
+    "--- a/.github/workflows/x.yml\n+++ b/.github/workflows/x.yml\n@@ -2,3 +2,3 @@\n c\n-a\n+b\n c\n"
+)
+
+
+def test_a_patch_whose_post_image_stands_elsewhere_in_the_file_is_refused_not_taken_as_on_the_branch(tmp_path: Path):
+    """OWL-236: the file holds the pre-image line and the post-image line. The patch applies forward and in reverse: the
+    script pushes nothing, writes no `.applied` file (so no ready mark) and says why."""
+    remote, work = tmp_path / "remote.git", tmp_path / "work"
+    run = lambda *a, cwd=work: subprocess.run(a, cwd=cwd, check=True, capture_output=True, text=True)  # noqa: E731
+    run("git", "init", "--bare", "-b", "feat", str(remote), cwd=tmp_path)
+    run("git", "clone", str(remote), str(work), cwd=tmp_path)
+    (work / ".github/workflows").mkdir(parents=True)
+    (work / ".github/workflows/x.yml").write_text("p\nc\na\nc\nb\nc\nq\n")
+    run("git", "add", "."); run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "base")
+    run("git", "push", "origin", "HEAD:feat")
+    comments = tmp_path / "comments.json"
+    comments.write_text(json.dumps([[comment(fenced(CONTEXT))]]))
+    env = {"PATH": os.environ["PATH"], "SENDER": "o", "OWNER": "o", "BRANCH": "feat", "HOME": str(tmp_path), "IMPLEMENTER_LOGIN": APP}
+    done = subprocess.run(["python3", str(REPO / ".github/apply_workflow_patch.py"), str(comments), str(tmp_path / "r.md")],
+                          cwd=work, env=env, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    assert "both forward and in reverse" in (tmp_path / "r.md").read_text()
+    assert not (tmp_path / "r.md.applied").exists()
+    assert (work / ".github/workflows/x.yml").read_text() == "p\nc\na\nc\nb\nc\nq\n"
+    assert run("git", "log", "--oneline", "feat", cwd=remote).stdout.count("\n") == 1
