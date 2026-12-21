@@ -198,8 +198,9 @@ class Git:
         return self.out("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
 
     def fetch(self) -> None:
-        """Bring `origin/main` up to date, as the owner of the checkout (`fetch_identity`), with a clean environment and no
-        prompt. A fetch that fails, or takes over FETCH_SECONDS, refuses: no fetch shows no main."""
+        """Bring `origin/main` up to date, as the owner of the checkout (`fetch_identity`), with a clean environment, no
+        prompt and no controlling terminal (a new session: a program that the config names cannot use the owner's sudo
+        ticket, which sudo ties to the terminal). A fetch that fails, or takes over FETCH_SECONDS, refuses: no fetch shows no main."""
         info = os.stat(self.repo)
         try:
             home = pwd.getpwuid(info.st_uid).pw_dir
@@ -214,7 +215,7 @@ class Git:
         why = "the launcher cannot show that this checkout is main, so nothing ran. Check the network, then run the command again"
         try:
             done = subprocess.run(cmd, capture_output=True, check=False, env=env, stdin=subprocess.DEVNULL,
-                                  timeout=FETCH_SECONDS, **fetch_identity(os.geteuid(), info.st_uid, info.st_gid))
+                                  start_new_session=True, timeout=FETCH_SECONDS, **fetch_identity(os.geteuid(), info.st_uid, info.st_gid))
         except subprocess.TimeoutExpired:
             raise Refused(f"git fetch origin took over {FETCH_SECONDS} seconds: {why}") from None
         except OSError as e:
