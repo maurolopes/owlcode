@@ -16,8 +16,8 @@
         checkout of the pull request's branch. It applies the newest good patch, commits it and pushes the branch, then
         writes one line to the file RESULT: what it pushed (and says that the pull request is not marked ready yet, in case
         the `ready` step does not run), or why it refused. When the newest patch is on the branch already (`git apply --reverse
-        --check` passes: the owner added the label again after a failed mark), it pushes nothing and writes "The patch is already
-        on the branch", and RESULT.applied and RESULT.already, so the `ready` step marks a draft ready. After a push it writes RESULT.applied too: "FILES at SHORT". It exits 0 for a refusal (the workflow
+        --check` passes and the forward `--check` fails: the owner added the label again after a failed mark), it pushes nothing and writes "The patch is already
+        on the branch", and RESULT.applied and RESULT.already, so the `ready` step marks a draft ready. A patch that passes both checks is refused (OWL-236): nothing is pushed and no RESULT.applied is written, so nothing is marked. After a push it writes RESULT.applied too: "FILES at SHORT". It exits 0 for a refusal (the workflow
         comments RESULT on the pull request) and 1 when git fails.
         Environment: SENDER (the label's sender), OWNER (the repository owner), BEFORE (the time of the label: a comment
         that was written or edited after it is not what the owner read), BRANCH. IMPLEMENTER_LOGIN, when set, is the
