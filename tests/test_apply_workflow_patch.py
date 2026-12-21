@@ -282,12 +282,12 @@ def ready_run(tmp_path: Path, env: dict[str, str], applied: bool = True) -> tupl
 
 
 ADD_START = "api -X POST repos/o/r/issues/7/labels -f labels[]=review-start-needed"
-DROP_PATCH = ("api -X DELETE repos/o/r/issues/7/labels/patch-needed", "api -X DELETE repos/o/r/issues/7/labels/merge")
+DROP_PATCH = ("api -X DELETE repos/o/r/issues/7/labels/patch-needed",)
 
 
 def owner_starts_the_review(log: str) -> bool:
     """OWL-239: the owner's step is to start the review, so the pull request carries `review-start-needed` and the labels of the
-    wait for the patch (`patch-needed`, and the old `merge`) are off."""
+    wait for the patch (`patch-needed`) are off."""
     return ADD_START in log and all(call in log for call in DROP_PATCH) and log.index(ADD_START) < log.index(DROP_PATCH[0])
 
 

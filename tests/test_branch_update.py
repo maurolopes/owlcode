@@ -98,7 +98,7 @@ def test_a_queue_pull_request_that_github_has_not_computed_is_pending():
 
 def owners(number: int, **more) -> dict:
     """An approved pull request that waits for the owner's merge: the label `merge` and no auto-merge."""
-    return pull(number, auto=None, labels=("workflow", "merge"), **more)
+    return pull(number, auto=None, labels=("workflow", "merge-needed"), **more)
 
 
 def test_a_pull_request_that_waits_for_the_owners_merge_is_updated_after_the_auto_merges():
@@ -125,7 +125,7 @@ def test_each_label_of_an_action_of_the_owner_is_a_wait_for_the_owner_like_merge
     """OWL-238 part 1: the five labels that replace `merge` hold a pull request in the owner's queue: a conflict on it goes back
     to its session, and a ready pull request with one of them and no verdict is no lost one."""
     waiting = pull(3, auto=None, labels=("workflow", label))
-    assert update.escalated(waiting) and update.escalated(pull(3, auto=None, labels=("merge",)))
+    assert update.escalated(waiting) and update.escalated(pull(3, auto=None, labels=("merge-needed",)))
     assert not update.escalated(pull(3, auto=None, labels=("workflow",)))
     assert update.choose(reply(waiting)) == f"update 3 {3:040d} escalated"
     assert update.choose(reply(waiting, pull(9, auto="2026-10-28T08:00:00Z"))) == f"update 9 {9:040d}", "an auto-merge first"
@@ -141,7 +141,7 @@ def test_a_pull_request_whose_approve_waits_for_the_owners_label_is_checked_like
 
     def waits(title_: str, gate: str = "SUCCESS", number: int = 3) -> dict:
         runs = [check_run("python", gate, 10), {**check_run("verdict", "FAILURE", 20, app=None), "title": title_}]
-        return pull(number, auto=None, labels=("workflow", "merge"), runs=runs)
+        return pull(number, auto=None, labels=("workflow", "merge-needed"), runs=runs)
     assert update.choose(reply(waits(update.HELD_TITLE))) == f"update 3 {3:040d} escalated"
     assert update.choose(reply(waits("Request changes, round 1"))) == ""
     assert update.choose(reply(waits(update.HELD_TITLE, gate="FAILURE"))) == "", "a failed gate is the implementer's round first"
@@ -313,7 +313,7 @@ def test_a_conflict_goes_back_to_an_implementer_and_the_next_one_is_updated(tmp_
 
 
 def test_a_conflict_takes_off_the_label_of_the_action_that_the_pull_request_has(tmp_path: Path):
-    """OWL-238 part 1: the label that goes off is the one that the pull request has (one of the five, or `merge`), never another."""
+    """OWL-238 part 1: the label that goes off is the one that the pull request has (one of the five), never another."""
     conflict = ("pulls/3/update-branch", '{"message":"merge conflict between base and head","status":"422"}', 1)
     view = [("pr view 3 -R owner/repo --json headRefName", "abc-1239-x\n", 0), ("pr view 3 -R owner/repo --json title", "A title\n", 0)]
     pulls = reply(pull(3, auto=None, labels=("workflow", "patch-needed")))
@@ -322,13 +322,18 @@ def test_a_conflict_takes_off_the_label_of_the_action_that_the_pull_request_has(
                                                  ("issues/3/comments", "", 0)], pulls, more={"LINEAR_API_KEY": "key"}, files=files)
     assert run.returncode == 0, run.stdout + run.stderr
     assert "api -X DELETE repos/owner/repo/issues/3/labels/patch-needed" in calls
-    assert not any("labels/merge" in c or "labels/workflow" in c for c in calls)
-    # a read of the labels that fails, or that finds no label of an action, leaves the old rule: the label `merge` goes off
-    for case, read in (("failed", ("issues/3/labels?per_page=100", "", 1)), ("none", ("issues/3/labels?per_page=100", "workflow\n", 0))):
-        run, calls = run_update(tmp_path / case, [conflict, *view, read, ("issues/3/comments", "", 0)], pulls, more={"LINEAR_API_KEY": "key"},
-                                files=files)
-        assert run.returncode == 0, run.stdout + run.stderr
-        assert "api -X DELETE repos/owner/repo/issues/3/labels/merge" in calls and not any("labels/patch-needed" in c for c in calls), case
+    assert not any("labels/merge-needed" in c or "labels/workflow" in c for c in calls)
+    # a read of the labels that finds no label of an action removes none
+    run, calls = run_update(tmp_path / "none", [conflict, *view, ("issues/3/labels?per_page=100", "workflow\n", 0), ("issues/3/comments", "", 0)],
+                            pulls, more={"LINEAR_API_KEY": "key"}, files=files)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert not any("-X DELETE" in c and "/labels/" in c for c in calls)
+    # a read of the labels that fails: each label of an action goes off, and a 404 for one that is not there warns nothing
+    run, calls = run_update(tmp_path / "failed", [conflict, *view, ("issues/3/labels?per_page=100", "", 1), ("issues/3/comments", "", 0)],
+                            pulls, more={"LINEAR_API_KEY": "key"}, files=files)
+    assert run.returncode == 0, run.stdout + run.stderr
+    for label in ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"):
+        assert f"api -X DELETE repos/owner/repo/issues/3/labels/{label}" in calls, label
 
 
 def test_a_conflict_on_a_pull_request_that_waits_for_the_owners_merge_goes_back_to_its_session(tmp_path: Path):
@@ -343,7 +348,8 @@ def test_a_conflict_on_a_pull_request_that_waits_for_the_owners_merge_goes_back_
     view = [("pr view 3 -R owner/repo --json headRefName", "abc-1239-x\n", 0), ("pr view 3 -R owner/repo --json title", "A title\n", 0)]
     pulls = reply(owners(3), owners(9))
     files = {".github/linear.py": FAKE_LINEAR}  # Linear is never reached: the key is a fake one
-    run, calls = run_update(tmp_path / "first", [conflict, *view, ("issues/3/comments", "An older comment\n", 0)], pulls,
+    run, calls = run_update(tmp_path / "first", [conflict, *view, ("issues/3/labels?per_page=100", "merge-needed\n", 0),
+                                                 ("issues/3/comments", "An older comment\n", 0)], pulls,
                             more={"LINEAR_API_KEY": "key"}, files=files)
     assert run.returncode == 0, run.stdout + run.stderr
     assert updates(calls) == ["repos/owner/repo/pulls/3/update-branch", "repos/owner/repo/pulls/9/update-branch"]
@@ -352,7 +358,7 @@ def test_a_conflict_on_a_pull_request_that_waits_for_the_owners_merge_goes_back_
     body = comments[0].split("--body ", 1)[1]
     assert body.startswith(verdict.CONFLICT), body
     assert "round 1" in body and "Auto-merge" not in body, "no auto-merge to turn off"
-    assert "api -X DELETE repos/owner/repo/issues/3/labels/merge" in calls, "the label goes off"
+    assert "api -X DELETE repos/owner/repo/issues/3/labels/merge-needed" in calls, "the label goes off"
     assert not any(c.startswith("pr merge 3") for c in calls), "there is no auto-merge to turn off"
     assert [c for c in calls if c.startswith("linear ")] == ["linear key-from abc-1239-x A title", "linear state ABC-9 In Progress"]
     # the same head again (a write failed, so the pull request stayed in the queue): said already, and no second move of the
@@ -510,9 +516,9 @@ def test_a_conflict_gets_one_comment_auto_merge_off_the_issue_in_progress_and_th
 
 
 def test_a_conflict_on_a_pull_request_that_waits_for_the_owners_merge_loses_the_label_and_has_no_auto_merge_to_turn_off(monkeypatch):
-    tools = Tools(monkeypatch, [CONFLICT, *SESSION, ("key-from", 0, "ABC-9\n"), graphql(owners(3))])
+    tools = Tools(monkeypatch, [CONFLICT, *SESSION, ("key-from", 0, "ABC-9\n"), ("issues/3/labels?per_page=100", 0, "merge-needed\n"), graphql(owners(3))])
     assert update.update(ENV) == 0
-    assert "api -X DELETE repos/owner/repo/issues/3/labels/merge" in tools.calls
+    assert "api -X DELETE repos/owner/repo/issues/3/labels/merge-needed" in tools.calls
     assert not only(tools.calls, "pr merge")
     body = only(tools.calls, "pr comment 3")[0]
     assert "Auto-merge" not in body and verdict.CONFLICT in body
@@ -552,9 +558,9 @@ def test_a_failed_comment_changes_nothing_else_and_the_next_pull_request_still_g
 
 
 def test_a_failed_label_removal_or_auto_merge_switch_only_warns_and_the_issue_still_moves(monkeypatch, capsys):
-    tools = Tools(monkeypatch, [CONFLICT, *SESSION, ("key-from", 0, "ABC-9\n"), ("api -X DELETE", 1, ""), graphql(owners(3))])
+    tools = Tools(monkeypatch, [CONFLICT, *SESSION, ("key-from", 0, "ABC-9\n"), ("issues/3/labels?per_page=100", 0, "merge-needed\n"), ("api -X DELETE", 1, ""), graphql(owners(3))])
     assert update.update(ENV) == 0
-    assert "::warning::PR #3: the label merge could not be removed: remove it by hand" in capsys.readouterr().out
+    assert "::warning::PR #3: the label merge-needed could not be removed: remove it by hand" in capsys.readouterr().out
     assert "linear state ABC-9 In Progress" in tools.calls
     tools = Tools(monkeypatch, [CONFLICT, *SESSION, ("key-from", 0, "ABC-9\n"), ("pr merge", 1, ""), graphql(pull(3))])
     assert update.update(ENV) == 0
@@ -660,7 +666,7 @@ def test_a_ready_pull_request_that_conflicts_and_has_no_verdict_is_sent_back_aft
     assert update.choose(reply(lost(2), pull(9))) == f"update 9 {9:040d}", "an approved auto-merge goes first"
     assert update.choose(reply(lost(2), owners(9))) == f"update 9 {9:040d} escalated", "then the owner's merges"
     assert update.choose(reply(lost(2)), {2}) == "", "tried already"
-    assert update.choose(reply(lost(3, labels=("merge",)))) == f"update 3 {3:040d} lost escalated", "the label goes off"
+    assert update.choose(reply(lost(3, labels=("merge-needed",)))) == f"update 3 {3:040d} lost escalated", "the label goes off"
     assert update.choose(reply(lost(2, mergeable="UNKNOWN"))) == "pending 2", "GitHub has not computed it yet"
     assert update.choose(reply(lost(4, checks="FAILURE"))) == f"update 4 {4:040d} lost", "its gates never ran: the conflict is the news"
     assert update.choose(reply(pull(5, verdict=None))) == f"update 5 {5:040d} lost auto", "an auto-merge to turn off is named"
@@ -687,10 +693,10 @@ def test_a_lost_pull_request_with_a_conflict_gets_the_comment_and_the_issue_move
     assert "as round 1" not in comments[0] and "its rounds say" in comments[0], "a lost pull request may have had a verdict: no round named"
     assert not any("--disable-auto" in c or "-X DELETE" in c for c in calls), "no auto-merge and no label to turn off"
     assert any(c.startswith("pr view 3") and "headRefName" in c for c in calls), "the issue's move reads the branch"
-    run, calls = run_update(tmp_path / "label", [conflict, *view, ("issues/3/comments", "", 0)],
-                            reply(lost(3, labels=("merge",))), more={"LINEAR_API_KEY": "key"}, files=files)
+    run, calls = run_update(tmp_path / "label", [conflict, *view, ("issues/3/labels?per_page=100", "merge-needed\n", 0), ("issues/3/comments", "", 0)],
+                            reply(lost(3, labels=("merge-needed",))), more={"LINEAR_API_KEY": "key"}, files=files)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert "api -X DELETE repos/owner/repo/issues/3/labels/merge" in calls and not any("--disable-auto" in c for c in calls)
+    assert "api -X DELETE repos/owner/repo/issues/3/labels/merge-needed" in calls and not any("--disable-auto" in c for c in calls)
     run, calls = run_update(tmp_path / "auto", [conflict, *view, ("issues/3/comments", "", 0)], reply(pull(3, verdict=None)),
                             more={"LINEAR_API_KEY": "key"}, files=files)
     assert "pr merge 3 -R owner/repo --disable-auto" in calls, "a lost pull request with auto-merge on turns it off"
@@ -703,7 +709,7 @@ def test_a_lost_pull_request_is_sent_back_once_per_head(tmp_path: Path):
     told = lost(3, said=(f"{words} An implementer merges main.",))
     assert update.choose(reply(told)) == "", "reported: nothing more"
     assert update.choose(reply(lost(3, said=(update.conflict_words("f" * 40),)))) == f"update 3 {3:040d} lost", "a new head"
-    assert update.choose(reply(lost(3, labels=("merge",), said=(words,)))) == f"update 3 {3:040d} lost escalated", \
+    assert update.choose(reply(lost(3, labels=("merge-needed",), said=(words,)))) == f"update 3 {3:040d} lost escalated", \
         "the label is still there: the retry"
     assert update.choose(reply(pull(3, verdict=None, said=(words,)))) == f"update 3 {3:040d} lost auto", "auto-merge still on: the retry"
     run, calls = run_update(tmp_path, [], reply(told), more={"LINEAR_API_KEY": "key"}, files={".github/linear.py": FAKE_LINEAR})
@@ -754,4 +760,4 @@ def test_the_conflict_of_an_answered_pull_request_takes_decide_off_and_says_to_a
     assert "its rounds say" in comments[0] and "as round 1" not in comments[0], "R1-2"
     assert "adds it again" in comments[0] and "Auto-merge is off" not in comments[0]
     assert "api -X DELETE repos/owner/repo/issues/3/labels/decide" in calls
-    assert not any("--disable-auto" in c or "labels/merge" in c or "labels/owner-approved" in c for c in calls)
+    assert not any("--disable-auto" in c or "labels/merge-needed" in c or "labels/owner-approved" in c for c in calls)

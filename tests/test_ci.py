@@ -825,10 +825,10 @@ ADD_LABEL = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=owner-appr
 ADD_MERGE_NEEDED = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=merge-needed'  # an approved workflow change
 ADD_RERUN_LABEL = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=rerun-needed'  # GitHub refused auto-merge
 ADD_DECIDE = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=decide'  # a needs-decision: the state Decide
-REMOVE_LABEL = "api -X DELETE repos/owner/repo/issues/7/labels/merge"
-# the rerun is the owner's answer: each label of an action of the owner goes off (OWL-239; `merge` is the old one, until part 3 of OWL-238)
+REMOVE_LABEL = "api -X DELETE repos/owner/repo/issues/7/labels/merge-needed"
+# the rerun is the owner's answer: each label of an action of the owner goes off
 REMOVE_LABELS = tuple(f"api -X DELETE repos/owner/repo/issues/7/labels/{name}" for name in (
-    "merge", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"))
+    "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"))
 
 
 def the_step(job: str, does: str, flow: Path = REVIEW) -> dict:

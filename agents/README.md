@@ -199,26 +199,25 @@ and the closes of a host that is no longer `session_host`.
 ## The issue states
 
 Triage, Backlog (parked: work that waits for a condition, or an open blocker; a condition gets a measurable `Take it when:` line, and with no trigger the owner gives one or cancels the issue; an open blocker is named by its link: `planner.md` "The issue"; a flake issue that the hunt cannot make fail again is parked this way, never canceled: "A flake that did not repeat" below), Todo, In Progress,
-In Review, Merge, Owner action, Approved, Done (merged), Canceled (the owner dropped the issue), Decide, and Linear's own Duplicate.
-Decide, Merge and Owner action wait on the owner (DECISIONS.md "Two states wait on the owner"): Decide holds an issue with an open
+In Review, Owner action, Approved, Done (merged), Canceled (the owner dropped the issue), Decide, and Linear's own Duplicate.
+Decide and Owner action wait on the owner (DECISIONS.md "Two states wait on the owner"): Decide holds an issue with an open
 choice (a new issue's section "Decision", a run's question, a `needs-decision` verdict, a pull request still blocked
-after the last round), Merge and Owner action an action of the owner on a pull request (Owner action replaces Merge: the next
-paragraph, OWL-238; until part 3 removes Merge, both exist and every reader accepts both). Only
+after the last round), Owner action an action of the owner on a pull request (the next paragraph). Only
 the owner moves an issue from Triage to Todo or to Backlog, and from Backlog to Todo (in a triage, the owner's answer in
-the session is the move: `planner.md` "The triage"), and only the owner answers an issue in Decide, Merge or Owner action, but for one case: the decider answers an issue in Decide
+the session is the move: `planner.md` "The triage"), and only the owner answers an issue in Decide or Owner action, but for one case: the decider answers an issue in Decide
 whose choice passes the three tests of `decider.md` and is on no item of its list. The owner
 answers an issue in Decide on the issue and moves it to Todo, Backlog or Canceled: that move is the answer. The
 decider's answer is one comment (`Decider's answer, DATE: ...`), the label `decided` and the move to Todo: that move is
 the answer too. For any other choice the decider writes its recommendation (`For the owner, DATE: ...`), and the issue
 stays in Decide for the owner. Two moves
-out of Merge are not the owner's. One is the verdict of a new review that `carry` started after a real commit
+out of Owner action are not the owner's. One is the verdict of a new review that `carry` started after a real commit
 ("The loop" step 5): it answers nothing, it reviews code the earlier approve no longer covers. The other is
 `verdict-rerun`'s move to Approved after a rerun that `gates-retry` started with no person (a setup failure, or
 a `web` job with only flaky tests: the branch is not at fault), described below. So its move to In Progress does not start the review rounds again: they count from the comment of `carry`
 ("Review rounds"). The review workflow knows that move by its request-changes: the reviewer's last verdict while
-the issue was in Merge. Any other move from Merge to In Progress is the owner's answer: Linear merges two close
+the issue was in Owner action. Any other move from Owner action to In Progress is the owner's answer: Linear merges two close
 moves by one account into one history entry, and every Linear key here is the owner's, so the owner's move to Todo and
-the claim right after it show as one move to In Progress. So no agent moves an issue from Merge to In
+the claim right after it show as one move to In Progress. So no agent moves an issue from Owner action to In
 Progress, except the reviewer through its request-changes: a new such move would count as an answer. The review workflow's move to Approved on the owner's label `owner-approved` is the owner's
 answer, which the workflow carries to Linear ("The guards"), and so is the owner's rerun of failed gates on an approved head that `verdict-rerun` carries (move to Approved; the workflow takes the labels of the wait off): it starts the review rounds again, as any answer
 does. A rerun that `gates-retry` started (a setup failure or a `web` job with only flaky tests, once, attempt 1 only) is carried the same way when it passes, and it also starts the rounds again. An agent creates
@@ -255,35 +254,23 @@ Todo: `planner.md` "The triage", step 5). The answer is a line that starts with 
 answer, DATE:`, in the section or in a comment; an issue in Todo whose section has no such line goes back to Decide and
 gets no run (orchestrator/README.md "An open choice gets no run"). A larger feature is a Linear project whose description is its specification (`planner.md`).
 
-**Owner action and its five labels (OWL-238, part 1 of 3; the owner's call, 2026-12-20).** The state Owner action replaces Merge, and
-one label for each action of the owner replaces the label `merge`: `owner-approval-needed` (an approve on a code owner's file, or on a guarded
+**Owner action and its five labels (OWL-238, OWL-239, OWL-240; the owner's call, 2026-12-20).** The state Owner action holds an action of the owner
+on a pull request, and one label for each action says which: `owner-approval-needed` (an approve on a code owner's file, or on a guarded
 file whose guard check did not pass: the owner reads the change, then adds `owner-approved`), `merge-needed` (an approved workflow change:
 the owner merges it on GitHub), `patch-needed` (a workflow patch that the app cannot push: the owner reads it, then adds
 `apply-workflow-patch`), `rerun-needed` (failed gates on an approved head that are not the branch's fault, or an auto-merge that GitHub
 refused: the owner reruns the failed job that the comment names) and `review-start-needed` (no review runs on the pull request, or a ready mark
 failed after a patch: the owner marks the pull request ready, or starts the review by hand). The Linear state stays one state, so the board
-gets no new column; Decide and the label `decide` stay. The change ships in three parts with no rename, so that no pull request must merge at a
-set moment and each part reverts alone. Part 1 (this one) makes the names and reads them: `linear.py setup` makes the state and keeps Merge;
-`owlcode github-setup` makes the labels (one list in `.workflow/github_setup.py`; it never deletes a label); every reader of "waits on the owner"
-(`branch_update.py`, `review_steps.py`, `review_watchdog.py`, `gates_failed.py`, `linear.py escalated`, the orchestrator, `measure`, the skill
-`queue`) takes the old and the new names. Part 2 (OWL-239, below) writes the new names, and part 3 removes Merge and `merge` after no issue and no
-pull request holds them. After the merge of part 1 the owner runs `linear.py setup TEAM` for each team and `owlcode github-setup OWNER/REPO` for
-each repository (first with `--dry-run`), then `owlcode install` (it adds `[linear] owner_action` and `[github] owner_action_labels` to the
-orchestrator's config) and adds `Owner action` to `[linear] read_states` by hand.
-
-**Part 2 (OWL-239, 2026-12-20): every writer uses the new names.** Each move to Merge is a move to Owner action, and the label that goes on
-the pull request is the one of its row: `review_report.py` and `verdict_rerun.py` write `owner-approval-needed` (the approve that waits for
-the owner's label), `merge-needed` (a pull request that changes a workflow file and that GitHub can merge at once: the comment "Ready to
-merge...", the label, and the issue in Owner action) and `rerun-needed` (GitHub refused auto-merge); `apply_workflow_patch.py` writes
-`review-start-needed` (and takes `patch-needed` and `merge` off) when the patch is on the branch and the owner must start the review;
+gets no new column; Decide and the label `decide` stay. Each writer moves an issue to Owner action and puts the label of its row on the
+pull request: `review_report.py` and `verdict_rerun.py` write `owner-approval-needed`, `merge-needed` and `rerun-needed`;
+`apply_workflow_patch.py` writes `review-start-needed` (and takes `patch-needed` off) when the patch is on the branch and the owner must start the review;
 the implementer writes `patch-needed`, `review-start-needed` and `rerun-needed` with its move (`implementer.md` "Asking the owner", the
 cases); the orchestrator writes `review-start-needed` and the state Owner action for a fix that no session took, and its halt notice is
-filed in Owner action. `[linear] merge` and `[github] merge_label` are no keys of the orchestrator's config any more: the loader refuses
-them and `owlcode install` removes them (`owner_action` and `owner_action_labels` are their replacements, from part 1); the orchestrator still
-reads Merge and `merge` as the old names. The review watchdog, `gates_failed.py`, `branch_update.py` and `review_steps.py` write neither name: they
-read the labels, and a round or a conflict takes each of them off. After the merge of part 2 the owner runs `owlcode install` and
-`owlcode check`, and each product takes the bump of the loop's files. A pull request that still has `merge` leaves the owner's wait with
-its next round: the owner can put its row's label on it now, or leave it.
+filed in Owner action. The review watchdog, `gates_failed.py`, `branch_update.py` and `review_steps.py` write none of them: they
+read the labels, and a round or a conflict takes each of them off. `linear.py setup` makes the state, `owlcode github-setup` makes the labels
+(one list in `.workflow/github_setup.py`; it never deletes a label), and `owlcode install` puts `[linear] owner_action` and
+`[github] owner_action_labels` in the orchestrator's config. The old state and label of this action, and the steps of the change: DECISIONS.md "Two states wait
+on the owner".
 
 On GitHub, one of the five labels marks each open pull request whose issue is in Owner action (the label of its action), and the label `decide` each
 one whose issue is in Decide. The owner's filters for the pull requests that wait on them
@@ -329,7 +316,7 @@ the issue Urgent, since its test was flaky a second time while the issue was ope
 | Triage | Backlog | The owner | The owner parks the issue: it waits for a condition or for an open blocker |
 | Backlog | Todo | The owner | The condition holds, or the last blocker closed |
 | Todo | In Progress | The implementer | At its start, before the first change: the move claims the issue, so no second run takes it (Linear's "Draft PR" automation moves it too, later). Before the move, the orchestrator's run line with its start token holds the issue for 10 minutes against every other starter ("Until then the claims have windows") |
-| In Progress | Todo | The implementer | It found a task that must come first (the issue is now blocked by it; not for a change of the loop's files, which goes to Backlog: "Setting up a product"), or its base is on another issue's open pull request (the run linked the issue as blocked by that issue: implementer-cases.md "A task that must come first"), or it is a draft stack whose blocker went to Decide, Merge, Canceled or Duplicate (implementer-cases.md "A draft stack"), or the issue is harder than its difficulty labels say and it added the missing label before its first push (implementer-cases.md "Harder than its labels") |
+| In Progress | Todo | The implementer | It found a task that must come first (the issue is now blocked by it; not for a change of the loop's files, which goes to Backlog: "Setting up a product"), or its base is on another issue's open pull request (the run linked the issue as blocked by that issue: implementer-cases.md "A task that must come first"), or it is a draft stack whose blocker went to Decide, Owner action, Canceled or Duplicate (implementer-cases.md "A draft stack"), or the issue is harder than its difficulty labels say and it added the missing label before its first push (implementer-cases.md "Harder than its labels") |
 | In Progress | Backlog | The implementer | A flake issue whose test the hunt cannot make fail again: the trigger line and one comment on what it tried ("A flake that did not repeat"); or a product's issue that needs a change of the loop's files first, with the trigger line of "Setting up a product" |
 | In Progress | In Review | Linear, on the ready mark | The pull request is marked ready for review: always the implementer's last step before the review, after every fix is pushed (Linear's "PR opened" automation; the implementer moves it itself when that did not fire) |
 | In Review | In Progress | The reviewer | The verdict is `request-changes` |
@@ -416,7 +403,7 @@ each round. You run nothing as the agents' user. With no command set, the review
 
 ## Review rounds
 
-Rounds are counted since the owner last answered the issue in Decide or Owner action (or Merge, the old name; its move from there to Todo,
+Rounds are counted since the owner last answered the issue in Decide or Owner action (its move from there to Todo,
 Backlog, Approved or Canceled, or to In Progress when no request-changes and no CONFLICT comment of the branch update came during the stay: `verdict.py answered`), or since the
 pull request was first reviewed: the reviewer's earlier verdicts on the pull request after that
 moment, plus one. So the owner's answer starts the count again: the next review is round 1, of the whole pull request,
@@ -856,11 +843,11 @@ latest verdict asks for changes or a required check failed, or the branch update
 in Approved with its pull request open, can start before that blocker merges. Its branch starts from the blocker's branch
 (`mise run start NAME --from BLOCKER-BRANCH`), and it opens no pull request until the blocker merges: its gates and its
 review then read only its own change against main (implementer-cases.md "A draft stack"). The blocked-by link stays. A blocker
-in Decide, Merge, Canceled or Duplicate stops the stack, and the stacked issue goes back to Todo with a comment; a blocker in In Progress
+in Decide, Owner action, Canceled or Duplicate stops the stack, and the stacked issue goes back to Todo with a comment; a blocker in In Progress
 for its fix round does not, and the stack merges the blocker's branch after it. A draft stack is marked by its newest
 comment that starts with `Draft stack`, when that comment is the claim `Draft stack on KEY` (the comment `Draft stack ended
 on KEY`, written when the stack goes back to Todo, clears the mark), with its branch on origin and no pull request: such an
-issue in In Progress resumes when its blocker is Done, when its blocker is in Decide, Merge, Canceled or Duplicate (it then goes back to
+issue in In Progress resumes when its blocker is Done, when its blocker is in Decide, Owner action, Canceled or Duplicate (it then goes back to
 Todo), or when its blocker's branch has commits that the stacked branch does not have.
 
 The list for the owner is one table, a row for each issue that can start, sorted by priority (Urgent first, no priority
@@ -876,13 +863,13 @@ The size does not count: the owner puts a small issue first by a drag.
 Two issues **conflict** when a blocked-by or related link joins them, or when their texts name a file in common (each
 issue names the files it expects to change: planner.md "One issue or several"). The Area is no lock: it
 says which part an issue changes most. "Runs with" names the other rows that can run beside it, the rows
-that do not conflict with it. A row that conflicts with an issue in In Progress or In Review, or in Approved, Merge or
+that do not conflict with it. A row that conflicts with an issue in In Progress or In Review, or in Approved, Owner action or
 Decide while its pull request is open, runs with nothing yet: its column names that issue instead ("waits for KEY"). A draft
 stack's row says "stacks on KEY" (its blocker) and runs with the rows that conflict with neither it nor its blocker. An issue
 in In Progress counts before its first push too: the implementer claims it before the draft pull request exists. An
-issue in Approved, Merge or Decide keeps its pull request open while it waits for the merge (auto-merge waiting
+issue in Approved, Owner action or Decide keeps its pull request open while it waits for the merge (auto-merge waiting
 for the branch update, a code owner's file, a question in a fix round).
-The orchestrator's rule differs on purpose: there an issue in Merge or Decide holds no Area ("Until an orchestrator exists"), because no person starts the next issue of that Area in the night; this table is read by the owner, who
+The orchestrator's rule differs on purpose: there an issue in Owner action or Decide holds no Area ("Until an orchestrator exists"), because no person starts the next issue of that Area in the night; this table is read by the owner, who
 sees the waiting pull request and decides. The orchestrator also reads no path in a text: it keeps two issues apart
 only by a link and by the Area, so two issues that name one file need a related link (the triage checks it: planner.md
 "The triage"). The orchestrator starts the issues in Todo, so nobody pastes a list of keys into a session (the owner's
@@ -917,7 +904,7 @@ picks one, the owner's call, 2026-11-11; a switch of host needs no wait: a sessi
 close on that host). An issue that runs (In Progress, or in In Review or Approved with its
 pull request open, or one it started a moment
 ago, or one whose session carries the orchestrator's label and is busy in the session host; a failed session list starts nothing that round; or one that another starter started a moment ago, "Until then the claims have windows") holds its Area and its related links: a candidate with a related link to one waits, and while `distinct_areas` is
-on, so does a candidate of the same Area or with no Area. An issue in Merge or Decide with its pull request open holds only its
+on, so does a candidate of the same Area or with no Area. An issue in Owner action or Decide with its pull request open holds only its
 related links, not its Area (the owner's call, 2026-11-10): it waits for the owner, which can take a night, and
 its Area's queue goes on. The cost is a possible conflict between its pull request and the next one of the Area: the
 workflow `branch-update` finds it after a merge and sends the pull request back for a merge of main (one fix round). A
@@ -988,7 +975,7 @@ A launch failure before a session exists does not count as a try. It halts start
 Wakes, closes and queue updates continue. A passing preflight lets the service retry; a late confirmation of a session
 clears its halt without preflight. A request
 for changes with a commit newer than the review is a fix that a session pushed, so it never escalates. A wait for failed gates does nothing while a rerun of the gates runs or can still come (25 minutes for the watchdog's); then the ladder above starts (the owner's call, 2026-11-18). The owner
-moves the issue to Todo, and the orchestrator starts the run (`/implement KEY` by hand only until an orchestrator exists; the owner's call, 2026-11-16); an issue in Merge or Decide gets no start from the orchestrator.
+moves the issue to Todo, and the orchestrator starts the run (`/implement KEY` by hand only until an orchestrator exists; the owner's call, 2026-11-16); an issue in Owner action or Decide gets no start from the orchestrator.
 A session stays in its herdr workspace when its run ends. The orchestrator closes the workspace 12 hours after its issue
 went to Done, Canceled or Duplicate (`close_after_hours`, the owner's call, 2026-11-10), when herdr shows the
 agent idle or done (with Paseo: it archives the agent, which keeps its history, when Paseo shows it idle, in error or closed (its process ended, for example after a daemon restart), and the Paseo workspace titled with the issue's key once no agent of that key is left; the orchestrator remembers a workspace whose archive failed, in memory only (a restart forgets it, and the owner archives that workspace), and tries it again; Paseo's agent list names no workspace, so an agent of the owner's inside such a workspace cannot be told, and the orchestrator never archives a workspace that it did not fail on, so the owner's own stay):
@@ -1128,9 +1115,7 @@ rerun the head's newest full `gates` run (the run that the script's message link
    variable set IMPLEMENTER_APP_SLUG -R OWNER/REPO --body SLUG`), and its key in Bitwarden, for the orchestrator.
 2. **Linear:** one team for the repository, and its row in the product's AGENTS.md "The teams". The same table has a row for the loop's team and repository, where a run files the issue for a change to a loop file. `python3 .github/linear.py setup TEAM` makes the rest, reading first and changing only what
    differs (`--dry-run` first; safe to run again; `/usr/local/bin/python3 -I` (python.org 3.11 or newer, its certificates installed) on a Mac whose
-   `python3` has no root certificates, AGENTS.md "Traps"): the workflow states Decide, Todo, In Progress, In Review, Approved, Merge (named Escalated before
-   OWL-128 and Needs decision before 2026-10-25: on a team that has the old name, setup renames the state in place and
-   its issues stay in it; rename a Needs decision state in Linear first, or setup makes a second one) and Done; the labels `follow-up`, `fast-lane`, `hands-off`, `restart`, the difficulty labels `needs-judgment` and `intricate`, the decider's `decided` and `overturned` (team labels outside any group), and the group Area with its seven labels inside it
+   `python3` has no root certificates, AGENTS.md "Traps"): the workflow states Decide, Todo, In Progress, In Review, Approved, Owner action and Done (an old state named Needs decision is renamed in Linear first, or setup makes a second one); the labels `follow-up`, `fast-lane`, `hands-off`, `restart`, the difficulty labels `needs-judgment` and `intricate`, the decider's `decided` and `overturned` (team labels outside any group), and the group Area with its seven labels inside it
    (`AREAS`: a label of that name outside the group is reported, never made a second time); the git automations, Draft PR to In Progress, PR
    opened to In Review, PR merged to Done, and Review requested and Ready for merge to nothing (whether "PR opened" fires
    on the ready mark of a draft is what step 5 shows); and the triage inbox on, whose state is Triage. The output has two parts (the owner's call, 2026-12-20, OWL-233): the changes first, one line each, under `Will change:` (`--dry-run`) or `Changed:`, then one line `No change: N items`, and the list of those items only with `--verbose`; a team that is set up prints no change line, only `No change: N items` before the closing line (`dry run: nothing changed`, or `team KEY now: ...`). The key reaches
@@ -1138,7 +1123,7 @@ rerun the head's newest full `gates` run (the run that the script's message link
    `unset LINEAR_API_KEY`. A product that already uses the loop runs `linear.py setup TEAM` again before the bump that
    brings OWL-1 (the state Decide), and adds `Decide` to its orchestrator's `[linear] read_states`: else the review's
    and the runs' moves to Decide fail with `no state 'Decide' in the team`. It runs setup again before the bump that
-   brings OWL-121 (the decider): else the decider's label `decided` fails with `no label`. It runs setup again right before the merge that brings OWL-128 (the state Merge, named Escalated before), and `owlcode install` renames `[linear] escalated` and `[github] escalated_label` of the orchestrator's config to `merge` and `merge_label`: else the review's moves to Merge fail with `no state 'Merge' in the team`. The same install renames `Escalated` in its orchestrator's `[linear] read_states` to `Merge` (the loader refuses a list that still names `Escalated`): else the orchestrator never reads the issues in Merge. One orchestrator reads every team with the same `read_states`, so a product on a pinned loop older than OWL-128 takes the bump to OWL-128's commit in the same window as the setup run of its team: the setup renames the team's state in place, and the old pin's review and runs move issues to `Escalated`, which fails with `no state 'Escalated' in the team` after the rename. Right after the merge (not before: main's `report` adds `escalated` until then), the owner renames the GitHub label in each repository: `gh label edit escalated --name merge -R OWNER/REPO`, which keeps it on the open pull requests; else a pull request that waits with `escalated` gets no conflict check and no label removal. `owlcode github-setup` makes the loop's labels on GitHub, the Area labels too, with the same names and Linear's colors (OWL-238: a pull
+   brings OWL-121 (the decider): else the decider's label `decided` fails with `no label`. The old names of the owner's action (a state and a label) and the steps that retired them: DECISIONS.md "Two states wait on the owner". `owlcode github-setup` makes the loop's labels on GitHub, the Area labels too, with the same names and Linear's colors (OWL-238: a pull
    request carries its issue's Area label; before it, `gh label create NAME -R OWNER/REPO --color HEX` for each, by hand). By hand: the GitHub integration installed on the repository (Settings, Integrations, GitHub;
    its issue sync one way, GitHub to Linear, or none: Linear is the record, so nothing of it becomes a GitHub issue);
    the API keys, personal API keys of the owner's Linear account (so `linear.py create --assignee me` assigns an issue to
@@ -1338,7 +1323,7 @@ cancelled (more than one in five means the fast lane's test is too wide); the sh
 back with a request for changes, and the share of `fix_now` findings that are in a document (2026-11-02 to
 2026-11-08: 60% and 36%; they show whether the self-check of implementer.md "When you are done" works); the changed lines per pull request (median and 90th percentile) and the round-1 approve share by size band (100 or fewer, 101 to 400, over 400; 2026-11-02 to 2026-11-08: 62%, 26% and 0%, with 19% of the pull requests over 400). The skill also prints
 the first verdict's wait, round 2's outcome, the pull requests still blocked after round 2 and after round 3, the merges by the owner and
-the owner's wait after the last approve, the hours of the label `merge`, the gates' and the review's durations, and
+the owner's wait after the last approve, the hours of the labels of the owner's wait, the gates' and the review's durations, and
 the red `gates` runs on main. For the local review (kept on 2026-11-18: DECISIONS.md "Delivery") it splits the pull requests by the
 line `Local review: N findings, F fixed, L left out` in their text: the count that ran it and the count that did not
 (`did not run`, or no line), the round-1 approve share of each group against the baseline of 51% below, and the findings,
@@ -1359,7 +1344,7 @@ merged: ready mark to merge 16 min median (p90 141 min); ready mark to first ver
 request; round 1 approve 51%, request-changes 47% (70% of them `fix_now` only), needs-decision 1.5%; round 2 approve
 after a round-1 request-changes 96%; 3 pull requests still blocked after round 2; merges by the owner 34% (69 pull
 requests with a code owner's file); the owner's wait after the last approve 101 h in all (38% of the ready-to-merge
-time); `merge` 159 h in all; the checks `python` 1.6 min, `web` 4.1 min and the review 3.9 min, in parallel, and
+time); the labels of the owner's wait 159 h in all; the checks `python` 1.6 min, `web` 4.1 min and the review 3.9 min, in parallel, and
 the last green gate to the merge 1.8 min; red `gates` runs on main 13 of 199 (12 of them flakes, by hand); 47
 fast-lane issues, 4 cancelled; 88 follow-ups filed, 75 Done; round-1 approve 69% for 100 changed lines or fewer and
 31% over 400. The past seven days alone (2026-11-02 to 2026-11-08, 119 pull requests): round-1 approve 38%, the owner's
@@ -1375,7 +1360,7 @@ it is never `unknown`. Group the issues by the line of their first run,
 and compare per group: pull requests, review rounds, blocking rounds, and issues sent to the owner after the last round (the
 skill `measure` prints this table too). A
 run with `unknown` counts only where its value is known. The choice of a model by the difficulty labels waits for 30 issues with the line that are Done or
-Merge.
+in Owner action.
 
 By the local review's model too: the run line that the orchestrator writes names the local review's model and
 effort level after the run's (`; review MODEL, effort EFFORT`). It uses the active profile's `review_model` and

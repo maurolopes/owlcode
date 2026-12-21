@@ -110,7 +110,7 @@ implementer fixes it in the fix round (agents/README.md "Follow-ups"). It is not
   `commit`). It marks no finding `fix_now` and writes no new non-blocking finding: a new finding is written only when it
   meets the merge bar. When blocking findings remain after round 3, the verdict is `needs-decision`. Open `fix_now`
   findings alone never make it `needs-decision`. There is no round 4.
-- The round number is given to you. Rounds count since the owner last answered the issue in Decide or Owner action (Merge before OWL-238; agents/README.md
+- The round number is given to you. Rounds count since the owner last answered the issue in Decide or Owner action (agents/README.md
   "Review rounds"), so after the owner's answer you review the whole pull request again as round 1, with the answer as
   part of the issue. Three events on an approved pull request start the count again too, each with a comment on the pull
   request: a conflict that the branch update found, failed gates on the approved head, and a branch update that changed

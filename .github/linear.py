@@ -39,7 +39,7 @@ move it, comment, file a follow-up or a planner's issues, list a team's issues f
                                                                a new project of the team, the file its content (a feature's
                                                                specification: agents/planner.md); refused when the name is taken
     python3 .github/linear.py escalated KEY                    the issue's stays in the states that wait on the owner
-                                                               ("Decide", "Merge", "Owner action") as JSON, oldest first: when it
+                                                               ("Decide", "Owner action") as JSON, oldest first: when it
                                                                entered and left (ISO 8601; "" when the history does not reach
                                                                the entry) and the state it went to; `verdict.py answered`
                                                                reads which exits were the owner's answers
@@ -97,15 +97,13 @@ from typing import Any
 
 ENDPOINT = "https://api.linear.app/graphql"
 TIMEOUT = 30
-MERGE = "Merge"
-# Owner action is the state that replaces Merge (OWL-238, part 1 of 3: `setup` makes it and keeps Merge; part 2 writes it;
-# part 3 removes Merge). Both hold an action of the owner on a pull request.
+# Owner action holds an action of the owner on a pull request (OWL-238, OWL-239, OWL-240).
 OWNER_ACTION = "Owner action"
-# Decide holds an issue with an open choice, Owner action (Merge before it) an action of the owner on a pull request
+# Decide holds an issue with an open choice, Owner action an action of the owner on a pull request
 # (DECISIONS.md "Two states wait on the owner"). All three wait on the owner: only the owner moves an issue out of them, but for
 # the decider's answer, a move from Decide to Todo (agents/decider.md).
 DECIDE = "Decide"
-OWNER_STATES = (DECIDE, MERGE, OWNER_ACTION)
+OWNER_STATES = (DECIDE, OWNER_ACTION)
 FOLLOW_UP = "follow-up"
 FAST_LANE = "fast-lane"
 # The first line of an issue that an agent files says where it came from (agents/planner.md "The issue"), and a parked
@@ -152,9 +150,6 @@ STATES = ((DECIDE, "unstarted"), ("Todo", "unstarted"), ("In Progress", "started
           (OWNER_ACTION, "started"), ("Done", "completed"))
 # The text of a state, as the board shows it.
 STATE_TEXT = {OWNER_ACTION: "A pull request waits for an action of the owner: the label on it says which (agents/README.md \"The issue states\")."}
-# The name that MERGE had before OWL-128: `setup` renames a state of that name in place, so its issues stay in it. MERGE is no
-# state of STATES: `setup` makes Owner action, keeps a Merge that exists, and renames an Escalated to Merge only while no Merge exists.
-OLD_MERGE = "Escalated"
 # `needs-judgment` and `intricate` are the difficulty labels: the orchestrator picks a run's model by them. `decided` marks
 # an issue that the decider answered, `overturned` an answer that the owner overturned (agents/decider.md)
 LABELS = ("follow-up", "fast-lane", "hands-off", "restart", "needs-judgment", "intricate", "decided", "overturned")
@@ -201,7 +196,7 @@ SIZES = {"XS": 1, "S": 2, "M": 3, "L": 5}
 # `prioritySortOrder`; no drag checked it yet (a run cannot drag in Linear's app): the owner's check is the issue's
 # "Done when". When the drag sets `sortOrder` instead, this read takes that field.
 AUTOMATIONS: dict[str, str | None] = {"draft": "In Progress", "start": "In Review", "review": None, "mergeable": None, "merge": "Done"}
-COLORS = {DECIDE: "#f2994a", "Todo": "#e2e2e2", "In Progress": "#f2c94c", "In Review": "#bb87fc", MERGE: "#eb5757", OWNER_ACTION: "#eb5757", "Approved": "#4cb782",
+COLORS = {DECIDE: "#f2994a", "Todo": "#e2e2e2", "In Progress": "#f2c94c", "In Review": "#bb87fc", OWNER_ACTION: "#eb5757", "Approved": "#4cb782",
           "Done": "#5e6ad2", "follow-up": "#5e6ad2", "fast-lane": "#4cb782", "hands-off": "#eb5757", "restart": "#f2994a",
           "needs-judgment": "#d97757", "intricate": "#26b5ce",
           "decided": "#4cb782", "overturned": "#eb5757", AREA: "#4ea7fc",
@@ -777,7 +772,7 @@ class Linear:
         8601) and `to`, the state it went to. A move from one of them to the other is part of one stay. A stay that has
         not ended is left out, and `entered` is "" when the history (its first 250 entries) does not reach the move into
         it. Linear merges two close moves by one actor into one entry: the owner's answer and the claim after it can show
-        as one move from Decide or Merge to In Progress, so the exit's state alone does not say who moved the issue
+        as one move from Decide or Owner action to In Progress, so the exit's state alone does not say who moved the issue
         (`verdict.py answered` decides)."""
         query = """query History($id: String!) { issue(id: $id) { history(first: 250) { nodes { createdAt
           fromState { name } toState { name } } } } }"""
@@ -1011,32 +1006,11 @@ class Linear:
         lines: list[str] = []
         same: list[str] = []
         ids = {str(s["name"]).casefold(): str(s["id"]) for s in team["states"]}
-        if MERGE.casefold() in ids:
-            same.append(f"state {MERGE}: exists")  # kept: OWL-238 part 3 removes it, after no issue holds it
-        elif OLD_MERGE.casefold() in ids:
-            # the state that held the owner's action on a pull request keeps its issues: renamed, and put after Approved
-            old_state = next(s for s in team["states"] if str(s["name"]).casefold() == OLD_MERGE.casefold())
-            approved = next((s for s in team["states"] if s.get("name") == "Approved"), None)
-            position = float(approved["position"]) + 1 if approved and approved.get("position") is not None else old_state.get("position")
-            lines.append(f"state {MERGE}: renamed from {OLD_MERGE}")
-            old_state["name"], old_state["position"] = MERGE, position
-            ids[MERGE.casefold()] = ids.pop(OLD_MERGE.casefold())
-            if not dry:
-                mutation = """mutation StateRename($id: String!, $input: WorkflowStateUpdateInput!) { workflowStateUpdate(id: $id, input: $input) {
-                  success } }"""
-                update = {"name": MERGE, "position": position}
-                if not self.post(mutation, {"id": ids[MERGE.casefold()], "input": update}).get("workflowStateUpdate", {}).get("success"):
-                    raise Failed(f"workflowStateUpdate refused for {OLD_MERGE}")
         for name, kind in STATES:
             if name.casefold() in ids:
                 same.append(f"state {name}: exists")
                 continue
-            # Owner action has the place of Merge, right after it; a state with no Merge before it goes after the last of its type
-            merge_state = next((s for s in team["states"] if s.get("name") == MERGE and s.get("position") is not None), None)
-            if name == OWNER_ACTION and merge_state is not None:
-                position = float(merge_state["position"]) + 0.5
-            else:
-                position = max([float(s.get("position") or 0) for s in team["states"] if s.get("type") == kind] or [0.0]) + 1
+            position = max([float(s.get("position") or 0) for s in team["states"] if s.get("type") == kind] or [0.0]) + 1
             lines.append(f"state {name}: new ({kind})")
             team["states"].append({"id": f"new:{name}", "name": name, "type": kind, "position": position})
             if dry:
@@ -1133,7 +1107,7 @@ def parser() -> argparse.ArgumentParser:
     label = sub.add_parser("label", help="add a label to the issue")
     label.add_argument("key")
     label.add_argument("name")
-    sub.add_parser("escalated", help="the issue's stays in Decide, Merge or Owner action as JSON").add_argument("key")
+    sub.add_parser("escalated", help="the issue's stays in Decide or Owner action as JSON").add_argument("key")
     sub.add_parser("key-from", help="the first issue key in the texts").add_argument("texts", nargs="+")
     listing = sub.add_parser("list", help="the team's issues as JSON, every open one unless --state names states")
     listing.add_argument("team")

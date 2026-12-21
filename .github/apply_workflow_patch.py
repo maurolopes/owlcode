@@ -60,9 +60,9 @@ from typing import Any
 WORKFLOWS = ".github/workflows/"
 # A patch that waits for the owner's label carries `patch-needed` (agents/implementer-cases.md "A workflow patch"). When the patch is on
 # the branch and the review still has not started, the wait is another one: the owner starts the review (OWL-239, agents/README.md
-# "The issue states"), so `review-start-needed` replaces it. `merge` is the old label of both, which part 3 of OWL-238 removes.
+# "The issue states"), so `review-start-needed` replaces it.
 START_LABEL = "review-start-needed"
-PATCH_LABELS = ("patch-needed", "merge")
+PATCH_LABELS = ("patch-needed",)
 FENCE = re.compile(r"^(`{3,}|~{3,})[ \t]*(diff|patch)[ \t]*\n(.*?)^\1[ \t]*$", re.S | re.M)
 LINK_MODE = re.compile(r"^(new|old|deleted file|new file) mode 120000$", re.M)
 PATH_LINES = re.compile(

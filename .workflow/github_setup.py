@@ -50,10 +50,11 @@ What it does, each step safe to run again:
 
 7. The loop's labels (OWL-238), from the one list `LABELS` of this file: each label's name, color and description. The five labels
    of an action of the owner (`owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`,
-   `review-start-needed`), `decide`, `owner-approved`, `apply-workflow-patch`, `recheck`, `merge` while it lives, and one label
+   `review-start-needed`), `decide`, `owner-approved`, `apply-workflow-patch`, `recheck`, and one label
    for each Area (the default areas, or the JSON object of the file that LINEAR_AREAS_FILE names, as `.github/linear.py` reads it). The
    script reads the repository's labels first, makes each one that is missing, and sets the color and the description of one that
-   differs. It never deletes a label, and it leaves a label that is not in the list as it is. A second run prints "labels: unchanged".
+   differs. It never deletes a label, and it leaves a label that is not in the list as it is. A label of RETIRED_LABELS (`merge`,
+   the old label of an action of the owner) that the repository still has is listed for the owner to delete by hand. A second run prints "labels: unchanged".
 
 It talks to GitHub through `gh api` (the owner's `gh auth login`), so it holds no token of its own. --dry-run reads the
 current state and prints what it would change, and changes nothing. Standard library only; Python 3.9
@@ -81,7 +82,7 @@ EVENT = "pull_request_target"
 API_VERSION = ["-H", "X-GitHub-Api-Version: 2026-03-10"]  # the Actions policies exist in this version of the REST API
 
 # The loop's GitHub labels: (name, color, description). GitHub keeps a description to 100 characters at most. The colors of the states
-# of Linear (`.github/linear.py` COLORS) where a label stands for a state. `merge` stays until OWL-238 part 3 removes it.
+# of Linear (`.github/linear.py` COLORS) where a label stands for a state.
 LABELS: tuple[tuple[str, str, str], ...] = (
     ("owner-approval-needed", "eb5757", "The owner reads the change, then adds owner-approved"),
     ("merge-needed", "eb5757", "The owner merges this approved workflow change on GitHub"),
@@ -92,8 +93,9 @@ LABELS: tuple[tuple[str, str, str], ...] = (
     ("owner-approved", "4cb782", "The owner accepts this pull request: the check verdict passes for its head"),
     ("apply-workflow-patch", "bb87fc", "The owner has read the patch: its workflow pushes it to the branch"),
     ("recheck", "95a2b3", "The review watchdog starts a new run of the gates with this label"),
-    ("merge", "eb5757", "The pull request waits for the owner's merge (the old label; the five labels *-needed replace it)"),
 )
+# The labels that the loop no longer uses (OWL-240): the script lists each one that the repository has, and the owner deletes it.
+RETIRED_LABELS = ("merge",)
 # The default Area labels (`.github/linear.py` DEFAULT_AREAS and COLORS), with a description short enough for GitHub
 AREA_LABELS: dict[str, tuple[str, str]] = {
     "backend": ("26b5ce", "The server's code: the logic, the store, the API, the emails"),
@@ -498,6 +500,9 @@ def step_labels(repo: str, info: dict[str, Any] | None, areas: list[tuple[str, s
         if not dry:
             gh(f"repos/{repo}/labels/{urllib.parse.quote(str(row['name']), safe='')}", "--method", "PATCH", body=diff)
         changed += 1
+    for name in RETIRED_LABELS:
+        if name.lower() in have:
+            print(f"label {name}: no longer used: delete it by hand (this script never deletes a label)")
     if not changed:
         print("labels: unchanged")
 

@@ -670,7 +670,7 @@ def _note(lines: list[str], mark: str, note: str) -> list[str]:
 def retire_keys(installed: str) -> tuple[str, list[str], int]:
     """The installed text without the retired keys, the lines that show each edit (`-` and `+`, as a diff does), and
     the number of edits. A retired `inference_profile = "ollama"` becomes "pi-ollama", and `session_host` "paseo". Every other
-    line stays. A `"Escalated"` in `[linear] read_states` becomes "Merge". The result is parsed again, and only these edits differ: else nothing is written (a value on many lines)."""
+    line stays. A `"Escalated"` or `"Merge"` in `[linear] read_states` becomes "Owner action" (or goes, when it is there). The result is parsed again, and only these edits differ: else nothing is written (a value on many lines)."""
     try:
         data = tomllib.loads(installed)
     except tomllib.TOMLDecodeError as e:
@@ -705,16 +705,26 @@ def retire_keys(installed: str) -> tuple[str, list[str], int]:
             shown += _note([before], "-", f"renamed: {why}") + [f"+{lines[head]}"]
         count += 1
     members = _section(data, "linear").get("read_states")
-    if isinstance(members, list) and "Escalated" in members:  # OWL-128: the state's old name, a member of a list, not a key
-        ref = "the state Escalated is now Merge"
-        names.append(f"[linear] read_states names Escalated ({ref})")
+    members = members if isinstance(members, list) else []
+    old_members = [m for m in members if m in ("Escalated", "Merge")]
+    if old_members:  # OWL-128, OWL-240: the state's old names, members of a list, not keys
+        ref = "the states Escalated and Merge are now Owner action"
+        names.append(f"[linear] read_states names {' and '.join(old_members)} ({ref})")
         head = next((i for i, line in enumerate(lines) if (found := KEY_LINE.match(line)) and found.group(1) == "read_states"
                      and _table_of(lines, i) == "linear"), None)
+        has_new = "Owner action" in members
         if head is not None:
             before = lines[head]
-            lines[head] = re.sub(r'"Escalated"', '"Merge"', before)  # a value on many lines stays: the parse check below stops it
+            after = before
+            for old in old_members:
+                if has_new:  # the new name is there: the old one goes, with its comma
+                    after = re.sub(rf'[ \t]*"{old}"[ \t]*,|,[ \t]*"{old}"', "", after, count=1)
+                else:
+                    after = after.replace(f'"{old}"', '"Owner action"', 1)
+                    has_new = True
+            lines[head] = after  # a value on many lines stays: the parse check below stops it
             shown += _note([before], "-", f"renamed: {ref}") + [f"+{lines[head]}"]
-        data["linear"]["read_states"] = ["Merge" if m == "Escalated" else m for m in members]
+        data["linear"]["read_states"] = list(dict.fromkeys("Owner action" if m in old_members else m for m in members))
         count += 1
     text = "\n".join(lines) + "\n" if count else installed
     try:

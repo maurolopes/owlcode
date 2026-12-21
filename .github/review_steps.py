@@ -208,7 +208,7 @@ def facts() -> int:
     code = diff_into("code-changed.sh")
     # the issue, from the key in the branch name or the title (Linear's own link)
     key = text(main_script("linear.py", "key-from", branch, title))
-    # the issue's stays in Decide, Merge or Owner action: main's verdict.py reads the owner's answers from them and the reviews
+    # the issue's stays in Decide or Owner action: main's verdict.py reads the owner's answers from them and the reviews
     (HERE / "escalated.json").write_text("")
     if key and linear_key:
         with open("review/issue.json", "w") as out:
@@ -228,7 +228,7 @@ def facts() -> int:
         with open(HERE / name, "w") as out:
             gh("api", repo_api(f"{path}?per_page=100"), "--paginate", "--jq", ".[]", stdout=out)
     manual_runs(reviewer)
-    # when the owner last answered the issue in Decide or Merge: an exit to In Progress that a request-changes did not cause is
+    # when the owner last answered the issue in Decide or Owner action: an exit to In Progress that a request-changes did not cause is
     # an answer too, which Linear merged with the claim after it
     answered = main_script("verdict.py", "answered", str(HERE / "escalated.json"), str(HERE / "reviews.jsonl"),
                            "--reviewer", reviewer, "--comments", str(HERE / "comments.jsonl"), "--updater", env("UPDATER"),
@@ -252,9 +252,8 @@ def facts() -> int:
     return 0
 
 
-# The labels of the states that wait on the owner (DECISIONS.md "Two states wait on the owner"): a round takes them off. `merge` is
-# the old label of an action of the owner (until OWL-238 part 3); the five after it replace it.
-OWNER_LABELS = ("merge", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "decide")
+# The labels of the states that wait on the owner (DECISIONS.md "Two states wait on the owner"): a round takes them off.
+OWNER_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "decide")
 
 
 def label_off() -> int:

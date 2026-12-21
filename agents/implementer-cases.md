@@ -32,11 +32,11 @@ session's own line names only its run's settings, since a session reads its revi
 
 ## After the owner's decision
 
-When the owner answers an issue in Decide or Owner action (or in Merge, the old name) and moves it to Todo, or the decider answers an issue in Decide
+When the owner answers an issue in Decide or Owner action and moves it to Todo, or the decider answers an issue in Decide
 (its comment `Decider's answer, DATE: ...` and the label `decided`), read the answer on the issue first, and
 implement what it says on the same branch and pull request ("Before you change a file" step 5). Remove the label `decide`
 or the label of the owner's action (`owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`,
-`review-start-needed`, or the old `merge`) from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
+`review-start-needed`) from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
 you now. The next review is round 1 again, and the review workflow also removes both labels at the start of a round.
 
 ## An open Decision

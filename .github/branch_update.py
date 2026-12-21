@@ -204,9 +204,9 @@ def labelled(pull: dict[str, Any], name: str) -> bool:
     return any(label.get("name") == name for label in ((pull.get("labels") or {}).get("nodes") or []))
 
 
-# The labels of an action of the owner on a pull request: `merge` (the old one, until OWL-238 part 3) and the five that replace it
-# (DECISIONS.md "Two states wait on the owner"). A pull request with one of them waits for the owner.
-ACTION_LABELS = ("merge", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
+# The five labels of an action of the owner on a pull request (DECISIONS.md "Two states wait on the owner"). A pull request with
+# one of them waits for the owner.
+ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
 
 
 def escalated(pull: dict[str, Any]) -> bool:
@@ -367,11 +367,12 @@ def conflict(repo: str, pr: str, head: str, kind: Collection[str], env: Mapping[
             say(f"::warning::PR #{pr}: the label decide could not be removed: remove it by hand")
     elif "escalated" in kind:
         # the orchestrator reads the label as a wait on the owner, and the pull request waits on its session now: each label of
-        # ACTION_LABELS that the pull request has goes off (`merge` when the read of the labels fails: the old rule)
+        # ACTION_LABELS that the pull request has goes off (each of them when the read of the labels fails: a label that is not
+        # there is a 404 that only warns when the read worked)
         read = gh("api", f"repos/{repo}/issues/{pr}/labels?per_page=100", "--jq", ".[].name")
-        found = [n for n in ACTION_LABELS if n in read.out.split()] if not read.code else []
-        for name in found or ["merge"]:
-            if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/{name}").code:
+        found = [n for n in ACTION_LABELS if n in read.out.split()] if not read.code else list(ACTION_LABELS)
+        for name in found:
+            if gh("api", "-X", "DELETE", f"repos/{repo}/issues/{pr}/labels/{name}").code and not read.code:
                 say(f"::warning::PR #{pr}: the label {name} could not be removed: remove it by hand")
     elif auto and gh("pr", "merge", pr, "-R", repo, "--disable-auto").code:
         say(f"::warning::PR #{pr}: auto-merge could not be turned off")
