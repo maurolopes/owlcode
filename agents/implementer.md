@@ -37,8 +37,8 @@ here that names its heading in agents/implementer-cases.md ("cases" below): read
 4. When the issue goes against an entry of DECISIONS.md, or needs a choice the owner has not made, do not guess: ask
    (below) and stop.
 5. Start the worktree with the issue's key in the branch name, in lower case (`mise run start abc-12-short-name`): Linear
-   links the pull request to the issue by that key. An issue that has a branch already:
-   cases "A branch that exists".
+   links the pull request to the issue by that key. An issue that has a branch already: cases "A branch that exists".
+   An issue with the line `Result: a comment` gets no worktree: cases "A measurement issue".
 6. A change that needs a file that `.github/CODEOWNERS` or `.github/guarded` names, or that touches AGENTS.md's
    section "Autonomous runs" or a `## ` heading: cases "A code owner's file".
 
@@ -103,8 +103,7 @@ An action of the owner on a pull request that is no choice goes to Owner action 
 label on the pull request (`gh pr edit N --add-label LABEL`): `patch-needed` (a patch), `review-start-needed` (no
 review), `rerun-needed` (gates red, not by the branch). The comment holds what the owner must do, and no options.
 
-A tool call that the harness refused (its own message that it blocked the call) is a question for the owner too: read
-cases "A refused tool call" first.
+A tool call that the harness refused is a question for the owner too: read cases "A refused tool call" first.
 
 ## When you are done
 
@@ -188,8 +187,7 @@ A failed required check starts this step too, even after an `approve` verdict: f
 that the branch update found: merge main and resolve the conflict. A fix after an approve:
 cases "After an approve".
 
-Failed gates on an approved head that no change of yours would fix (a flaky check that your branch did not cause):
-cases "Failed gates on an approved head".
+Failed gates on an approved head that no change of yours would fix: cases "Failed gates on an approved head".
 
 Claim the round first: convert the pull request to draft (`gh pr ready N --undo`) before your first change, then write
 the run line on the issue ("Before you change a file", step 2). A pull request in draft tells a second run that the

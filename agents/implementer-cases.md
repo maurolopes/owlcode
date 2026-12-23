@@ -238,6 +238,30 @@ Review), and its run takes that branch ("A draft stack", step 1). Say in the pul
 rename across many files) says so in its text. The reason: of 119 pull requests, round 1 approved none of the 23 with
 more than 400 changed lines.
 
+## A measurement issue
+
+An issue whose line `Result: a comment` comes after its origin line (and after its trigger line, when it has one) is a
+measurement issue (agents/planner.md "The issue"; the owner's call, 2026-12-22). Its result is one comment, not a pull
+request: it gets no worktree, no branch and no pull request. Claim it and write the run line as for any issue ("Before
+you change a file" steps 1 to 4), then do these steps in this order:
+
+1. Measure what its "Done when" names, with only what a run can reach: the repositories, GitHub, Linear, the measuring
+   key on invented data, and the read-only command that the product's AGENTS.md names for numbers from its server, with
+   its key (`SERVER_READ_KEY`; AGENTS.md "Autonomous runs", "No production"). No shell and no database login on a
+   server, and no other key.
+2. Write one comment on the issue with the numbers, each command that gave them, and the time window that they cover
+   (`python3 .github/linear.py comment KEY --body-file FILE`). The comment holds no key and no person's data.
+3. When the numbers answer the "Done when", move the issue to Done (`state KEY Done`). When they need a choice (a
+   number past a limit, two options that the numbers leave open), the comment also holds the question, as "Asking the
+   owner" says, and the issue goes to Decide.
+4. When the run cannot reach the data (no key in the session, a command that fails, a window that the server no
+   longer keeps), the comment says what it could not reach and why, and the issue goes to Decide.
+
+Then end the turn as "When you are done" step 7 says (the speed report of an orchestrator start). The orchestrator
+reads Done or Decide with no branch as the end of the run, not as a failure (orchestrator/README.md "A measurement
+issue"). An issue without the line `Result: a comment` never goes to Done this way: for every other issue, Done means
+merged. Work found on the way is a new issue, as "While you work" says.
+
 ## A live step
 
 When the change has a live step (a real inbox, a live sign-in, a new model's one real call, a number on the
@@ -254,9 +278,16 @@ limit):
   AGENTS.md says, before the ready mark, and the pull request's text gives the numbers, the cost and how it ran. It
   files no `hands-off` issue for that step. When the session has no measuring key, or the key's cap stops the
   measurement, the step is the owner's: go on as below.
-- **Only the owner can do it:** the owner's login or account, a secret, a real inbox, a person's eyes on a page or
-  an email, a product or design judgement, a measurement on the owner's data, a backup, a server, and a measurement
-  that no limit decides (one that a person must read). Go on as below.
+- **A measurement that an agent can reach**, after the merge (a number that the read-only command of the product's
+  AGENTS.md gives from its server, a count on GitHub or Linear), also one that no limit decides: file it as a
+  measurement issue ("A measurement issue" above), never as `hands-off` (the owner's call, 2026-12-22). Its first line
+  is `Found in KEY`, then its trigger line when its time is later, then the line `Result: a comment`; it has its Area
+  label, a priority and a size XS or S, and its "Done when" names the numbers. When its time is later, it waits in
+  Backlog with its trigger (`--state Backlog`, `Take it when: N days after the deploy that holds pull request #N`); else
+  it goes to Triage or the fast lane, as work found on the way does ("While you work").
+- **Only the owner can do it:** the owner's login or account, a secret, a payment, a real inbox, a person's eyes on a
+  page or an email, a product or design judgement, a change on a server, a backup, and a measurement that no run can
+  reach (no read-only command of the product's AGENTS.md gives it). Go on as below.
 
 For the steps that remain, do everything you can without the owner, and take the screenshots that the product's
 rules ask for: as "What the owner sees" says, the pull request's text has one line for each
@@ -280,6 +311,7 @@ case below) is its own issue.
 
 ### A step that compares before and after
 
+These rules hold for a measurement issue too, with its own labels and no assignee: its run reads both windows.
 A step that compares a number before and after a change reads the window before the change from data that the
 server keeps (a log or a journal with its retention, a store's history), in the same sitting as the window after it,
 when the data is kept long enough. The issue then has no step before the deploy, and the owner has nothing to remember

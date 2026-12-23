@@ -8521,3 +8521,30 @@ def test_the_follow_up_hold_works_with_one_key_and_counts_only_findings(tmp_path
     assert only_age.start_round([undated], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"], "no creation time: no hold"
     text = "From: PR #5\n\n## From PR #5\n\n- [ ] R1-1 a\n  - [x] R1-2 b\n\n## Notes\n\n- [ ] not a finding\n"
     assert orch.finding_count({"description": text}) == 2
+
+
+@pytest.mark.parametrize("seen", ["In Progress", "between rounds"])
+@pytest.mark.parametrize("end", ["Done", "Decide"])
+def test_a_measurement_run_that_ends_with_no_branch_is_no_failure_and_starts_no_second_session(tmp_path: Path, end: str, seen: str) -> None:
+    """OWL-249: a measurement issue's run (its line `Result: a comment`) claims the issue, writes one comment with the
+    numbers and moves the issue to Done, or to Decide, with no branch and no pull request. That is the end of the run: no
+    second session, no note that no session claimed it, no fix, also when no round read the issue In Progress."""
+    runner, host, writes, clock = runner_of(tmp_path)
+    measured = "Found in ABC-1\nResult: a comment\n\n## Done when\n\n* the count of failed sends of 7 days"
+    todo = [issue("ABC-249", area="docs", description=measured)]
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-249 (claude-sonnet-5-5, medium)"]
+    clock.now += 30
+    if seen == "In Progress":
+        claimed = [issue("ABC-249", state="In Progress", area="docs", description=measured)]
+        assert runner.start_round(claimed, [], dry=False) == [] and runner.fix_round(claimed, [], dry=False) == []
+    host.ended.add("s1")
+    host.spaces = [ended_space("ABC-249 ·")]  # the session ended its turn after its comment
+    clock.now += 300
+    ended = [issue("ABC-249", state="Decide", area="docs", description=measured)] if end == "Decide" else []  # Done is read as no open issue
+    for _ in range(3):
+        lines = runner.start_round(ended, [], dry=False) + runner.fix_round(ended, [], dry=False)
+        assert not [line for line in lines if line.startswith("started ABC-249") or "no session claimed" in line], lines
+        clock.now += 600
+    assert [label for label, _, _ in host.starts] == ["ABC-249 ·"], "one session, the run's own"
+    assert not [body for kind, _, body in writes.done if kind == "comment" and body.startswith(orch.NO_CLAIM)]
+    assert not [w for w in writes.done if w[0] == "move"], "the orchestrator moves nothing back"

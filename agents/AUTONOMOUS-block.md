@@ -23,7 +23,7 @@ model and the effort are the orchestrator's settings, never part of a rule.
   wait on the owner"). A run in Todo whose section "Decision" has no answer moves the issue back to Decide and stops.
 - **The fast lane.** An issue an agent creates (work found on the way, or the reviewer's follow-up at any depth) goes to
   Todo with the label `fast-lane` when it passes the fast lane's test (agents/README.md "The fast lane", the owner's
-  call, 2026-10-28). Every other issue an agent creates goes to Triage, and only the owner moves an issue out of Triage. The exception: a `hands-off` issue whose sitting is later than the day after the deploy goes to Backlog (agents/implementer-cases.md "A step that compares before and after").
+  call, 2026-10-28). Every other issue an agent creates goes to Triage, and only the owner moves an issue out of Triage. The exception: a `hands-off` issue or a measurement issue whose sitting is later than the day after the deploy goes to Backlog (agents/implementer-cases.md "A live step" and "A step that compares before and after").
 - **Priority and size are set in Triage, then they are the owner's.** The agent that creates an issue sets both
   (agents/planner.md "The issue"); the owner checks them when the issue leaves Triage. A fast-lane issue is never in
   Triage: the fast lane's test (XS or S) is its check. After that no agent changes them: an agent that thinks one is
@@ -102,9 +102,15 @@ model and the effort are the orchestrator's settings, never part of a rule.
   session through the orchestrator (agents/implementer-cases.md "A workflow patch", the owner's call, 2026-11-16). The
   workflow's prose (`agents/README.md`, `implementer.md`, `implementer-cases.md`, `planner.md`) and DECISIONS.md are in
   neither list and merge on the verdict; the review reads main's copies of its rules, never the branch's.
-- **No production.** An autonomous run never deploys, never reaches a product's server, and never reads the owner's
-  password manager or a production secret. A key that the product's own rules name for a measurement on invented data
-  is not a production secret: a run uses it only for what those rules ask.
-- **`hands-off` means the owner's.** No agent touches an issue with that label or its branch. One exception: the implementer
+- **No production.** An autonomous run never deploys, never reaches a product's server but by the one path below, and
+  never reads the owner's password manager or a production secret. A key that the product's own rules name for a
+  measurement on invented data is not a production secret: a run uses it only for what those rules ask. The one path
+  (the owner's call, 2026-12-22; DECISIONS.md "A measurement that an agent can reach is an issue whose result is a
+  comment"): a run can use a read-only command that the product's AGENTS.md names to get numbers from its server, with
+  the key that the run gets for it (`SERVER_READ_KEY`), and nothing else: no shell, no database login, no write and no
+  other command.
+- **`hands-off` means the owner's.** It is only for what a person must do (an account, a payment, a real inbox, a judgement,
+  a change on a server): a measurement that an agent can reach is a measurement issue, whose result is a comment
+  (agents/planner.md "The issue"). No agent touches an issue with that label or its branch. One exception: the implementer
   adds one comment to an open `hands-off` issue of the same Area, with the live steps of its own pull request, and the
   link that relates the two issues, nothing else (agents/implementer.md "When you are done" step 5).

@@ -202,6 +202,19 @@ say so and ask the owner first.
     state's name is a verb: it says what the owner does in that column. Rejected: a label `needs-decision` (it left the
     issue in Triage or Todo, where a quick move still started a run, and gave the owner no column to work through), and
     the name "Undecided" (it describes the issue, not the owner's action).
+- **A measurement that an agent can reach is an issue whose result is a comment, and `hands-off` is only for what a
+  person must do** (2026-12-22, the owner's call; OWL-249). `hands-off` holds an account, a payment, a real inbox, a
+  judgement or a change on a server. A measurement issue has the line `Result: a comment` after its origin line (and
+  after its trigger line), no `hands-off`, a size XS or S and a "Done when" that names the numbers (agents/planner.md
+  "The issue"). Its run opens no branch and no pull request: it writes one comment with the numbers, the commands and
+  the time window, and moves the issue from In Progress to Done, or to Decide when the numbers need a choice or the
+  data is out of its reach (agents/implementer-cases.md "A measurement issue"). This is the one move to Done that is
+  not a merge, and only an issue with that line takes it. For the numbers on a product's server, the rule "No
+  production" (AGENTS.md "Autonomous runs") opens one narrow path: the read-only command that the product's AGENTS.md
+  names, with the key that the agents' user gives a session for it (`SERVER_READ_KEY`), and nothing else: no shell and
+  no database login. The orchestrator reads such an end as the end of the run, not as a failure. Why: a measurement
+  that needed no person waited for the owner as a `hands-off` step, and the issue that depended on its number waited
+  too, since an issue was Done only when a pull request merged.
 - **The decider answers an open choice that passes three tests** (2026-12-06, the owner's calls; OWL-121,
   `agents/decider.md`). A session on the strongest model reads an issue in Decide and answers its choice when three
   tests pass: the choice is in the issue's scope, a later pull request can reverse it, and the answer names its basis
