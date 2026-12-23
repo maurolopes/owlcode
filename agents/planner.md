@@ -49,10 +49,12 @@ lines).
   2026-11-22, 88 of 391 issues done were XS, and 13 of them were one batch of page-text changes, each with its own
   review and `gates` run.
 - **A part that only the owner can do** is its own issue: an account or a sign-up, a key or a secret, a setting in an
-  outside service, data on the server, a real inbox, a payment. Label it `hands-off`, assign it to the owner, and link it:
-  it blocks the issue that needs it, or it is blocked by the issue that must ship first (a webhook's endpoint before the
-  webhook). A check that a script can do with no login, no secret and no judgement (a number against a limit) is not
-  such a part: the issue that ships the change adds the check itself (agents/implementer.md "When you are done" step 5).
+  outside service, a change of data on the server, a real inbox, a payment, a judgement. Label it `hands-off`, assign it
+  to the owner, and link it: it blocks the issue that needs it, or it is blocked by the issue that must ship first (a
+  webhook's endpoint before the webhook). `hands-off` is only for what a person must do (the owner's call, 2026-12-22).
+  A check that a script can do with no login, no secret and no judgement (a number against a limit) is not such a part:
+  the issue that ships the change adds the check itself (agents/implementer.md "When you are done" step 5). A
+  measurement that an agent can reach is not such a part either: it is a measurement issue ("The issue", Result).
 - **A feature of several pull requests** is a Linear project. The project's description is the specification: the
   problem, who it is for, what done looks like, what is out of scope, the decisions it rests on and the open questions.
   Each issue in it is one pull request, written so that it can be read alone, and the first one ships something that works
@@ -98,10 +100,18 @@ lines).
   the two layouts" is asked before the issue is filed, and "the owner reads the screenshot of the layout that the
   owner chose" is a step before the merge. A live check or a deploy says "after the merge" and stops nothing. The owner's review of a code owner's file, or of a guarded file whose guard check did not pass, needs no such line: the workflow holds that merge.
 - **Out of scope:** what a reader could expect and must not find in the pull request.
+- **Result:** only for a measurement issue: work whose result is numbers, not a diff, that a run can reach (the
+  repositories, GitHub, Linear, invented data, and the read-only command that the product's AGENTS.md names for numbers
+  from its server). Its line `Result: a comment` comes right after the origin line, and after the trigger line when it
+  has one ("Take it when" below). It has no `hands-off`, a size XS or S, the difficulty labels of its reading, and a "Done
+  when" that names the numbers. Its run writes one comment with the numbers, the commands and the time window, and
+  moves it to Done, or to Decide when the numbers need a choice: no branch and no pull request (implementer-cases.md "A
+  measurement issue"; the owner's call, 2026-12-22). A measurement that only a person can make (the owner's account,
+  a page that a person must look at) stays `hands-off`.
 - **Other issues:** named as agents/README.md "Naming another issue" says (the closing, link and reference-only words
   are listed there): a pull request that copies the text gets the same effect.
 - **Labels:** one of the Area group (`backend`, `frontend`, `workflow`, `infra`, `orchestrator`, `docs`, `business`): the part that the issue changes most (it may change a second area too), plus `hands-off`
-  for the owner's own work. Never `follow-up` (the reviewer's) or `restart`. `workflow` is the Area of the loop's own
+  for the owner's own work (only what a person must do: "One issue or several"). Never `follow-up` (the reviewer's) or `restart`. `workflow` is the Area of the loop's own
   parts: the workflows, the scripts of `.github/`, the hooks, the skills and the briefs. A `workflow` issue starts like
   any other (the owner's call, 2026-11-16). An issue that needs a file under `.github/workflows/` says so under
   "Needs the owner", whatever its Area: the implementer's app cannot push such a file, so the run writes its change as a

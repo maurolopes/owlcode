@@ -83,6 +83,8 @@ REWRITTEN = {
         "OWL-130: a guarded file whose guard check did not pass waits too",
     "Then read the check `verdict` of the head (`gh pr checks N`): when it passes already, the owner's rerun came before your run, and the issue is in Approved, merged, or in Escalated for a code owner's file without the owner's label (the owner merges it); do nothing more and stop.":
         "OWL-130: as above, a guarded file whose guard check did not pass",
+    "Only the owner can do it: the owner's login or account, a secret, a real inbox, a person's eyes on a page or an email, a product or design judgement, a measurement on the owner's data, a backup, a server, and a measurement that no limit decides (one that a person must read).":
+        "OWL-249: a measurement that an agent can reach is a measurement issue, and `hands-off` is only for what a person must do",
 }
 
 

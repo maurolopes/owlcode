@@ -364,6 +364,13 @@ A dry run prints `would move KEY to Decide: its section Decision has no answer` 
 first and the move last, so a failed write leaves the issue in Todo and the next round tries again; a comment that is the
 issue's newest one already is not written twice.
 
+**A measurement issue** (OWL-249). A run of an issue with the line `Result: a comment` (agents/planner.md "The issue")
+claims it, writes one comment with the numbers and moves it to Done, or to Decide, with no branch and no pull request
+(agents/implementer-cases.md "A measurement issue"). That is the end of the run, not a failure: the issue left Todo, so
+its start counts as claimed (no second start and no note that no session claimed it), an issue in Done or Decide gets no
+fix session, and its workspace closes as any other (`close_after_hours`). The orchestrator needs no code for it: the test
+`test_a_measurement_run_that_ends_with_no_branch_is_no_failure_and_starts_no_second_session` keeps it so.
+
 **Retired config keys.** A change that retires a config key (the code refuses it, or the example drops it) adds it to `RETIRED` in
 `deploy/install.py` (a key or a whole table; a retired value goes into `RENAMED`), and the refusal's message names
 `owlcode install` as the fix. The install then removes the key from root's config, shows the edit with the new keys as one diff and
