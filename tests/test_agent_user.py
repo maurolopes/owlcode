@@ -662,9 +662,9 @@ def test_the_measuring_key_is_optional_and_stored_only_in_its_shape():
     assert [x for x in sh.stdins if x][-1] == f"add-generic-password -U -a acme-agent -s acme-agent-agent.measure-key -w sk-or-v1-{'0f' * 32} {agent.keychain_file()}\n"
 
 
-def test_the_server_read_key_is_optional_and_stored_only_with_no_space():
-    """OWL-249: Enter skips the read-only server key (stored nothing); a typed one is the product's own token, so any
-    printable characters with no space, 16 or more."""
+def test_the_server_read_key_is_optional_and_stored_only_in_the_keychain_s_characters():
+    """OWL-249: Enter skips the read-only server key (stored nothing); a typed one is the product's own token, 16
+    characters or more of the set that the Keychain step takes (VALUE), so the shape refuses what the store would."""
 
     class Typed(agent.Ask):
         def __init__(self, value):
@@ -682,9 +682,9 @@ def test_the_server_read_key_is_optional_and_stored_only_with_no_space():
     sh = FakeSh(missing)
     agent.ask_keys(sh, Typed(""), replace=False)
     assert ["security", "-i"] not in sh.calls, "an empty answer stores nothing"
-    for bad in ("short-key", "a key with spaces in it"):
+    for bad in ("short-key", "a key with spaces in it", "rk!" + "0" * 20):
         sh = FakeSh(missing)
-        with pytest.raises(agent.Refused, match="server-read-key"):
+        with pytest.raises(agent.Refused, match="does not look like the server-read-key"):  # the shape's own refusal
             agent.ask_keys(sh, Typed(bad), replace=False)
         assert ["security", "-i"] not in sh.calls
     sh = FakeSh(missing)

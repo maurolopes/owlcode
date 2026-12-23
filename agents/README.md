@@ -544,7 +544,7 @@ These rules bound them at both ends.
 ## The fast lane
 
 An issue that an agent creates goes to Todo, with the label `fast-lane`, when all of these are true (the owner's call,
-2026-10-28; widened to any depth and any Area by the owner on 2026-11-09). Otherwise it goes to Triage (a `hands-off` issue whose sitting is later than the day after the deploy goes to Backlog: implementer-cases.md "A step that compares before and after").
+2026-10-28; widened to any depth and any Area by the owner on 2026-11-09). Otherwise it goes to Triage (a `hands-off` issue or a measurement issue whose sitting is later than the day after the deploy goes to Backlog: implementer-cases.md "A live step" and "A step that compares before and after").
 
 1. It is a follow-up, or work found on the way (`Found in KEY`), a task that must come first included.
 2. The issue the run works on does not carry `fast-lane`. So every fast-lane issue is one step from an issue the owner

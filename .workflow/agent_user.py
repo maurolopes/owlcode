@@ -342,9 +342,9 @@ KEYS = (
      True, r"sk-or-[A-Za-z0-9-]{20,200}"),
     ("ollama-key", "The Ollama Cloud API key of the agents, never a product key (ollama.com: Settings, Keys; Enter skips it): ",
      True, r"[A-Za-z0-9._-]{20,200}"),
-    # the product's own token, whatever its format: printable characters with no space (AGENTS.md "No production")
+    # the product's own token: the characters that the Keychain step takes (VALUE), 16 or more (AGENTS.md "No production")
     ("server-read-key", "The read-only key of the product's server, for the command that its AGENTS.md names, never a key "
-     "that writes (Enter skips it): ", True, r"[!-~]{16,400}"),
+     "that writes (Enter skips it): ", True, r"[A-Za-z0-9+/=._:-]{16,400}"),
 )
 # A key that `user` may leave out: an empty answer stores nothing, and a session then has no such variable
 OPTIONAL_KEYS = ("measure-key", "ollama-key", "lithosai-key", "server-read-key")
