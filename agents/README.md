@@ -763,17 +763,23 @@ What keeps an agent from merging its own work, or from changing the rules that w
   `pull_request_target`, so GitHub runs main's copy. It checks out main's `.github/attribution.sh` with no credentials:
   a pull request cannot change the patterns that check its own text. It makes the implementer app's token only when it
   finds a line, and `.github/attribution-clean.sh` removes the lines.
-- **The runners** (DECISIONS.md "Delivery"). Each repository chooses the runners of the review's `review` and the review watchdog's `watch` with
-  a repository variable: the review's `review` reads `LOOP_REVIEW_RUNNER` and the review watchdog's `watch` reads
-  `LOOP_WATCH_RUNNER`. With no variable, both run on GitHub's `ubuntu-latest`. A product that wants Namespace sets
-  each variable to its profile (`gh variable set LOOP_REVIEW_RUNNER -R OWNER/REPO --body PROFILE`) and gives
+- **The runners** (DECISIONS.md "Delivery"). Each repository chooses the runners of the loop's jobs with
+  three repository variables: the review's `review` reads `LOOP_REVIEW_RUNNER`, the review watchdog's `watch` reads
+  `LOOP_WATCH_RUNNER`, and the ten short jobs read `LOOP_SHORT_RUNNER` (below). With no variable, each job runs on
+  GitHub's `ubuntu-latest`. A product that wants Namespace sets
+  `LOOP_REVIEW_RUNNER` and `LOOP_WATCH_RUNNER` to its profiles (`gh variable set LOOP_REVIEW_RUNNER -R OWNER/REPO --body PROFILE`) and gives
   Namespace's GitHub app access to the repository: with no access, a job on a Namespace profile waits in `queued`
   until GitHub drops it after 24 hours. The owner's profiles: `namespace-profile-2c4g` (2 vCPU) for `review`, since a
   review mostly waits for the model (four hand reviews of one pull request took 2 min 8 s and 2 min 38 s on 4 vCPU,
   2 min 48 s and 2 min 13 s on 2 vCPU), and `namespace-profile-maurolopes` (4 vCPU) for `watch` and the product's own
-  long jobs. The other short jobs run on GitHub's `ubuntu-latest` (the review's
-  `start`, `report` and `carry`, branch-update's `update`, gates-failed's `failed`, verdict-rerun's `rerun`, gates-retry's `retry`,
-  `attribution`, the gates' `changes`): a short job waited minutes behind the gates for a Namespace machine. The
+  long jobs. The short jobs stay on GitHub's runners: a short job waited minutes behind the gates for a Namespace
+  machine. The ten short jobs of the loop (the review's `start`, `report` and `carry`, branch-update's `update`,
+  gates-failed's `failed`, verdict-rerun's `rerun`, gates-retry's `retry`, flakes' `file`, `attribution` and
+  apply-workflow-patch's `apply`) read `LOOP_SHORT_RUNNER`. A repository that pays for GitHub minutes sets it to
+  GitHub's 1 vCPU runner (`gh variable set LOOP_SHORT_RUNNER -R OWNER/REPO --body ubuntu-slim`): $0.002 a minute, a
+  third of `ubuntu-latest`. Its two limits: it ends a job after 15 minutes (tests/test_ci.py holds each short job's
+  `timeout-minutes` at 15 or less), and it runs the job in a container with no Docker. The gates' `changes` is the
+  repository's own job and stays on `ubuntu-latest`. The
   watchdog's `watch` has a cron of 96 runs a day (GitHub ran it about 2.7 times a day) and a run on the end of each `gates` and review run, and GitHub bills each job as at least a minute (a pass on a run end holds its runner up to about 35 minutes in the rare case of a head that waits: OWL-148, OWL-155): a repository that
   pays for GitHub minutes sets `LOOP_WATCH_RUNNER`. tests/test_ci.py names each job's runner, so a new job chooses one
   on purpose. The product's own jobs and their containers are in the files that its AGENTS.md points to.
@@ -814,6 +820,13 @@ head only as text, with main's scripts run in isolated mode ("The review reads m
   edits a fork's pull request text, as it edits any other: it reads the text as data and takes the script from the base
   commit. The workflow `apply-workflow-patch` runs only for the repository's own owner and for a head in this repository
   (its `if`); it checks out the branch into `branch/` as data, never runs a file of it, and the script is main's.
+- **A short job on a paid runner.** `LOOP_SHORT_RUNNER` names the runner of main's copy of the short jobs, and a
+  fork's pull request starts some of them: `attribution` at its open and at each edit of its text, and the jobs that
+  the end of a fork's gates run starts (`workflow_run`), after the owner approved that run. So when a repository sets
+  the variable to a paid profile, yes: a fork's pull request can start a short job on that paid runner. Each such job
+  runs main's code only and reads no file of the fork as code: the scripts above skip the fork's head, and
+  `attribution` reads its text as data. Each ends within its `timeout-minutes` (10 or less), so a fork costs seconds of
+  the runner for each event. `apply-workflow-patch` takes no runner for a fork (its `if`). The guards stay as above.
 - **What the owner sets on GitHub.** Settings, Actions, General, "Fork pull request workflows from outside collaborators":
   "Require approval for all external contributors". A fork's workflow run (the gates, which run the fork's code on
   GitHub's runner) then waits for the owner's approval of that run, for every outside account. This approval is the only
@@ -1201,7 +1214,7 @@ rerun the head's newest full `gates` run (the run that the script's message link
    (the owner's keys, separated by spaces) and `OWNER_LIMIT_PREFIXES` (their prefixes).
 5. **A test pull request** that checks the reviewer's review posts, its check `verdict` satisfies the ruleset, and the Linear
    moves land, and that an approve turns on auto-merge.
-6. **The runner variables** (optional): `LOOP_REVIEW_RUNNER` and `LOOP_WATCH_RUNNER`, as the bullet "The runners" says. A product that uses Namespace sets both and installs Namespace's GitHub app on the repository.
+6. **The runner variables** (optional): `LOOP_REVIEW_RUNNER`, `LOOP_WATCH_RUNNER` and `LOOP_SHORT_RUNNER`, as the bullet "The runners" says. A product that uses Namespace sets the first two and installs Namespace's GitHub app on the repository. A private repository that pays for GitHub minutes sets the third to `ubuntu-slim` (`gh variable set LOOP_SHORT_RUNNER -R OWNER/REPO --body ubuntu-slim`; default `ubuntu-latest`; a 15-minute limit for a job and no Docker).
 7. **The product's own agents' user** (the owner's call, 2026-11-26, design b2): the product's sessions run in a macOS
    user of their own, which holds only the product's things, and the orchestrator runs in a user where no session runs.
    - Once for the machine, the orchestrator's own user: `owlcode admin --orchestrator NAME`. Switch `[service]

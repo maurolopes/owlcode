@@ -1881,20 +1881,22 @@ def test_the_owners_approve_moves_no_issue_of_a_merged_pull_request(tmp_path):
 REVIEW_RUNNER = "${{ vars.LOOP_REVIEW_RUNNER || 'ubuntu-latest' }}"
 WATCH_RUNNER = "${{ vars.LOOP_WATCH_RUNNER || 'ubuntu-latest' }}"
 GITHUB_RUNNER = "ubuntu-latest"
-# A short job (seconds of gh, git and the standard-library scripts) runs on GitHub's runner, which starts in
-# seconds; on Namespace it waited in the queue behind the gates. The long jobs keep Namespace's caches and fast CPUs.
+SHORT_RUNNER = "${{ vars.LOOP_SHORT_RUNNER || 'ubuntu-latest' }}"
+# A short job (seconds of gh, git and the standard-library scripts) runs on GitHub's runner by default, which starts in
+# seconds; on Namespace it waited in the queue behind the gates. The repository can name `ubuntu-slim` (a third of the
+# price, a 15-minute limit: OWL-250). The long jobs keep Namespace's caches and fast CPUs.
 # The loop's workflows; a repository's own workflows (its gates, its caches, its deploy) are in its own tests.
 RUNNERS = {
-    "apply-workflow-patch.yml": {"apply": GITHUB_RUNNER},
-    "attribution.yml": {"attribution": GITHUB_RUNNER},
-    "branch-update.yml": {"update": GITHUB_RUNNER},
-    "claude-code-review.yml": {"start": GITHUB_RUNNER, "review": REVIEW_RUNNER, "report": GITHUB_RUNNER,
-                               "carry": GITHUB_RUNNER},
+    "apply-workflow-patch.yml": {"apply": SHORT_RUNNER},
+    "attribution.yml": {"attribution": SHORT_RUNNER},
+    "branch-update.yml": {"update": SHORT_RUNNER},
+    "claude-code-review.yml": {"start": SHORT_RUNNER, "review": REVIEW_RUNNER, "report": SHORT_RUNNER,
+                               "carry": SHORT_RUNNER},
     "review-watchdog.yml": {"watch": WATCH_RUNNER},
-    "verdict-rerun.yml": {"rerun": GITHUB_RUNNER},
-    "gates-failed.yml": {"failed": GITHUB_RUNNER},
-    "gates-retry.yml": {"retry": GITHUB_RUNNER},
-    "flakes.yml": {"file": GITHUB_RUNNER},
+    "verdict-rerun.yml": {"rerun": SHORT_RUNNER},
+    "gates-failed.yml": {"failed": SHORT_RUNNER},
+    "gates-retry.yml": {"retry": SHORT_RUNNER},
+    "flakes.yml": {"file": SHORT_RUNNER},
 }
 
 
@@ -1907,11 +1909,24 @@ def test_every_job_runs_on_the_runner_chosen_for_it():
 
 def test_a_job_on_githubs_runner_is_short():
     """GitHub bills each job as at least 1 minute: a job named there ends within 10 minutes, so a hung one costs little.
-    The variable jobs (REVIEW_RUNNER, WATCH_RUNNER) default to it but are the repository's choice: `review` may run 50."""
+    The variable jobs (REVIEW_RUNNER, WATCH_RUNNER, SHORT_RUNNER) default to it but are the repository's choice: `review`
+    may run 50."""
     for path in workflow_paths():
         for name, job in yaml.safe_load(path.read_text())["jobs"].items():
             if job.get("runs-on") == GITHUB_RUNNER:
                 assert job.get("timeout-minutes", 360) <= 10, f"{path.name}: {name}"
+
+
+def test_a_job_on_the_short_runner_ends_within_the_limit_of_ubuntu_slim():
+    """A repository can set LOOP_SHORT_RUNNER to `ubuntu-slim`, which ends a job after 15 minutes (OWL-250): a job that
+    reads the variable has a `timeout-minutes` of 15 or less, so its own limit ends it first."""
+    found = 0
+    for path in workflow_paths():
+        for name, job in yaml.safe_load(path.read_text())["jobs"].items():
+            if job.get("runs-on") == SHORT_RUNNER:
+                found += 1
+                assert job.get("timeout-minutes", 360) <= 15, f"{path.name}: {name}"
+    assert found == 10, "the ten short jobs read the variable"
 
 
 def test_the_scripts_of_the_short_jobs_parse_as_python_3_12():
