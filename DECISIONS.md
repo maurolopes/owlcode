@@ -457,8 +457,13 @@ say so and ask the owner first.
   the model's step), so a review costs about half the unit minutes. The short jobs (seconds of `gh`, `git` and the
   standard-library scripts under `.github/`) run on `ubuntu-latest` since 2026-11-05: on Namespace they waited in the
   queue behind the gates, a review run three times (5 min 48 s for 30 s of work), and GitHub's runner starts in
-  seconds. They cost GitHub-hosted minutes, at least 1 minute a job. tests/test_ci.py lists each job's runner, so a new
-  job chooses one on purpose. The review watchdog's `watch` is short, and the owner sets `LOOP_WATCH_RUNNER` to Namespace (the owner's call,
+  seconds. They cost GitHub-hosted minutes, at least 1 minute a job. Their runner is the repository's choice too: the
+  ten short jobs read `LOOP_SHORT_RUNNER`, with `ubuntu-latest` as the default (OWL-250, the owner's call, 2026-12-23).
+  On one private repository that runs the loop they took about 3,170 billed minutes from 2026-12-01 to 2026-12-23 (an
+  estimate from 45 sampled runs of each workflow), and the 3,000 included minutes ended on 2026-12-23. GitHub's 1 vCPU
+  `ubuntu-slim` costs $0.002 a minute, a third of `ubuntu-latest`, and ends a job after 15 minutes, so each short job
+  keeps a `timeout-minutes` of 10 or less. tests/test_ci.py lists each job's runner, so a new job chooses one on
+  purpose. The review watchdog's `watch` is short, and the owner sets `LOOP_WATCH_RUNNER` to Namespace (the owner's call,
   2026-11-05): it runs 96 times a day, about 2,880 billed GitHub minutes a month, and a slow start does not matter to
   it. A pass on a run end holds its runner up to about 35 minutes in the rare case of a head that waits (OWL-148, the owner's call, 2026-12-06; 35 for the next try of a failed review, OWL-155, the owner's call, 2026-12-07). The runner is a third party that sees the code and the secret the Claude workflows use
   (`CLAUDE_CODE_OAUTH_TOKEN`).

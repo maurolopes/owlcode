@@ -50,7 +50,7 @@ jobs:
       || (github.event.workflow_run.path == '.github/workflows/claude-code-review.yml' && github.event.workflow_run.conclusion != 'skipped')
       || (github.event.workflow_run.path == '.github/workflows/gates.yml' && github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.run_attempt > 1))
-    runs-on: ubuntu-latest  # a short job: GitHub's runner starts in seconds
+    runs-on: ${{ vars.LOOP_SHORT_RUNNER || 'ubuntu-latest' }}  # a short job (agents/README.md "The runners")
     timeout-minutes: 5
     # one update at a time, the newest run waiting: a run that read the pull requests before another run's update would
     # update a second one. A replaced run loses nothing: each run reads the pull requests again

@@ -238,6 +238,6 @@ def test_the_guards_section_says_what_a_fork_s_pull_request_gets() -> None:
     assert re.search(r"^### Fork pull requests$", guards, re.M), "a section of its own, inside The guards"
     section = guards[guards.index("### Fork pull requests"):]
     section = section[:section.index("\n### ", 5)] if "\n### " in section[5:] else section
-    for word in ("no secret", "read-only", "LOOP_REVIEW_RUNNER", "Require approval", "outside collaborators", "isCrossRepository",
+    for word in ("no secret", "read-only", "LOOP_REVIEW_RUNNER", "LOOP_SHORT_RUNNER", "Require approval", "outside collaborators", "isCrossRepository",
                  "only guard of the paid runner", "`runs-on:`", "main's copy only"):
         assert word in " ".join(section.split()), f"the section names {word!r}"
