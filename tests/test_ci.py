@@ -1880,7 +1880,6 @@ def test_the_owners_approve_moves_no_issue_of_a_merged_pull_request(tmp_path):
 # it to its profile, and one with no variable runs on GitHub's runner (OWL-20).
 REVIEW_RUNNER = "${{ vars.LOOP_REVIEW_RUNNER || 'ubuntu-latest' }}"
 WATCH_RUNNER = "${{ vars.LOOP_WATCH_RUNNER || 'ubuntu-latest' }}"
-GITHUB_RUNNER = "ubuntu-latest"
 SHORT_RUNNER = "${{ vars.LOOP_SHORT_RUNNER || 'ubuntu-latest' }}"
 # A short job (seconds of gh, git and the standard-library scripts) runs on GitHub's runner by default, which starts in
 # seconds; on Namespace it waited in the queue behind the gates. The repository can name `ubuntu-slim` (a third of the
@@ -1907,25 +1906,16 @@ def test_every_job_runs_on_the_runner_chosen_for_it():
     assert found == RUNNERS
 
 
-def test_a_job_on_githubs_runner_is_short():
-    """GitHub bills each job as at least 1 minute: a job named there ends within 10 minutes, so a hung one costs little.
-    The variable jobs (REVIEW_RUNNER, WATCH_RUNNER, SHORT_RUNNER) default to it but are the repository's choice: `review`
-    may run 50."""
-    for path in workflow_paths():
-        for name, job in yaml.safe_load(path.read_text())["jobs"].items():
-            if job.get("runs-on") == GITHUB_RUNNER:
-                assert job.get("timeout-minutes", 360) <= 10, f"{path.name}: {name}"
-
-
-def test_a_job_on_the_short_runner_ends_within_the_limit_of_ubuntu_slim():
-    """A repository can set LOOP_SHORT_RUNNER to `ubuntu-slim`, which ends a job after 15 minutes (OWL-250): a job that
-    reads the variable has a `timeout-minutes` of 15 or less, so its own limit ends it first."""
+def test_a_short_job_ends_within_10_minutes():
+    """GitHub bills each job as at least 1 minute: a short job ends within 10 minutes, so a hung one costs little. That
+    is under the 15-minute limit of `ubuntu-slim`, which a repository can name in LOOP_SHORT_RUNNER (OWL-250). The other
+    variable jobs (REVIEW_RUNNER, WATCH_RUNNER) are long: `review` may run 50."""
     found = 0
     for path in workflow_paths():
         for name, job in yaml.safe_load(path.read_text())["jobs"].items():
             if job.get("runs-on") == SHORT_RUNNER:
                 found += 1
-                assert job.get("timeout-minutes", 360) <= 15, f"{path.name}: {name}"
+                assert job.get("timeout-minutes", 360) <= 10, f"{path.name}: {name}"
     assert found == 10, "the ten short jobs read the variable"
 
 

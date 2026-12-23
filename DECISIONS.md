@@ -462,7 +462,7 @@ say so and ask the owner first.
   On one private repository that runs the loop they took about 3,170 billed minutes from 2026-12-01 to 2026-12-23 (an
   estimate from 45 sampled runs of each workflow), and the 3,000 included minutes ended on 2026-12-23. GitHub's 1 vCPU
   `ubuntu-slim` costs $0.002 a minute, a third of `ubuntu-latest`, and ends a job after 15 minutes, so each short job
-  keeps a `timeout-minutes` of 15 or less. tests/test_ci.py lists each job's runner, so a new job chooses one on
+  keeps a `timeout-minutes` of 10 or less. tests/test_ci.py lists each job's runner, so a new job chooses one on
   purpose. The review watchdog's `watch` is short, and the owner sets `LOOP_WATCH_RUNNER` to Namespace (the owner's call,
   2026-11-05): it runs 96 times a day, about 2,880 billed GitHub minutes a month, and a slow start does not matter to
   it. A pass on a run end holds its runner up to about 35 minutes in the rare case of a head that waits (OWL-148, the owner's call, 2026-12-06; 35 for the next try of a failed review, OWL-155, the owner's call, 2026-12-07). The runner is a third party that sees the code and the secret the Claude workflows use

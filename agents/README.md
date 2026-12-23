@@ -778,7 +778,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   apply-workflow-patch's `apply`) read `LOOP_SHORT_RUNNER`. A repository that pays for GitHub minutes sets it to
   GitHub's 1 vCPU runner (`gh variable set LOOP_SHORT_RUNNER -R OWNER/REPO --body ubuntu-slim`): $0.002 a minute, a
   third of `ubuntu-latest`. Its two limits: it ends a job after 15 minutes (tests/test_ci.py holds each short job's
-  `timeout-minutes` at 15 or less), and it runs the job in a container with no Docker. The gates' `changes` is the
+  `timeout-minutes` at 10 or less), and it runs the job in a container with no Docker. The gates' `changes` is the
   repository's own job and stays on `ubuntu-latest`. The
   watchdog's `watch` has a cron of 96 runs a day (GitHub ran it about 2.7 times a day) and a run on the end of each `gates` and review run, and GitHub bills each job as at least a minute (a pass on a run end holds its runner up to about 35 minutes in the rare case of a head that waits: OWL-148, OWL-155): a repository that
   pays for GitHub minutes sets `LOOP_WATCH_RUNNER`. tests/test_ci.py names each job's runner, so a new job chooses one
