@@ -208,8 +208,8 @@ say so and ask the owner first.
   after its trigger line), no `hands-off`, a size XS or S and a "Done when" that names the numbers (agents/planner.md
   "The issue"). Its run opens no branch and no pull request: it writes one comment with the numbers, the commands and
   the time window, and moves the issue from In Progress to Done, or to Decide when the numbers need a choice or the
-  data is out of its reach (agents/implementer-cases.md "A measurement issue"). This is the one move to Done that is
-  not a merge, and only an issue with that line takes it. For the numbers on a product's server, the rule "No
+  data is out of its reach (agents/implementer-cases.md "A measurement issue"). This is the one move to Done by the
+  implementer that is not a merge, and only an issue with that line takes it. For the numbers on a product's server, the rule "No
   production" (AGENTS.md "Autonomous runs") opens one narrow path: the read-only command that the product's AGENTS.md
   names, with the key that the agents' user gives a session for it (`SERVER_READ_KEY`), and nothing else: no shell and
   no database login. The orchestrator reads such an end as the end of the run, not as a failure. Why: a measurement
