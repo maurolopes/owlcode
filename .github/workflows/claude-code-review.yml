@@ -77,7 +77,7 @@ concurrency:
 jobs:
   start:
     if: vars.REVIEWER_APP_CLIENT_ID != '' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (github.event.action == 'opened' || github.event.action == 'ready_for_review') && github.event.pull_request.draft == false) || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'owner-approved'))
-    runs-on: ubuntu-latest  # a short job: GitHub's runner starts in seconds
+    runs-on: ${{ vars.LOOP_SHORT_RUNNER || 'ubuntu-latest' }}  # a short job (agents/README.md "The runners")
     timeout-minutes: 5
     permissions:
       contents: read  # the checkout of main for the owner's Approved: a job's permissions replace the workflow's
@@ -374,7 +374,7 @@ jobs:
     needs: [start, review]
     # always: a failed or a refused review leaves a failed check, never one in progress for ever
     if: always() && needs.start.result == 'success' && needs.start.outputs.check != ''
-    runs-on: ubuntu-latest  # a short job: GitHub's runner starts in seconds
+    runs-on: ${{ vars.LOOP_SHORT_RUNNER || 'ubuntu-latest' }}  # a short job (agents/README.md "The runners")
     timeout-minutes: 10
     permissions:
       contents: write  # auto-merge: GitHub merges only what the ruleset lets through
@@ -526,7 +526,7 @@ jobs:
   # reviewer app's token, as `start` and `report` do, and it runs main's code only.
   carry:
     if: vars.REVIEWER_APP_CLIENT_ID != '' && ((github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.draft == false) || github.event_name == 'pull_request_review')
-    runs-on: ubuntu-latest  # a short job: GitHub's runner starts in seconds
+    runs-on: ${{ vars.LOOP_SHORT_RUNNER || 'ubuntu-latest' }}  # a short job (agents/README.md "The runners")
     timeout-minutes: 10
     permissions:
       contents: read

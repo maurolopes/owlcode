@@ -21,7 +21,7 @@ jobs:
     if: >-
       github.event.label.name == 'apply-workflow-patch' && github.event.sender.login == github.repository_owner
       && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest  # a short job: GitHub's runner starts in seconds
+    runs-on: ${{ vars.LOOP_SHORT_RUNNER || 'ubuntu-latest' }}  # a short job (agents/README.md "The runners")
     timeout-minutes: 8  # the ready step waits up to 60 s for the push's runs and 100 s for each of two marks' reviews
     concurrency:
       group: apply-workflow-patch-${{ github.event.pull_request.number }}

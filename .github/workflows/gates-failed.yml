@@ -27,7 +27,7 @@ jobs:
       vars.IMPLEMENTER_APP_CLIENT_ID != '' && (github.event_name == 'workflow_dispatch'
       || (github.event.workflow_run.path == '.github/workflows/gates.yml' && github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.conclusion != 'cancelled')
       || (github.event.workflow_run.path == '.github/workflows/claude-code-review.yml' && github.event.workflow_run.conclusion != 'skipped'))
-    runs-on: ubuntu-latest  # a short job: GitHub's runner starts in seconds
+    runs-on: ${{ vars.LOOP_SHORT_RUNNER || 'ubuntu-latest' }}  # a short job (agents/README.md "The runners")
     timeout-minutes: 5
     concurrency:
       group: gates-failed

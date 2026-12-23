@@ -25,7 +25,7 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'schedule' ||
       github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.head_branch == 'main')
-    runs-on: ubuntu-latest  # a short job: GitHub's runner starts in seconds
+    runs-on: ${{ vars.LOOP_SHORT_RUNNER || 'ubuntu-latest' }}  # a short job (agents/README.md "The runners")
     timeout-minutes: 5
     permissions:
       actions: read  # downloads the gates run's artifact
