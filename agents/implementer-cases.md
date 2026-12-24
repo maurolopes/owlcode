@@ -38,6 +38,7 @@ implement what it says on the same branch and pull request ("Before you change a
 or the label of the owner's action (`owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`,
 `review-start-needed`) from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
 you now. The next review is round 1 again, and the review workflow also removes both labels at the start of a round.
+A measurement issue (`Result: a comment`) has no branch: follow "A measurement issue", its paragraph "After the answer".
 
 ## An open Decision
 
