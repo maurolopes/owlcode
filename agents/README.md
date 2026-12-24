@@ -200,7 +200,7 @@ and the closes of a host that is no longer `session_host`.
 
 Triage, Backlog (parked: work that waits for a condition, or an open blocker; a condition gets a measurable `Take it when:` line, and with no trigger the owner gives one or cancels the issue; an open blocker is named by its link: `planner.md` "The issue"; a flake issue that the hunt cannot make fail again is parked this way, never canceled: "A flake that did not repeat" below), Todo, In Progress,
 In Review, Owner action, Approved, Done (merged; a measurement issue, whose line `Result: a comment` planner.md "The issue"
-defines, is Done when its run posted the numbers, with no pull request: the one move to Done by the implementer, the
+defines, is Done when its run posted the numbers, or carried out the answer to its Decide, with no pull request: the one move to Done by the implementer, the
 owner's call, 2026-12-22), Canceled (the owner dropped the issue), Decide, and Linear's own Duplicate.
 Decide and Owner action wait on the owner (DECISIONS.md "Two states wait on the owner"): Decide holds an issue with an open
 choice (a new issue's section "Decision", a run's question, a `needs-decision` verdict, a pull request still blocked
