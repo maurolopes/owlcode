@@ -6,7 +6,7 @@ project and scoped keys only: the implementer GitHub App's key (never the owner'
 merge a pull request past every rule), a Claude token, a Linear key and, when the owner stores one, the measuring OpenRouter key (it is
 not production's, its own monthly cap; a session gets it as MEASURE_OPENROUTER_API_KEY, never as OPENROUTER_API_KEY, so a
 model call needs the run's own step, as the product's rules for a measurement say), when the owner stores one, the read-only
-key of a product's server (a session gets it as SERVER_READ_KEY, for the one read-only command that the product's AGENTS.md
+key of a product's server (a session gets it as SERVER_READ_KEY, and the host that the command connects to as SERVER_READ_HOST, for the one read-only command that the product's AGENTS.md
 names: AGENTS.md "Autonomous runs", "No production"), and when the owner stores one, the Ollama
 Cloud key of the inference profiles `pi-ollama` (PROFILES, `session
 --profile NAME`),
@@ -345,14 +345,19 @@ KEYS = (
     # the product's own token: the characters that the Keychain step takes (VALUE), 16 or more (AGENTS.md "No production")
     ("server-read-key", "The read-only key of the product's server, for the command that its AGENTS.md names, never a key "
      "that writes (Enter skips it): ", True, r"[A-Za-z0-9+/=._:-]{16,400}"),
+    # a host name or address, with an optional port: no secret, so the prompt shows what is typed (OWL-252)
+    ("server-read-host", "The host that the product's read-only command connects to, as name or name:port (Enter skips it): ",
+     False, r"[A-Za-z0-9._:-]{1,253}"),
 )
 # A key that `user` may leave out: an empty answer stores nothing, and a session then has no such variable
-OPTIONAL_KEYS = ("measure-key", "ollama-key", "lithosai-key", "server-read-key")
+OPTIONAL_KEYS = ("measure-key", "ollama-key", "lithosai-key", "server-read-key", "server-read-host")
 # What every session gets for each key, as an environment variable: the Keychain item, the variable. The model's key is
 # the inference profile's (PROFILES). The Linear key is LINEAR_API_KEY: it reaches every team of this workspace.
 SESSION_KEYS = (("linear-key", "LINEAR_API_KEY"),)
-# The read-only server key reaches a session only: never `run`, so the orchestrator's poll holds the least key.
-SESSION_OPTIONAL_KEYS = (("measure-key", "MEASURE_OPENROUTER_API_KEY"), ("server-read-key", "SERVER_READ_KEY"))
+# The read-only server key and its host reach a session only: never `run`, so the orchestrator's poll holds the least key.
+# Each item is independent: a session gets the host with no key, and the key with no host.
+SESSION_OPTIONAL_KEYS = (("measure-key", "MEASURE_OPENROUTER_API_KEY"), ("server-read-key", "SERVER_READ_KEY"),
+                         ("server-read-host", "SERVER_READ_HOST"))
 
 
 class Harness(NamedTuple):
@@ -632,7 +637,7 @@ OPENAI_VARIABLES = ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE", "OPE
 # provider variables and base-URL variable, and each profile's key and provider variables, whatever the harness.
 CALLER_KEYS = tuple(dict.fromkeys((
     "ANTHROPIC_API_KEY", "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "LINEAR_API_KEY", "OPENROUTER_API_KEY",
-    "MEASURE_OPENROUTER_API_KEY", "SERVER_READ_KEY", "ANTHROPIC_AUTH_TOKEN", "OLLAMA_API_KEY", "LITHOSAI_API_KEY",
+    "MEASURE_OPENROUTER_API_KEY", "SERVER_READ_KEY", "SERVER_READ_HOST", "ANTHROPIC_AUTH_TOKEN", "OLLAMA_API_KEY", "LITHOSAI_API_KEY",
     *OPENAI_VARIABLES,
     *(var for h in HARNESSES.values() for var in h.provider_variables),
     *sorted({h.base_url for h in HARNESSES.values() if h.base_url}),
@@ -1849,7 +1854,7 @@ def session_env(sh: Sh, home: Path, environ: dict[str, str], profile: str = DEFA
     (`claude`, the subscription's token and no API key, since Claude Code prefers ANTHROPIC_API_KEY to
     the token without a word; `pi-ollama`, Ollama Cloud's key, and no Claude token), the Linear key, and the measuring key when the Keychain holds one: under its own name, so no
     command of the product and no test of the run calls a model by accident (the product reads OPENROUTER_API_KEY). The
-    read-only server key comes as SERVER_READ_KEY when the Keychain holds one, and no variable when it does not. The harness's
+    read-only server key comes as SERVER_READ_KEY, and its host as SERVER_READ_HOST, when the Keychain holds them, and no variable when it does not. The harness's
     fixed variables (`Harness.env`: agy's update stays off) come with them."""
     chosen = PROFILES[profile]
     own = ((chosen.key, chosen.variable),) if chosen.key else ()  # a sign-in profile's harness holds its own

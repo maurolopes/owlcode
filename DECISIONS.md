@@ -211,7 +211,7 @@ say so and ask the owner first.
   data is out of its reach (agents/implementer-cases.md "A measurement issue"). This is the one move to Done by the
   implementer that is not a merge, and only an issue with that line takes it. For the numbers on a product's server, the rule "No
   production" (AGENTS.md "Autonomous runs") opens one narrow path: the read-only command that the product's AGENTS.md
-  names, with the key that the agents' user gives a session for it (`SERVER_READ_KEY`), and nothing else: no shell and
+  names, with the key and the host that the agents' user gives a session for it (`SERVER_READ_KEY`, `SERVER_READ_HOST`: the host is OWL-252), and nothing else: no shell and
   no database login. The orchestrator reads such an end as the end of the run, not as a failure. Why: a measurement
   that needed no person waited for the owner as a `hands-off` step, and the issue that depended on its number waited
   too, since an issue was Done only when a pull request merged.

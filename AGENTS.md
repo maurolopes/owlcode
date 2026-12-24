@@ -245,7 +245,7 @@ model and the effort are the orchestrator's settings, never part of a rule.
   measurement on invented data is not a production secret: a run uses it only for what those rules ask. The one path
   (the owner's call, 2026-12-22; DECISIONS.md "A measurement that an agent can reach is an issue whose result is a
   comment"): a run can use a read-only command that the product's AGENTS.md names to get numbers from its server, with
-  the key that the run gets for it (`SERVER_READ_KEY`), and nothing else: no shell, no database login, no write and no
+  the key and the host that the run gets for it (`SERVER_READ_KEY`, `SERVER_READ_HOST`), and nothing else: no shell, no database login, no write and no
   other command.
 - **`hands-off` means the owner's.** It is only for what a person must do (an account, a payment, a real inbox, a judgement,
   a change on a server): a measurement that an agent can reach is a measurement issue, whose result is a comment

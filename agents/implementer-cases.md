@@ -247,7 +247,7 @@ you change a file" steps 1 to 4), then do these steps in this order:
 
 1. Measure what its "Done when" names, with only what a run can reach: the repositories, GitHub, Linear, the measuring
    key on invented data, and the read-only command that the product's AGENTS.md names for numbers from its server, with
-   its key (`SERVER_READ_KEY`; AGENTS.md "Autonomous runs", "No production"). No shell and no database login on a
+   its key and host (`SERVER_READ_KEY`, `SERVER_READ_HOST`; AGENTS.md "Autonomous runs", "No production"). No shell and no database login on a
    server, and no other key.
 2. Write one comment on the issue with the numbers, each command that gave them, and the time window that they cover
    (`python3 .github/linear.py comment KEY --body-file FILE`). The comment holds no key and no person's data.
