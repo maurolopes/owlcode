@@ -34,7 +34,7 @@
 # The owner's Approved on GitHub is the label `owner-approved` (the owner's call, 2026-10-30): GitHub never lets the
 # author approve, and the owner is the git author of every pull request. When the repository owner adds it, `start` (main's
 # verdict.py checks the account) posts an approve for the owner with the reviewer app's token, on the head the owner
-# labeled. `review` runs no model then. `report` writes the check from that approve as from the
+# labeled. `review` does not run then (OWL-253); `report` takes the labels of the owner's wait off and writes the check from that approve as from the
 # reviewer's, moves the issue to Approved and turns on auto-merge, also for a code owner's file: the owner saw the head, so
 # the label is also the owner's merge (the reviewer app's approve of such a file still waits in Owner action). A
 # later push gets the rules of any approve in `carry`. A label from anyone else gets a notice in the run's log and nothing.
@@ -145,7 +145,8 @@ jobs:
 
   review:
     needs: start
-    if: needs.start.outputs.check != ''
+    # Not on the owner's label: no model runs then, and `report` does the label step (OWL-253)
+    if: needs.start.outputs.check != '' && github.event.action != 'labeled'
     # The runner is the repository's choice: the variable LOOP_REVIEW_RUNNER, GitHub's runner when it is not set. The
     # owner's Namespace profile is the 2 vCPU one: the review mostly waits for the model (DECISIONS.md "Delivery")
     runs-on: ${{ vars.LOOP_REVIEW_RUNNER || 'ubuntu-latest' }}
@@ -207,10 +208,10 @@ jobs:
         run: python3 -I /tmp/trusted/review_steps.py facts
 
       # A round starts after the owner's answer or after a fix round: the pull request no longer waits on the owner, so the
-      # labels of the wait (`decide` and the five of an action) go first. So does the owner's Approved: `report` adds `owner-approval-needed` again for a
-      # code owner's file. A failure only warns, and the review goes on.
+      # labels of the wait (`decide` and the five of an action) go first. A failure only warns, and the review goes on.
+      # (The owner's Approved does the same in `report`, which `review` does not run for.)
       - name: A round removes the labels of the owner's wait
-        if: github.event.action == 'labeled' || steps.facts.outputs.round <= 3
+        if: steps.facts.outputs.round <= 3
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
@@ -228,7 +229,7 @@ jobs:
         run: python3 -I /tmp/trusted/review_steps.py manual
 
       - name: A round past the third is not reviewed
-        if: github.event.action != 'labeled' && steps.facts.outputs.round > 3
+        if: steps.facts.outputs.round > 3
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           ROUND: ${{ steps.facts.outputs.round }}
@@ -244,7 +245,7 @@ jobs:
       # the gates itself (agents/reviewer.md "The gates"). Only a state that says disabled counts as off: a failed request
       # prints its error body on stdout, and anything else counts as on.
       - name: The gates workflow, on or off
-        if: github.event.action == 'labeled' || steps.facts.outputs.round <= 3
+        if: steps.facts.outputs.round <= 3
         id: gates
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
@@ -259,14 +260,14 @@ jobs:
       # token and the Linear key. So the restore is skipped when the caches API lists the key under the pull request's ref.
       - name: Bun's install cache is main's, never the pull request's own
         id: bun-guard
-        if: github.event.action != 'labeled' && steps.facts.outputs.round <= 3
+        if: steps.facts.outputs.round <= 3
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           KEY: bun-install-claude-code-action-1d6de8cb0c237e7c15e9e1bdf973826ebae490cc
         run: python3 -I /tmp/trusted/review_steps.py cache-guard
 
       - name: Bun's install cache, for the review action's dependencies
-        if: github.event.action != 'labeled' && steps.facts.outputs.round <= 3 && steps.bun-guard.outputs.restore == 'true'
+        if: steps.facts.outputs.round <= 3 && steps.bun-guard.outputs.restore == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -276,7 +277,7 @@ jobs:
       # them, and the restore then takes it. An entry cannot change once saved, and the gates' token cannot delete one, so an
       # entry that the restore took is still listed here: the cache folder goes when the key is listed or the request fails.
       - name: Bun's install cache is checked again after the restore
-        if: github.event.action != 'labeled' && steps.facts.outputs.round <= 3
+        if: steps.facts.outputs.round <= 3
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           KEY: bun-install-claude-code-action-1d6de8cb0c237e7c15e9e1bdf973826ebae490cc
@@ -289,14 +290,14 @@ jobs:
       # then downloads as before, and a cache problem never fails the review.
       - name: The review binaries are main's, never the pull request's own
         id: binaries-guard
-        if: github.event.action != 'labeled' && steps.facts.outputs.round <= 3
+        if: steps.facts.outputs.round <= 3
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           KEY: review-binaries-claude-code-action-1d6de8cb0c237e7c15e9e1bdf973826ebae490cc
         run: python3 -I /tmp/trusted/review_steps.py cache-guard
 
       - name: Bun and Claude Code, for the review action
-        if: github.event.action != 'labeled' && steps.facts.outputs.round <= 3 && steps.binaries-guard.outputs.restore == 'true'
+        if: steps.facts.outputs.round <= 3 && steps.binaries-guard.outputs.restore == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/review-binaries
@@ -306,17 +307,16 @@ jobs:
       # or the request fails. The paths are outputs only when the guard allowed the restore and both programs are there.
       - name: The review binaries are checked again after the restore
         id: binaries
-        if: github.event.action != 'labeled' && steps.facts.outputs.round <= 3
+        if: steps.facts.outputs.round <= 3
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           KEY: review-binaries-claude-code-action-1d6de8cb0c237e7c15e9e1bdf973826ebae490cc
           RESTORE: ${{ steps.binaries-guard.outputs.restore }}
         run: python3 -I /tmp/trusted/review_steps.py binaries
 
-      # The owner's Approved runs no model: the owner approved, and only the gates are read
       - name: Review
         id: review
-        if: github.event.action != 'labeled' && steps.facts.outputs.round <= 3
+        if: steps.facts.outputs.round <= 3
         uses: anthropics/claude-code-action@1d6de8cb0c237e7c15e9e1bdf973826ebae490cc  # v1.0.248
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
@@ -427,6 +427,16 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           STARTED: ${{ needs.start.outputs.started }}
         run: python3 -I .github/review_jobs.py posted
+
+      # The owner's Approved starts a round too (OWL-253: `review` does not run on the label): the labels of the owner's wait
+      # go first, with main's copy of the script, before a later step of this job adds one again (`owner-approval-needed`,
+      # `merge-needed`, `rerun-needed`). A failure only warns, as in `review`.
+      - name: The owner's Approved removes the labels of the owner's wait
+        if: github.event.action == 'labeled'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: python3 -I .github/review_steps.py label-off
 
       - name: The check verdict, from the verdict the review posted
         id: check

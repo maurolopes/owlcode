@@ -596,7 +596,7 @@ What keeps an agent from merging its own work, or from changing the rules that w
   GitHub never lets the author approve, and the owner is the git author of every pull request, so **the owner's Approved
   is the label `owner-approved`** (the owner's call, 2026-10-30). When the repository owner adds it, the job
   `start` posts an approve for the owner with the reviewer app's token, on the head the owner labeled; its verdict JSON
-  carries `approved_by`. The review runs no model then, and `report` writes the check from that approve, moves the issue
+  carries `approved_by`. The job `review` does not run then (no model, no runner: OWL-253), and `report` takes the labels of the owner's wait off (main's `review_steps.py label-off`, before any step that adds one) and writes the check from that approve, moves the issue
   to Approved and turns on auto-merge, as for the reviewer's approve. For a code owner's file or a guarded file too: the owner saw the
   head, so the label is also the owner's merge, and the issue stays in Approved until GitHub merges. Only
   `start`'s output `owner` (main's `verdict.py owner` took the label) lifts the guard in `report`, and in `verdict-rerun` main's `verdict.py labeled` does, on GitHub's issue events; a later real commit gets no check
