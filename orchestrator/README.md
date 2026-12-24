@@ -365,7 +365,7 @@ first and the move last, so a failed write leaves the issue in Todo and the next
 issue's newest one already is not written twice.
 
 **A measurement issue** (OWL-249). A run of an issue with the line `Result: a comment` (agents/planner.md "The issue")
-claims it, writes one comment with the numbers and moves it to Done, or to Decide, with no branch and no pull request
+claims it, writes one comment with the numbers and moves it to Done, or to Decide (or, after an answer in Decide, files the answer's work as a new issue and moves it to Done), with no branch and no pull request
 (agents/implementer-cases.md "A measurement issue"). That is the end of the run, not a failure: the issue left Todo, so
 its start counts as claimed (no second start and no note that no session claimed it), an issue in Done or Decide gets no
 fix session, and its workspace closes as any other (`close_after_hours`). The orchestrator needs no code for it: the test

@@ -38,6 +38,7 @@ implement what it says on the same branch and pull request ("Before you change a
 or the label of the owner's action (`owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`,
 `review-start-needed`) from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
 you now. The next review is round 1 again, and the review workflow also removes both labels at the start of a round.
+A measurement issue (`Result: a comment`) has no branch: follow "A measurement issue", its paragraph "After the answer".
 
 ## An open Decision
 
@@ -256,6 +257,12 @@ you change a file" steps 1 to 4), then do these steps in this order:
    owner" says, and the issue goes to Decide.
 4. When the run cannot reach the data (no key in the session, a command that fails, a window that the server no
    longer keeps), the comment says what it could not reach and why, and the issue goes to Decide.
+
+**After the answer.** A measurement issue that went to Decide (step 3 or 4) and is back in Todo has its answer on the
+issue ("After the owner's decision" says where to read it). Do not measure again, unless the answer says that the
+numbers are wrong or that the data is now in reach. Carry out the answer: work that the answer asks for is a new
+issue, as work found on the way ("While you work"), with its first line `Found in KEY`. Then move the issue to Done
+with one comment that links the new issue, or with none when the answer asks for no work. The run ends as above.
 
 Then end the turn as "When you are done" step 7 says (the speed report of an orchestrator start). The orchestrator
 reads Done or Decide with no branch as the end of the run, not as a failure (orchestrator/README.md "A measurement
