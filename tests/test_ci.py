@@ -1041,7 +1041,8 @@ def test_the_job_review_is_skipped_on_the_owners_label_and_report_still_runs():
     with main's script before its merge step can add one again. `review` runs as before on every other event."""
     jobs = yaml.safe_load(REVIEW.read_text())["jobs"]
     review, report = jobs["review"], jobs["report"]
-    assert holds(review["if"], "needs.start.outputs.check != ''") and holds(review["if"], "github.event.action != 'labeled'")
+    assert " ".join(review["if"].split()) == "needs.start.outputs.check != '' && github.event.action != 'labeled'", \
+        "the only event that skips `review` is the label: opened, ready_for_review and workflow_dispatch run it as before"
     assert "github.event.action == 'labeled'" not in review["if"], "no step of `review` needs the label any more"
     assert all("'labeled'" not in str(s.get("if", "")) for s in review["steps"]), "no step of `review` reads the label"
     assert holds(report["if"], "always() && needs.start.result == 'success' && needs.start.outputs.check != ''")
@@ -1557,8 +1558,8 @@ def test_a_review_with_no_verdict_says_whether_it_ended_failed_or_did_not_run(tm
 
 
 # The owner's Approved on GitHub is the label `owner-approved` (the owner's call, 2026-10-30). The start job posts an
-# approve for the owner on the labeled head, the review job only reads the gates, and the report job writes the check and
-# moves the issue as for the reviewer's approve.
+# approve for the owner on the labeled head, the review job does not run (OWL-253), and the report job takes the labels of the
+# owner's wait off, writes the check and moves the issue as for the reviewer's approve.
 OWNER_STEP = "owner"  # the step's id: the owner's Approved, from the owner only
 OPEN_STEP = "open"  # the head to review, and the check verdict in progress on it
 LABELED = "a" * 40
@@ -1625,8 +1626,8 @@ def test_the_owners_approve_is_posted_on_the_labeled_head_before_the_check(tmp_p
 
 
 def test_the_owners_approve_runs_no_model():
-    """The owner approved: the review job runs no model and counts no round, and it reads no gates (OWL-30): `report` writes the
-    check from the owner's approve, and the gates are required checks of their own."""
+    """The owner approved: the job `review` does not run (OWL-253, OWL-30 before it): no model, no round, no gates read. `report`
+    writes the check from the owner's approve, and the gates are required checks of their own."""
     assert holds(yaml.safe_load(REVIEW.read_text())["jobs"]["review"]["if"], "github.event.action != 'labeled'"), \
         "the whole job is skipped on the label (OWL-253): test_the_job_review_is_skipped_on_the_owners_label_and_report_still_runs"
     assert holds(the_step("review", "review")["if"], "steps.facts.outputs.round <= 3")
