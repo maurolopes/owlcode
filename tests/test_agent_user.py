@@ -570,7 +570,7 @@ def test_a_typed_key_of_the_wrong_shape_is_not_stored():
 
     have = {("security", "find-generic-password", "-a", "acme-agent", "-s", f"acme-agent-agent.{name}", "-w"): (0, "x\n")
             for name in ("app-client-id", "app-key", "claude-token", "lithosai-key", "measure-key", "ollama-key",
-                         "server-read-key")}
+                         "server-read-key", "server-read-host")}
     missing = {**have, ("security", "find-generic-password", "-a", "acme-agent", "-s", "acme-agent-agent.linear-key"): (44, "")}
     sh = FakeSh(missing)
     with pytest.raises(agent.Refused, match="linear-key"):
@@ -580,7 +580,7 @@ def test_a_typed_key_of_the_wrong_shape_is_not_stored():
     agent.ask_keys(sh, Typed("lin_api_" + "a" * 40), replace=False)
     assert [s for s in sh.stdins if s][-1].endswith(f"acme-agent-agent.linear-key -w lin_api_{'a' * 40} {agent.keychain_file()}\n")
     no_pem = keychain({"app-client-id": "x", "claude-token": "x", "linear-key": "lin_api_x", "lithosai-key": "x",
-                       "measure-key": "x", "ollama-key": "x", "server-read-key": "x"})
+                       "measure-key": "x", "ollama-key": "x", "server-read-key": "x", "server-read-host": "x"})
     with pytest.raises(agent.Refused, match="PEM"):
         agent.ask_keys(FakeSh(no_pem), Typed("x" * 400), replace=False)
 
@@ -595,7 +595,7 @@ def test_a_linear_key_that_linear_refuses_is_not_stored_and_a_good_one_shows_its
         secret = pem = plain
 
     have = keychain({"app-client-id": "x", "app-key": "x", "claude-token": "x", "lithosai-key": "x", "measure-key": "x",
-                     "ollama-key": "x", "server-read-key": "x"})
+                     "ollama-key": "x", "server-read-key": "x", "server-read-host": "x"})
     missing = {**have, ("security", "find-generic-password", "-a", "acme-agent", "-s", "acme-agent-agent.linear-key"): (44, "")}
     for reply, said in (({"errors": [{"message": "Invalid scope: `read` required"}]}, "Invalid scope: `read` required"),
                         ({"errors": [{"message": "Authentication required,\n not authenticated"}]}, "Authentication required, not authenticated"),
@@ -648,7 +648,7 @@ def test_the_measuring_key_is_optional_and_stored_only_in_its_shape():
         secret = pem = plain
 
     others = keychain({"app-client-id": "x", "app-key": "x", "claude-token": "x", "linear-key": "lin_api_x",
-                       "lithosai-key": "x", "ollama-key": "x", "server-read-key": "x"})
+                       "lithosai-key": "x", "ollama-key": "x", "server-read-key": "x", "server-read-host": "x"})
     missing = {**others, ("security", "find-generic-password", "-a", "acme-agent", "-s", "acme-agent-agent.measure-key"): (44, "")}
     sh = FakeSh(missing)
     agent.ask_keys(sh, Typed(""), replace=False)
@@ -677,7 +677,7 @@ def test_the_server_read_key_is_optional_and_stored_only_in_the_keychain_s_chara
         secret = pem = plain
 
     others = keychain({"app-client-id": "x", "app-key": "x", "claude-token": "x", "linear-key": "lin_api_x",
-                       "lithosai-key": "x", "measure-key": "x", "ollama-key": "x"})
+                       "lithosai-key": "x", "measure-key": "x", "ollama-key": "x", "server-read-host": "x"})
     missing = {**others, ("security", "find-generic-password", "-a", "acme-agent", "-s", "acme-agent-agent.server-read-key"): (44, "")}
     sh = FakeSh(missing)
     agent.ask_keys(sh, Typed(""), replace=False)
@@ -692,6 +692,39 @@ def test_the_server_read_key_is_optional_and_stored_only_in_the_keychain_s_chara
     assert [x for x in sh.stdins if x][-1] == f"add-generic-password -U -a acme-agent -s acme-agent-agent.server-read-key -w rk_live.{'0f' * 16} {agent.keychain_file()}\n"
 
 
+def test_the_server_read_host_is_optional_and_a_host_name_with_an_optional_port():
+    """OWL-252: Enter skips the host of the read-only server command; a typed one is a name or address, optionally with a
+    port, and shows as typed (no secret)."""
+
+    class Typed(agent.Ask):
+        def __init__(self, value):
+            self.value = value
+
+        def plain(self, prompt):
+            assert "Enter skips" in prompt and "read-only command connects to" in prompt, "only this key is asked"
+            return self.value
+
+        def secret(self, prompt):
+            raise AssertionError("a host is no secret: the prompt shows it")
+
+        pem = secret
+
+    others = keychain({"app-client-id": "x", "app-key": "x", "claude-token": "x", "linear-key": "lin_api_x",
+                       "lithosai-key": "x", "measure-key": "x", "ollama-key": "x", "server-read-key": "x"})
+    missing = {**others, ("security", "find-generic-password", "-a", "acme-agent", "-s", "acme-agent-agent.server-read-host"): (44, "")}
+    sh = FakeSh(missing)
+    agent.ask_keys(sh, Typed(""), replace=False)
+    assert ["security", "-i"] not in sh.calls, "an empty answer stores nothing"
+    for bad in ("a host with spaces", "host;rm", "h" * 254):
+        sh = FakeSh(missing)
+        with pytest.raises(agent.Refused, match="does not look like the server-read-host"):
+            agent.ask_keys(sh, Typed(bad), replace=False)
+        assert ["security", "-i"] not in sh.calls
+    sh = FakeSh(missing)
+    agent.ask_keys(sh, Typed("db.acme.example:2222"), replace=False)
+    assert [x for x in sh.stdins if x][-1] == f"add-generic-password -U -a acme-agent -s acme-agent-agent.server-read-host -w db.acme.example:2222 {agent.keychain_file()}\n"
+
+
 def test_a_pasted_pem_is_stored_as_the_base64_of_the_file(app_key):
     """The value app_token signs with is the base64 of the PEM file's own bytes."""
 
@@ -700,7 +733,7 @@ def test_a_pasted_pem_is_stored_as_the_base64_of_the_file(app_key):
             return app_key.decode()
 
     sh = FakeSh(keychain({"app-client-id": "x", "claude-token": "x", "linear-key": "lin_api_x", "lithosai-key": "x",
-                          "measure-key": "x", "ollama-key": "x", "server-read-key": "x"}))
+                          "measure-key": "x", "ollama-key": "x", "server-read-key": "x", "server-read-host": "x"}))
     agent.ask_keys(sh, Pasted(), replace=False)
     stored = [stdin for stdin in sh.stdins if stdin and "acme-agent-agent.app-key" in stdin]
     assert stored == [f"add-generic-password -U -a acme-agent -s acme-agent-agent.app-key -w {base64.b64encode(app_key).decode()} {agent.keychain_file()}\n"]
@@ -1030,6 +1063,22 @@ def test_a_session_gets_the_server_read_key_only_when_stored(tmp_path):
     assert "SERVER_READ_KEY" not in env, "no stored key, no variable, and never the caller's"
     env = agent.run_env(FakeSh(keychain({**keys, "server-read-key": "rk-stored-0123456789"})), tmp_path, caller)
     assert "SERVER_READ_KEY" not in env, "the orchestrator's poll holds the least key"
+
+
+def test_a_session_gets_the_server_read_host_only_when_stored_and_each_variable_alone(tmp_path):
+    """OWL-252: SERVER_READ_HOST comes from the Keychain item server-read-host when it is there, and no variable when it
+    is not; the key and the host are independent; a caller's own host never passes through; `run` never gets it."""
+    keys = {"claude-token": "sk-ant-oat-x", "linear-key": "lin_api_y"}
+    caller = {"PATH": "/usr/bin", "SERVER_READ_HOST": "inherited.example"}
+    gone = lambda name: {("security", "find-generic-password", "-a", "acme-agent", "-s", f"acme-agent-agent.{name}"): (44, "")}  # noqa: E731
+    both = agent.session_env(FakeSh(keychain({**keys, "server-read-key": "rk-0123456789abcdef", "server-read-host": "db.acme.example"})), tmp_path, caller)
+    assert both["SERVER_READ_HOST"] == "db.acme.example" and both["SERVER_READ_KEY"] == "rk-0123456789abcdef"
+    host_only = agent.session_env(FakeSh({**keychain({**keys, "server-read-host": "db.acme.example"}), **gone("server-read-key")}), tmp_path, caller)
+    assert host_only["SERVER_READ_HOST"] == "db.acme.example" and "SERVER_READ_KEY" not in host_only, "a host with no key"
+    key_only = agent.session_env(FakeSh({**keychain({**keys, "server-read-key": "rk-0123456789abcdef"}), **gone("server-read-host")}), tmp_path, caller)
+    assert key_only["SERVER_READ_KEY"] == "rk-0123456789abcdef" and "SERVER_READ_HOST" not in key_only, "a key with no host, never the caller's host"
+    env = agent.run_env(FakeSh(keychain({**keys, "server-read-host": "db.acme.example"})), tmp_path, caller)
+    assert "SERVER_READ_HOST" not in env, "the orchestrator's poll holds the least"
 
 
 def test_a_session_gets_linear_api_key_only_and_never_one_the_caller_had(tmp_path):
