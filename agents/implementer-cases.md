@@ -257,6 +257,12 @@ you change a file" steps 1 to 4), then do these steps in this order:
 4. When the run cannot reach the data (no key in the session, a command that fails, a window that the server no
    longer keeps), the comment says what it could not reach and why, and the issue goes to Decide.
 
+**After the answer.** A measurement issue that went to Decide (step 3 or 4) and is back in Todo has its answer on the
+issue ("After the owner's decision" says where to read it). Do not measure again, unless the answer says that the
+numbers are wrong or that the data is now in reach. Carry out the answer: work that the answer asks for is a new
+issue, as work found on the way ("While you work"), with its first line `Found in KEY`. Then move the issue to Done
+with one comment that links the new issue, or with none when the answer asks for no work. The run ends as above.
+
 Then end the turn as "When you are done" step 7 says (the speed report of an orchestrator start). The orchestrator
 reads Done or Decide with no branch as the end of the run, not as a failure (orchestrator/README.md "A measurement
 issue"). An issue without the line `Result: a comment` never goes to Done this way: for every other issue, Done means
