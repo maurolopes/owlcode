@@ -137,8 +137,8 @@ def test_the_review_runs_on_the_ready_mark_with_the_reviewer_app_and_never_on_a_
 
 
 REVIEW_TOKEN = "${{ steps.token.outputs.token }}"
-ROUND_OR_LABELED = "github.event.action == 'labeled' || steps.facts.outputs.round <= 3"
-NOT_LABELED = "github.event.action != 'labeled' && steps.facts.outputs.round <= 3"
+ROUND_OR_LABELED = "steps.facts.outputs.round <= 3"  # `review` never runs on the label (OWL-253)
+NOT_LABELED = ROUND_OR_LABELED
 BUN_KEY = "bun-install-claude-code-action-1d6de8cb0c237e7c15e9e1bdf973826ebae490cc"
 BINARIES_KEY = "review-binaries-claude-code-action-1d6de8cb0c237e7c15e9e1bdf973826ebae490cc"
 # The steps of the job `review` that call main's script, in the order of the job: (command, step id, `if`, `continue-on-error`,
@@ -150,7 +150,7 @@ REVIEW_STEPS_WIRING = [
                                     "ROUND_INPUT": "${{ inputs.round }}", "OWNER": "${{ github.repository_owner }}"}),
     ("label-off", None, ROUND_OR_LABELED, True, {"GH_TOKEN": REVIEW_TOKEN}),
     ("manual", None, "github.event_name == 'workflow_dispatch' && inputs.round == '1'", True, {"GH_TOKEN": REVIEW_TOKEN}),
-    ("past-third", None, "github.event.action != 'labeled' && steps.facts.outputs.round > 3", None,
+    ("past-third", None, "steps.facts.outputs.round > 3", None,
      {"GH_TOKEN": REVIEW_TOKEN, "ROUND": "${{ steps.facts.outputs.round }}", "KEY": "${{ steps.facts.outputs.key }}",
       "LINEAR_API_KEY": "${{ secrets.LINEAR_API_KEY }}"}),
     ("gates", "gates", ROUND_OR_LABELED, None, {"GH_TOKEN": REVIEW_TOKEN}),
@@ -1028,18 +1028,39 @@ def test_a_round_removes_the_label_escalated_first():
     owner, so the label goes before the review. A failure only warns: the review goes on."""
     steps = yaml.safe_load(REVIEW.read_text())["jobs"]["review"]["steps"]
     step = the_step("review", LABEL_OFF)
-    assert holds(step["if"], "github.event.action == 'labeled' || steps.facts.outputs.round <= 3") and step["continue-on-error"] is True
+    assert holds(step["if"], "steps.facts.outputs.round <= 3") and step["continue-on-error"] is True
     assert holds(step["env"]["GH_TOKEN"], "steps.token.outputs.token"), "the reviewer app's token: pull requests write"
     order = [steps.index(the_step("review", does)) for does in ("facts", LABEL_OFF, "review")]
     assert order == sorted(order), "the label goes after the facts, before the model"
     assert step["run"].strip() == f"{CALL} label-off", "what it does with each state of the label: test_review_steps.py"
 
 
+def test_the_job_review_is_skipped_on_the_owners_label_and_report_still_runs():
+    """OWL-253: no model runs on the owner's Approved, so the job `review` (a runner, a checkout, the facts) does not run on
+    `labeled`. `report` runs then, after `start` passed and made the check, and it takes the labels of the owner's wait off
+    with main's script before its merge step can add one again. `review` runs as before on every other event."""
+    jobs = yaml.safe_load(REVIEW.read_text())["jobs"]
+    review, report = jobs["review"], jobs["report"]
+    assert holds(review["if"], "needs.start.outputs.check != ''") and holds(review["if"], "github.event.action != 'labeled'")
+    assert "github.event.action == 'labeled'" not in review["if"], "no step of `review` needs the label any more"
+    assert all("'labeled'" not in str(s.get("if", "")) for s in review["steps"]), "no step of `review` reads the label"
+    assert holds(report["if"], "always() && needs.start.result == 'success' && needs.start.outputs.check != ''")
+    assert "labeled" not in report["if"], "report runs on every event that start made a check for"
+    assert "review" in report["needs"] and "start" in report["needs"], "report still takes the model's outcome (empty when skipped)"
+    step = the_step("report", LABEL_OFF)
+    steps = report["steps"]
+    assert holds(step["if"], "github.event.action == 'labeled'") and step["continue-on-error"] is True
+    assert holds(step["env"]["GH_TOKEN"], "steps.token.outputs.token"), "the reviewer app's token: pull requests write"
+    assert step["run"].strip() == "python3 -I .github/review_steps.py label-off", "main's copy: the job checks out main"
+    assert steps.index(step) < steps.index(the_step("report", "check")) < steps.index(the_step("report", REPORT_MERGE)), \
+        "the labels go before the steps that can add one (`merge-needed`, `rerun-needed`, `owner-approval-needed`)"
+
+
 def test_a_fourth_ready_signal_adds_the_label_escalated():
     """A round past the third (three rounds at most) gets a comment and no review: the issue waits on the owner in Merge. A failed label call only
     warns, and the comment still goes."""
     step = the_step("review", PAST_THIRD)
-    assert holds(step["if"], "github.event.action != 'labeled' && steps.facts.outputs.round > 3"), "the owner's Approved is no round"
+    assert holds(step["if"], "steps.facts.outputs.round > 3"), "the owner's Approved is no round: `review` skips it"
     assert step["run"].strip() == f"{CALL} past-third", "the label, the comment and the move to Merge: test_review_steps.py"
     # The issue goes to Merge too, so the label and the state agree; the step reads the issue's key, the Linear key
     # and the round from the facts and the secrets
@@ -1606,8 +1627,10 @@ def test_the_owners_approve_is_posted_on_the_labeled_head_before_the_check(tmp_p
 def test_the_owners_approve_runs_no_model():
     """The owner approved: the review job runs no model and counts no round, and it reads no gates (OWL-30): `report` writes the
     check from the owner's approve, and the gates are required checks of their own."""
-    assert holds(the_step("review", "review")["if"], "github.event.action != 'labeled' && steps.facts.outputs.round <= 3")
-    assert holds(the_step("review", "gates")["if"], "github.event.action == 'labeled' || steps.facts.outputs.round <= 3")
+    assert holds(yaml.safe_load(REVIEW.read_text())["jobs"]["review"]["if"], "github.event.action != 'labeled'"), \
+        "the whole job is skipped on the label (OWL-253): test_the_job_review_is_skipped_on_the_owners_label_and_report_still_runs"
+    assert holds(the_step("review", "review")["if"], "steps.facts.outputs.round <= 3")
+    assert holds(the_step("review", "gates")["if"], "steps.facts.outputs.round <= 3")
     flow = yaml.safe_load(REVIEW.read_text())
     group = flow["concurrency"]["group"]
     assert holds(group, "github.event.label.name != 'owner-approved') && format('label-{0}', github.run_id)"), \
