@@ -381,7 +381,7 @@ LABELS = "issues/7/labels?per_page=100"
      ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo", "decide"], False),
 ])
 def test_a_round_removes_the_labels_of_the_owners_states(tmp_path: Path, case: str, rules: list, removed: list, warns: bool):
-    """A round no longer waits on the owner: the labels of Owner action (the five) and of Decide go,
+    """A round no longer waits on the owner: the labels of Owner action (the six) and of Decide go,
     and `owner-approved` stays (DECISIONS.md "Two states wait on the owner")."""
     ran = both(tmp_path / case, "labels/merge-needed", "label-off", rules)
     deleted = [c.rsplit("/", 1)[1] for c in ran.calls if c.startswith("api -X DELETE repos/owner/repo/issues/7/labels/")]

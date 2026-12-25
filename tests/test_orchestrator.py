@@ -5292,7 +5292,7 @@ def test_a_stale_pull_request_goes_back_to_a_normal_state() -> None:
 
 
 def test_the_state_owner_action_and_each_of_the_six_labels_wait_on_the_owner() -> None:
-    """OWL-238, OWL-240: the orchestrator reads Owner action and the five labels, and no longer the old state Merge or the old label `merge`."""
+    """OWL-238, OWL-240: the orchestrator reads Owner action and the six labels, and no longer the old state Merge or the old label `merge`."""
     assert orch.waits_on_owner(issue(state="Owner action"), CFG)
     assert not orch.waits_on_owner(issue(state="Merge"), CFG)
     assert status(open_pr(labels=("merge",)), "Approved")[0] != "waits on the owner", "the old label is no wait any more"

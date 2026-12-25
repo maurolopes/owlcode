@@ -122,7 +122,7 @@ def test_a_needs_decision_and_an_unfinished_escalated_pull_request_are_left_out(
 
 @pytest.mark.parametrize("label", ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo"])
 def test_each_label_of_an_action_of_the_owner_is_a_wait_for_the_owner_like_merge(label):
-    """OWL-238 part 1: the five labels that replace `merge` hold a pull request in the owner's queue: a conflict on it goes back
+    """OWL-238 part 1: the six labels that replace `merge` hold a pull request in the owner's queue: a conflict on it goes back
     to its session, and a ready pull request with one of them and no verdict is no lost one."""
     waiting = pull(3, auto=None, labels=("workflow", label))
     assert update.escalated(waiting) and update.escalated(pull(3, auto=None, labels=("merge-needed",)))
