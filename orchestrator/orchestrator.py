@@ -1850,8 +1850,8 @@ def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Conf
     Owner action or Decide, the pull request carries one of the labels of `owner_action_labels`, the escalation's label or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
     than its last commit. The reason comes from the newest comment or review that `OWNER_REASONS` knows and that is newer
     than the pull request's last commit: each of them comes after the head it is about, and a fix always pushes a commit,
-    so an older one is from a wait that ended. With none: an issue with no pull request holds a question, and else the
-    owner reads both.
+    so an older one is from a wait that ended. With none: the first label of `LABEL_REASONS` that the pull request carries gives
+    the reason; with no such label, an issue with no pull request holds a question, and else the owner reads both.
 
     A `WORKFLOW_MERGE` comment does not hold a pull request whose branch conflicts with main after its last commit: that
     conflict sends the pull request back to its session, whatever the comment says. The issue's own state and the
