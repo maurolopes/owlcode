@@ -484,6 +484,16 @@ def test_an_approve_of_an_owners_file_gets_a_failed_check_until_the_owners_label
     assert body["conclusion"] == "failure" and ADD_LABEL in calls, "the label stood for an older head"
 
 
+def test_an_approve_that_waits_for_the_owner_warns_when_the_step_has_no_linear_key(tmp_path):
+    """OWL-256: a pull request with an issue key but no LINEAR_API_KEY gets a warning that names the issue, not the line
+    for a pull request with no issue."""
+    run, calls, _body, _out = held_check(tmp_path / "nokey", OWNER_FILE, more={"LINEAR_API_KEY": ""})
+    assert run.returncode == 0 and ADD_LABEL in calls and not any(c.startswith("linear ") and "Owner action" in c for c in calls)
+    assert ("::warning::the pull request waits for the owner, and ABC-9 did not move to Owner action: "
+            "no LINEAR_API_KEY in this step") in run.stdout
+    assert "has no Linear issue" not in run.stdout
+
+
 def test_an_approve_of_a_guarded_file_passes_only_with_its_guard_check(tmp_path):
     """A guarded file whose guard check passed keeps today's behaviour: the check passes and nothing escalates. One whose guard
     check did not pass waits for the label like a code owner's file, with the reviewer's reason in the check."""

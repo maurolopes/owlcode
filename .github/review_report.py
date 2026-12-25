@@ -535,10 +535,12 @@ def owners_merge(owned: list[str], waits: str = "") -> int:
     key = issue_key(view("headRefName"), view("title"))
     if ended(state, key):
         return 0  # closed while the review ran: it moves no issue
-    if key and env("LINEAR_API_KEY"):
-        linear_move(key, OWNER_ACTION, wait_text(env("PR"), owned, waits), "owner.md")
-    else:
+    if not key:
         say("::notice::the pull request waits for the owner's merge and has no Linear issue: the owner merges it on GitHub")
+    elif not env("LINEAR_API_KEY"):
+        say(f"::warning::the pull request waits for the owner, and {key} did not move to Owner action: no LINEAR_API_KEY in this step")
+    else:
+        linear_move(key, OWNER_ACTION, wait_text(env("PR"), owned, waits), "owner.md")
     return 0
 
 

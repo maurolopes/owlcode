@@ -5299,8 +5299,9 @@ def test_the_state_owner_action_and_each_of_the_six_labels_wait_on_the_owner() -
     assert not orch.waits_on_owner(issue(state="In Review"), CFG)
     assert status(open_pr(), "Owner action") == ("waits on the owner", "not clear: read the issue")
     for label in CFG.owner_action_labels:
-        assert status(open_pr(labels=(label,)), "Approved") == ("waits on the owner", "not clear: read the issue"), label
-        assert status(open_pr(labels=(label, "workflow")), "In Progress") == ("waits on the owner", "not clear: read the issue"), label
+        why = dict(orch.LABEL_REASONS)[label]
+        assert status(open_pr(labels=(label,)), "Approved") == ("waits on the owner", why), label
+        assert status(open_pr(labels=(label, "workflow")), "In Progress") == ("waits on the owner", why), label
     assert status(open_pr(labels=("workflow",)), "Approved")[0] != "waits on the owner", "an Area label is no wait"
 
 
@@ -5317,7 +5318,7 @@ def test_the_escalation_label_is_the_owners_wait_when_an_installed_config_lists_
 
 def test_what_waits_on_the_owner_and_why() -> None:
     assert status(open_pr(), "Owner action") == ("waits on the owner", "not clear: read the issue")
-    assert status(open_pr(labels=("merge-needed",)), "Approved") == ("waits on the owner", "not clear: read the issue")
+    assert status(open_pr(labels=("merge-needed",)), "Approved") == ("waits on the owner", "merge it on GitHub")
     # Decide waits on the owner as Owner action does (DECISIONS.md "Two states wait on the owner"), by its state or its label
     assert status(open_pr(), "Decide") == ("waits on the owner", "not clear: read the issue")
     assert status(open_pr(labels=("decide",)), "In Progress") == ("waits on the owner", "not clear: read the issue")
@@ -8559,3 +8560,17 @@ def test_a_measurement_run_that_ends_with_no_branch_is_no_failure_and_starts_no_
     assert [label for label, _, _ in host.starts] == ["ABC-249 ·"], "one session, the run's own"
     assert not [body for kind, _, body in writes.done if kind == "comment" and body.startswith(orch.NO_CLAIM)]
     assert not [w for w in writes.done if w[0] == "move"], "the orchestrator moves nothing back"
+
+
+def test_the_reason_of_a_wait_with_no_comment_comes_from_the_label() -> None:
+    """OWL-256: each label of an action of the owner gives the dashboard's reason with no comment; a comment that `OWNER_REASONS` knows comes first."""
+    assert dict(orch.LABEL_REASONS) == {
+        "owner-approval-needed": "owner's approval: add owner-approved", "merge-needed": "merge it on GitHub",
+        "patch-needed": "workflow patch: add apply-workflow-patch", "rerun-needed": "rerun the failed job",
+        "review-start-needed": "no review runs: start it", "move-issue-to-todo": "no session took the fix: move the issue to Todo"}
+    for label, why in orch.LABEL_REASONS:
+        assert status(open_pr(labels=(label,)), "Approved") == ("waits on the owner", why)
+    refused = "The reviewer approved PR #7, but GitHub refused to turn on auto-merge 5 times."
+    assert status(open_pr(labels=("owner-approval-needed",), comments=((refused, ago(2)),)), "Approved") == (
+        "waits on the owner", "auto-merge refused: rerun the job or merge")
+    assert status(open_pr(), "Owner action") == ("waits on the owner", "not clear: read the issue")

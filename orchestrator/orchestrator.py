@@ -1772,6 +1772,16 @@ OWNER_REASONS = (
     (re.compile(r"Round \d+ is not reviewed"), "blocked after the last round"),
     (re.compile("^" + re.escape(ESCALATION)), "no session took the fix"),
 )
+# Why a pull request waits when no comment or review gives a reason (OWL-256): the owner's step, from the label alone. The
+# first label of this list that the pull request carries gives the reason. `OWNER_REASONS` comes first.
+LABEL_REASONS = (
+    ("owner-approval-needed", "owner's approval: add owner-approved"),
+    ("merge-needed", "merge it on GitHub"),
+    ("patch-needed", "workflow patch: add apply-workflow-patch"),
+    ("rerun-needed", "rerun the failed job"),
+    ("review-start-needed", "no review runs: start it"),
+    (ESCALATION_LABEL, "no session took the fix: move the issue to Todo"),
+)
 
 
 @dataclass(frozen=True)
@@ -1859,6 +1869,8 @@ def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Conf
     for t, body in sorted(said, key=lambda s: -s[0]):
         if reason := next((why for pattern, why in OWNER_REASONS if pattern.search(body)), None):
             return reason, t
+    if label_reason := next((why for label, why in LABEL_REASONS if label in labels), None):
+        return label_reason, None
     return ("a question on the issue" if not pr else "not clear: read the issue"), None
 
 
