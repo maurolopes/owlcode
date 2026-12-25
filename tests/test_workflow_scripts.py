@@ -160,3 +160,18 @@ def test_a_script_that_runs_beside_a_secret_or_a_write_token_runs_mains_copy() -
         assert checkout < call and steps[checkout]["with"]["ref"] == "${{ github.event.repository.default_branch }}", (name, job)
 
 
+
+
+# OWL-256: the commands of review_report.py that can move a Linear issue run in a step that holds the key. Without it
+# `owners_merge` skipped the move, and an approve that waited for the owner's label stayed in Approved.
+MOVES_AN_ISSUE = ("check", "owner-approved", "merge")
+
+
+def test_each_step_that_runs_a_command_which_moves_an_issue_has_the_linear_key() -> None:
+    steps = [s for job in yaml.safe_load((WORKFLOWS / "claude-code-review.yml").read_text())["jobs"].values() for s in job.get("steps", [])]
+    found = {c for s in steps for c in MOVES_AN_ISSUE if f"review_report.py {c}" in s.get("run", "")}
+    assert found == set(MOVES_AN_ISSUE), "the test no longer finds a step for each command"
+    for step in steps:
+        for command in MOVES_AN_ISSUE:
+            if f"review_report.py {command}" in step.get("run", ""):
+                assert "LINEAR_API_KEY" in step.get("env", {}), f"step {step.get('name')!r} runs `{command}` with no LINEAR_API_KEY"

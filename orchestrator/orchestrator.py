@@ -1772,6 +1772,16 @@ OWNER_REASONS = (
     (re.compile(r"Round \d+ is not reviewed"), "blocked after the last round"),
     (re.compile("^" + re.escape(ESCALATION)), "no session took the fix"),
 )
+# Why a pull request waits when no comment or review gives a reason (OWL-256): the owner's step, from the label alone. The
+# first label of this list that the pull request carries gives the reason. `OWNER_REASONS` comes first.
+LABEL_REASONS = (
+    ("owner-approval-needed", "owner's approval: add owner-approved"),
+    ("merge-needed", "merge it on GitHub"),
+    ("patch-needed", "workflow patch: add apply-workflow-patch"),
+    ("rerun-needed", "rerun the failed job"),
+    ("review-start-needed", "no review runs: start it"),
+    (ESCALATION_LABEL, "no session took the fix: move the issue to Todo"),
+)
 
 
 @dataclass(frozen=True)
@@ -1840,8 +1850,8 @@ def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Conf
     Owner action or Decide, the pull request carries one of the labels of `owner_action_labels`, the escalation's label or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
     than its last commit. The reason comes from the newest comment or review that `OWNER_REASONS` knows and that is newer
     than the pull request's last commit: each of them comes after the head it is about, and a fix always pushes a commit,
-    so an older one is from a wait that ended. With none: an issue with no pull request holds a question, and else the
-    owner reads both.
+    so an older one is from a wait that ended. With none: the first label of `LABEL_REASONS` that the pull request carries gives
+    the reason; with no such label, an issue with no pull request holds a question, and else the owner reads both.
 
     A `WORKFLOW_MERGE` comment does not hold a pull request whose branch conflicts with main after its last commit: that
     conflict sends the pull request back to its session, whatever the comment says. The issue's own state and the
@@ -1859,6 +1869,8 @@ def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Conf
     for t, body in sorted(said, key=lambda s: -s[0]):
         if reason := next((why for pattern, why in OWNER_REASONS if pattern.search(body)), None):
             return reason, t
+    if label_reason := next((why for label, why in LABEL_REASONS if label in labels), None):
+        return label_reason, None
     return ("a question on the issue" if not pr else "not clear: read the issue"), None
 
 

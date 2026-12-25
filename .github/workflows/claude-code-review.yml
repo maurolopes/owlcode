@@ -443,6 +443,7 @@ jobs:
         if: steps.posted.outputs.second != 'true'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}  # only the app that created a check can update it
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}  # `check` moves the issue of an approve that waits for the owner
           MODEL: ${{ needs.review.outputs.model }}
         run: |
           if [ -f .github/review_report.py ]; then exec python3 -I .github/review_report.py check; fi

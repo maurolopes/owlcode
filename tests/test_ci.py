@@ -1362,7 +1362,10 @@ def test_an_approve_of_the_owners_files_adds_the_label_escalated(tmp_path):
     run, calls = run_step(tmp_path / "merged", "report", name, [owned, ("--json state", "MERGED\n", 0), *view])
     assert run.returncode == 0 and ADD_LABEL not in calls, "a merged pull request waits on nobody"
     run, calls = run_step(tmp_path / "refused", "report", name, [("-X POST", "", 1), owned, *view])
-    assert run.returncode == 0 and "::warning::" in run.stdout and "::notice::" in run.stdout, "the step goes on to its end"
+    assert run.returncode == 0 and "::warning::the label" in run.stdout and "no LINEAR_API_KEY in this step" in run.stdout, "the step goes on to its end"
+    nokey = [("--json state", "OPEN\n", 0), ("--json autoMergeRequest", "false\n", 0), ("--json headRefName", "x\n", 0), ("--json title", "A title\n", 0)]
+    run, calls = run_step(tmp_path / "noissue", "report", name, [owned, *nokey])
+    assert "::notice::the pull request waits for the owner's merge and has no Linear issue" in run.stdout, "no issue key: the notice"
 
 def test_the_owners_label_turns_on_auto_merge_also_for_the_owners_files(tmp_path):
     """Two pull requests waited after the label: the owner's label owner-approved is also the owner's merge, so
@@ -1521,7 +1524,7 @@ def test_the_check_verdict_holds_only_the_review(tmp_path):
     the step `check` reads no gates result: an approve is a success, whatever `GATES` or `CODE` say (an old environment
     that still sets them changes nothing), and the job `report` has no step that sends a head back."""
     step = the_step("report", "check")
-    assert set(step["env"]) == {"GH_TOKEN", "MODEL"}, "the review's outcome only: no gates result, no code flag"
+    assert set(step["env"]) == {"GH_TOKEN", "LINEAR_API_KEY", "MODEL"}, "the review's outcome and the key that moves the issue: no gates result, no code flag"
     assert set(yaml.safe_load(REVIEW.read_text())["jobs"]["review"]["outputs"]) == {"model"}
     report = yaml.safe_load(REVIEW.read_text())["jobs"]["report"]
     assert not any("sent-back" in s.get("run", "") or s.get("id") == "updater" for s in report["steps"]), \
