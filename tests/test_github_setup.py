@@ -235,6 +235,7 @@ def test_a_label_merge_that_the_repository_still_has_is_listed_for_the_owner_to_
 def test_the_list_of_labels_holds_each_label_of_the_loop_once_within_githubs_limit() -> None:
     names = [n for n, _, _ in setup.LABELS]
     assert len(set(names)) == len(names) and names[:5] == ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"]
+    assert names[5] == "move-issue-to-todo" and dict((n, t) for n, _, t in setup.LABELS)["move-issue-to-todo"] == "No session took the fix. Move the issue to Todo: the orchestrator starts a new session", "OWL-246"
     assert {"decide", "owner-approved", "apply-workflow-patch", "recheck"} <= set(names) and "merge" not in names
     assert all(len(t) <= setup.LABEL_TEXT_MAX and re.fullmatch(r"[0-9a-f]{6}", c) for _, c, t in [*setup.LABELS, *setup.area_labels({})])
     assert [n for n, _, _ in setup.area_labels({})] == ["backend", "frontend", "workflow", "infra", "orchestrator", "docs", "business"]

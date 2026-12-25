@@ -256,25 +256,26 @@ Todo: `planner.md` "The triage", step 5). The answer is a line that starts with 
 answer, DATE:`, in the section or in a comment; an issue in Todo whose section has no such line goes back to Decide and
 gets no run (orchestrator/README.md "An open choice gets no run"). A larger feature is a Linear project whose description is its specification (`planner.md`).
 
-**Owner action and its five labels (OWL-238, OWL-239, OWL-240; the owner's call, 2026-12-20).** The state Owner action holds an action of the owner
+**Owner action and its six labels (OWL-238, OWL-239, OWL-240, OWL-246; the owner's call, 2026-12-20; the sixth, 2026-12-25).** The state Owner action holds an action of the owner
 on a pull request, and one label for each action says which: `owner-approval-needed` (an approve on a code owner's file, or on a guarded
 file whose guard check did not pass: the owner reads the change, then adds `owner-approved`), `merge-needed` (an approved workflow change:
 the owner merges it on GitHub), `patch-needed` (a workflow patch that the app cannot push: the owner reads it, then adds
 `apply-workflow-patch`), `rerun-needed` (failed gates on an approved head that are not the branch's fault, or an auto-merge that GitHub
 refused: the owner reruns the failed job that the comment names) and `review-start-needed` (no review runs on the pull request, or a ready mark
-failed after a patch: the owner marks the pull request ready, or starts the review by hand). The Linear state stays one state, so the board
+failed after a patch: the owner marks the pull request ready, or starts the review by hand) and `move-issue-to-todo` (no session took a fix: the owner
+moves the issue to Todo, and the orchestrator starts a session; OWL-246). The Linear state stays one state, so the board
 gets no new column; Decide and the label `decide` stay. Each writer moves an issue to Owner action and puts the label of its row on the
 pull request: `review_report.py` and `verdict_rerun.py` write `owner-approval-needed`, `merge-needed` and `rerun-needed`;
 `apply_workflow_patch.py` writes `review-start-needed` (and takes `patch-needed` off) when the patch is on the branch and the owner must start the review;
 the implementer writes `patch-needed`, `review-start-needed` and `rerun-needed` with its move (`implementer.md` "Asking the owner", the
-cases); the orchestrator writes `review-start-needed` and the state Owner action for a fix that no session took, and its halt notice is
+cases); the orchestrator writes `move-issue-to-todo` and the state Owner action for a fix that no session took, and its halt notice is
 filed in Owner action. The review watchdog, `gates_failed.py`, `branch_update.py` and `review_steps.py` write none of them: they
 read the labels, and a round or a conflict takes each of them off. `linear.py setup` makes the state, `owlcode github-setup` makes the labels
 (one list in `.workflow/github_setup.py`; it never deletes a label), and `owlcode install` puts `[linear] owner_action` and
 `[github] owner_action_labels` in the orchestrator's config. The old state and label of this action, and the steps of the change: DECISIONS.md "Two states wait
 on the owner".
 
-On GitHub, one of the five labels marks each open pull request whose issue is in Owner action (the label of its action), and the label `decide` each
+On GitHub, one of the six labels marks each open pull request whose issue is in Owner action (the label of its action), and the label `decide` each
 one whose issue is in Decide. The owner's filters for the pull requests that wait on them
 are `is:pr is:open label:decide` and, for example, `is:pr is:open label:owner-approval-needed`; the skill `queue` (`/queue`) reads the same pull
 requests and the issues in Decide and Owner action, and prints each one's reason and its one action. A review request
@@ -979,7 +980,7 @@ and the host does not list), and writes the run line `Run: MODEL, effort EFFORT;
 pytest workers N (fix round of PR #N)` on the issue (the review's model and the cell's profile as below): that comment
 is the record of the start, so a restart of the service starts no second one. A dry run prints `would start a fix session for
 KEY`. When that session did not claim the fix (the draft mark) within a second `claim_wait_seconds`, or the same pull request
-waits for a fix again after it, the orchestrator adds the label `review-start-needed` to the pull request (the five labels have no row for a fix that no session took; this one is the nearest: the owner's step starts a session), writes one comment (it says that one
+waits for a fix again after it, the orchestrator adds the label `move-issue-to-todo` to the pull request (its own action: the owner's move of the issue to Todo starts a session), writes one comment (it says that one
 session was started), and moves the issue to Owner action. A wait with no session started for it (a pull request that waits again after an earlier start has such a wait) never escalates while a session of
 the key is busy, or while a free slot is all that a new session lacks (the owner's call, 2026-12-06: the owner's move to
 Todo needs the same slot, and a session that works may still take the fix): the plan shows it as `fix waits: its session is

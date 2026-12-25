@@ -48,9 +48,9 @@ What it does, each step safe to run again:
    event, and makes the policy "allow pull_request_target" (rule `restrict_action_events`), or sets the files of the
    policy that already allows the event. A private repository, or no such workflow: it prints why it does nothing.
 
-7. The loop's labels (OWL-238), from the one list `LABELS` of this file: each label's name, color and description. The five labels
+7. The loop's labels (OWL-238), from the one list `LABELS` of this file: each label's name, color and description. The six labels
    of an action of the owner (`owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`,
-   `review-start-needed`), `decide`, `owner-approved`, `apply-workflow-patch`, `recheck`, and one label
+   `review-start-needed`, `move-issue-to-todo`), `decide`, `owner-approved`, `apply-workflow-patch`, `recheck`, and one label
    for each Area (the default areas, or the JSON object of the file that LINEAR_AREAS_FILE names, as `.github/linear.py` reads it). The
    script reads the repository's labels first, makes each one that is missing, and sets the color and the description of one that
    differs. It never deletes a label, and it leaves a label that is not in the list as it is. A label of RETIRED_LABELS (`merge`,
@@ -89,6 +89,7 @@ LABELS: tuple[tuple[str, str, str], ...] = (
     ("patch-needed", "eb5757", "The owner reads the workflow patch, then adds apply-workflow-patch"),
     ("rerun-needed", "eb5757", "The owner reruns the failed job that the comment names"),
     ("review-start-needed", "eb5757", "The owner marks the pull request ready, or starts the review by hand"),
+    ("move-issue-to-todo", "eb5757", "No session took the fix. Move the issue to Todo: the orchestrator starts a new session"),
     ("decide", "f2994a", "The pull request waits for the owner's choice (the issue is in Decide)"),
     ("owner-approved", "4cb782", "The owner accepts this pull request: the check verdict passes for its head"),
     ("apply-workflow-patch", "bb87fc", "The owner has read the patch: its workflow pushes it to the branch"),

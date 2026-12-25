@@ -120,9 +120,9 @@ def test_a_needs_decision_and_an_unfinished_escalated_pull_request_are_left_out(
         assert update.choose(reply(left)) == ""
 
 
-@pytest.mark.parametrize("label", ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"])
+@pytest.mark.parametrize("label", ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo"])
 def test_each_label_of_an_action_of_the_owner_is_a_wait_for_the_owner_like_merge(label):
-    """OWL-238 part 1: the five labels that replace `merge` hold a pull request in the owner's queue: a conflict on it goes back
+    """OWL-238 part 1: the six labels that replace `merge` hold a pull request in the owner's queue: a conflict on it goes back
     to its session, and a ready pull request with one of them and no verdict is no lost one."""
     waiting = pull(3, auto=None, labels=("workflow", label))
     assert update.escalated(waiting) and update.escalated(pull(3, auto=None, labels=("merge-needed",)))
@@ -332,7 +332,7 @@ def test_a_conflict_takes_off_the_label_of_the_action_that_the_pull_request_has(
     run, calls = run_update(tmp_path / "failed", [conflict, *view, ("issues/3/labels?per_page=100", "", 1), ("issues/3/comments", "", 0)],
                             pulls, more={"LINEAR_API_KEY": "key"}, files=files)
     assert run.returncode == 0, run.stdout + run.stderr
-    for label in ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"):
+    for label in ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo"):
         assert f"api -X DELETE repos/owner/repo/issues/3/labels/{label}" in calls, label
 
 

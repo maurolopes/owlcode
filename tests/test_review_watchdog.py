@@ -1460,7 +1460,7 @@ def test_a_no_verdict_check_of_a_skipped_model_step_is_no_try():
 
 # OWL-238 part 1: the five labels of an action of the owner wait on the owner like `merge`
 
-ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
+ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo")
 
 
 def test_each_label_of_an_action_of_the_owner_waits_on_the_owner_as_merge_does():

@@ -175,7 +175,7 @@ say so and ask the owner first.
   OWL-127 brings the section "Decision" for a new issue, in place of the `Question:` issue (agents/planner.md "The
   issue", State). OWL-128 (2026-12-20) renamed Escalated to Merge and the label `escalated` to `merge`. OWL-238 (2026-12-20, the owner's call from OWL-234, which was canceled as too large) replaced
   Merge by the state Owner action and the label `merge` by one label for each action of the owner (`owner-approval-needed`,
-  `merge-needed`, `patch-needed`, `rerun-needed`, `review-start-needed`): a pull request with red gates once waited with `merge` and told the owner
+  `merge-needed`, `patch-needed`, `rerun-needed`, `review-start-needed`; a sixth, `move-issue-to-todo`, for a fix that no session took: the owner's call, 2026-12-25, OWL-246): a pull request with red gates once waited with `merge` and told the owner
   to merge what no review had read. The change shipped in three parts with no rename, so that no pull request had to merge at a
   set moment and each part could revert alone: OWL-238 added the names and read them, OWL-239 (2026-12-20) wrote them in every writer,
   and OWL-240 removed the old state Merge, the old label `merge` and the config keys `[linear] merge` and `[github] merge_label` from the code and the documents

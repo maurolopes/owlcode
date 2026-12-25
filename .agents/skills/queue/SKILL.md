@@ -20,8 +20,8 @@ Read steps 1 to 5 for each team of AGENTS.md "The teams": TEAM is the team, and 
 command gets `-R REPO`). A team whose key is missing (`linear.py: no VARIABLE in the environment`, which `linear:read` prints too) is one line in the report, and the other teams still show (agents/README.md "The teams").
 
 1. The open pull requests with the label `decide` or one of
-   the five labels of an action: `owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`,
-   `review-start-needed`: `gh pr list -R REPO --state open --label decide --limit 500 --json number,title,headRefName,url`,
+   the six labels of an action: `owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`,
+   `review-start-needed`, `move-issue-to-todo`: `gh pr list -R REPO --state open --label decide --limit 500 --json number,title,headRefName,url`,
    and the same with each other label (`gh pr list` reads 30 at most without `--limit`). For each one, read its reviews and comments (`gh pr view N -R REPO --json
    reviews,comments,labels,statusCheckRollup`) and the time the label went on (`gh api
    "repos/REPO/issues/N/events?per_page=100" --paginate`: the newest `labeled` event for that label). The
@@ -57,6 +57,8 @@ owner"). The heading of a table is its action:
   an auto-merge that GitHub refused.
 - **Start the review** (the label `review-start-needed`): no review runs on the pull request, or a ready mark failed after a
   patch. The owner marks the pull request ready, or starts the review by hand.
+- **Move the issue to Todo** (the label `move-issue-to-todo`): no session took a fix (the orchestrator's escalation). The owner moves the
+  issue to Todo: the orchestrator then starts a session for the fix.
 - **Owner action** (no label): the rest, each an issue in Owner action whose pull request has none of the labels above.
 
 A table with no row is left out. In each table, one row per pull request or issue, the longest wait first:
@@ -75,7 +77,7 @@ A table with no row is left out. In each table, one row per pull request or issu
 |---|---|---|
 | The issue's comment "The reviewer approved PR #N. It changes files that only the owner merges", and the head's check `verdict` failed with the title "Waits for the owner's label" | An approve on a code owner's file (the files listed in the comment) | Read the change, then add the label `owner-approved` on GitHub: the check passes and auto-merge goes on (or merge it there) |
 | The comment "Ready to merge. It changes a workflow file, which the app cannot merge" on the pull request (step 2) | An approved workflow change | Merge it on GitHub |
-| The issue's comment "This issue waits for a fix" (the orchestrator's escalation: no session took a fix) | A fix that no session took | Move the issue to Todo: the orchestrator then starts a session for it (the label is `review-start-needed`, the nearest of the five) |
+| The issue's comment "This issue waits for a fix" (the orchestrator's escalation: no session took a fix) | A fix that no session took | Move the issue to Todo: the orchestrator then starts a session for it (the label is `move-issue-to-todo`) |
 | The issue's comment "The reviewer approved PR #N. Its guard check did not pass for these files", and the head's check `verdict` failed with the title "Waits for the owner's label" | An approve on a guarded file whose guard check said `yes` or `unsure`, or gave no answer (each file with the reviewer's reason) | Read the change of those files, then add the label `owner-approved` on GitHub: the check passes and auto-merge goes on (or merge it there) |
 | The issue's comment "The gates passed on a rerun at ... changes a file of CODEOWNERS, so it gets no auto-merge", or "The gates passed on a rerun at ... Its guard check did not pass" (the workflow `verdict-rerun`) | An approve on a code owner's file, or on a guarded file whose guard check did not pass, its gates green after a rerun | Add the label `owner-approved` on GitHub, or merge it there |
 | The issue's comment "GitHub refused to turn on auto-merge" | Auto-merge refused 5 times, or once with an answer that a new try cannot fix (its last answer, quoted) | Rerun the failed job of the workflow and run that the comment names (the review workflow or `verdict-rerun`), or merge on GitHub |
