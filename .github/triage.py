@@ -412,6 +412,26 @@ def related_missing(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
     return found
 
 
+def related_without_file(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
+    """A related link between two issues that can run (`ACTIVE`, not `hands-off`, not an older `Question:`) whose texts name
+    no file in common (`paths`: no document). The orchestrator reads a related link as a lock, so such a link holds an issue
+    for nothing, and Linear makes one for each issue key in a text. A pair in which one issue names no path is no case: its
+    text may only be unwritten. One case for each issue, on the lower number of the pair, with the newer issues it is
+    linked to."""
+    near = {str(i["identifier"]): i for i in issues if i.get("state") in ACTIVE and makes_pull_request(i)}
+    named = {key: set(paths(i)) for key, i in near.items()}
+    found: list[Case] = []
+    for key, issue in sorted(near.items(), key=lambda kv: number(kv[1])):
+        side = {str(o.get("key")) for o in issue.get("related") or []}
+        others = sorted((k for k, o in near.items() if number(o) > number(issue)
+                         and (k in side or key in {str(r.get("key")) for r in o.get("related") or []})
+                         and named[key] and named[k] and not named[key] & named[k]), key=lambda k: number(near[k]))
+        if others:
+            found.append(case(issue, f"a related link to {', '.join(others)} with no file in common: name the file in both "
+                                     "texts, or remove the link"))
+    return found
+
+
 def wrong_team(issues: Iterable[Mapping[str, Any]], loop_file: Callable[[str], bool] | None) -> list[Case]:
     """In a product, an issue in Triage or Todo whose text names a file of the loop (`loop_file`: the product's
     `.workflow/loop-files.txt` names it; a document counts, as a brief or a skill): a change there is a pull request in the
@@ -474,6 +494,7 @@ CHECKS: dict[str, str] = {
     "backlog_due": "an issue in Backlog whose `Take it when:` line names a past date or a closed issue",
     "fast_lane_broken": "an issue in Todo with `fast-lane` that fails a rule of the fast lane that data can check",
     "related_missing": "two issues that can run and name a file in common (no document), with no link between them",
+    "related_without_file": "two issues that can run with a related link and no file in common in their texts (no document; an issue that names no file is no case)",
     "wrong_team": "in a product, an issue in Triage or Todo that names a file of the loop (with the team's repository only)",
     "todo_large": "an issue in Todo of size L",
     "decision_unanswered": "an issue in Triage or Todo with a section Decision and no answer to it",
@@ -502,6 +523,7 @@ def report(issues: Sequence[Mapping[str, Any]], pulls: Sequence[Mapping[str, Any
                                    closed, canceled, now.date()),
         "fast_lane_broken": fast_lane_broken(issues),
         "related_missing": related_missing(issues),
+        "related_without_file": related_without_file(issues),
         "wrong_team": wrong_team(issues, loop_file),
         "todo_large": todo_large(issues),
         "decision_unanswered": decision_unanswered(issues),

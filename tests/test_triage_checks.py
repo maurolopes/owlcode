@@ -288,6 +288,23 @@ def test_related_missing_wants_a_link_between_issues_that_name_one_file():
     assert keys(triage.related_missing(decide)) == ["ABC-10"], "one case for the pair"
 
 
+def test_related_without_file_finds_a_link_between_issues_with_no_file_in_common():
+    def named(key: str, state: str, text: str, *related: str, **fields: Any) -> dict[str, Any]:
+        return issue(key, state, description=text, related=[{"key": r, "state": "Todo"} for r in related], **fields)
+
+    issues = [named("ABC-12", "Todo", "Change a/x.py", "ABC-15", "ABC-16", "ABC-17", "ABC-18", "ABC-19", "ABC-20"),
+              named("ABC-15", "Todo", "Change b/y.py"), named("ABC-16", "Todo", "Change a/x.py and b/y.py"),
+              named("ABC-17", "Todo", "Change b/y.py", labels=["workflow", "hands-off"]), named("ABC-18", "Backlog", "b/y.py"),
+              named("ABC-19", "Todo", "only a word and README.md"), named("ABC-20", "Decide", "c/z.py")]
+    found = triage.related_without_file(issues)
+    assert [(c["key"], c["reason"]) for c in found] == [
+        ("ABC-12", "a related link to ABC-15, ABC-20 with no file in common: name the file in both texts, or remove the link")], (
+        "a common file, a hands-off issue, Backlog and an issue with no path give no case")
+    back = [named("ABC-1", "Todo", "a/x.py"), named("ABC-2", "Todo", "b/y.py", "ABC-1")]
+    assert keys(triage.related_without_file(back)) == ["ABC-1"], "a link on the newer issue only counts; the lower number has the case"
+    assert "related_without_file" in triage.CHECKS
+
+
 def test_wrong_team_lists_an_issue_in_triage_or_todo_that_names_a_file_of_the_loop():
     issues = [issue("ABC-1", "Triage", description="Fix `.github/verdict.py`."), issue("ABC-2", "Todo", description="app/a.py"),
               issue("ABC-3", "Backlog", description="Out of scope: .github/verdict.py and agents/planner.md"),
