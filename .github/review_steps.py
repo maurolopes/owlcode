@@ -253,7 +253,7 @@ def facts() -> int:
 
 
 # The labels of the states that wait on the owner (DECISIONS.md "Two states wait on the owner"): a round takes them off.
-OWNER_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "decide")
+OWNER_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo", "decide")
 
 
 def label_off() -> int:
@@ -263,7 +263,7 @@ def label_off() -> int:
     labels = gh("api", repo_api(f"issues/{pr}/labels?per_page=100"), "--jq", ".[].name", check=False)
     if labels.returncode != 0:
         say("::warning::the labels of the pull request could not be read: remove the labels of the owner's wait (merge, decide, "
-            "owner-approval-needed, merge-needed, patch-needed, rerun-needed, review-start-needed) by hand if they are there")
+            "owner-approval-needed, merge-needed, patch-needed, rerun-needed, review-start-needed, move-issue-to-todo) by hand if they are there")
         return 0
     found = text(labels).split("\n")
     for name in [n for n in OWNER_LABELS if n in found]:

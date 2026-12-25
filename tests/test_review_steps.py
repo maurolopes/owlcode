@@ -376,8 +376,9 @@ LABELS = "issues/7/labels?per_page=100"
     ("patch", [(LABELS, "patch-needed\nworkflow\n", 0)], ["patch-needed"], False),
     ("rerun", [(LABELS, "rerun-needed\n", 0)], ["rerun-needed"], False),
     ("review-start", [(LABELS, "review-start-needed\n", 0)], ["review-start-needed"], False),
-    ("all", [(LABELS, "decide\nmerge\nowner-approval-needed\nmerge-needed\npatch-needed\nrerun-needed\nreview-start-needed\nowner-approved\n", 0)],
-     ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "decide"], False),
+    ("move-issue", [(LABELS, "move-issue-to-todo\n", 0)], ["move-issue-to-todo"], False),
+    ("all", [(LABELS, "decide\nmerge\nowner-approval-needed\nmerge-needed\npatch-needed\nrerun-needed\nreview-start-needed\nmove-issue-to-todo\nowner-approved\n", 0)],
+     ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo", "decide"], False),
 ])
 def test_a_round_removes_the_labels_of_the_owners_states(tmp_path: Path, case: str, rules: list, removed: list, warns: bool):
     """A round no longer waits on the owner: the labels of Owner action (the five) and of Decide go,

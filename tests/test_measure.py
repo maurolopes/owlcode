@@ -103,7 +103,7 @@ def test_the_dwell_of_each_label_of_the_owners_wait_is_counted_apart():
     assert rows["dwell of patch-needed"] == "1 h in all" and rows["dwell of rerun-needed"] == "2 h in all"
     assert rows["merge dwell"] == "4 h in all" and "dwell of merge" not in rows and "dwell of review-start-needed" not in rows, \
         "a label that no pull request carried has no row"
-    assert {"owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"} <= set(measure.OWNER_MERGE_LABELS)
+    assert {"owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo"} <= set(measure.OWNER_MERGE_LABELS)
 
 
 def test_the_loop_numbers_on_three_pull_requests():

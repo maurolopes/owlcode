@@ -213,7 +213,7 @@ def test_a_failed_read_or_write_changes_nothing_else_and_the_next_run_tries_agai
     assert "::warning::PR #7: the comment on the gates failed" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("label", ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"])
+@pytest.mark.parametrize("label", ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo"])
 def test_each_label_of_an_action_of_the_owner_goes_off_as_merge_does(monkeypatch, label):
     """OWL-238 part 1: failed gates send a pull request that waited for the owner back to its session: the label it has goes off."""
     tools = Tools(monkeypatch, [graphql(pull(labels=(label, "workflow")))])

@@ -204,9 +204,9 @@ def labelled(pull: dict[str, Any], name: str) -> bool:
     return any(label.get("name") == name for label in ((pull.get("labels") or {}).get("nodes") or []))
 
 
-# The five labels of an action of the owner on a pull request (DECISIONS.md "Two states wait on the owner"). A pull request with
+# The six labels of an action of the owner on a pull request (DECISIONS.md "Two states wait on the owner"). A pull request with
 # one of them waits for the owner.
-ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
+ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo")
 
 
 def escalated(pull: dict[str, Any]) -> bool:

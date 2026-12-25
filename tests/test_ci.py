@@ -828,7 +828,7 @@ ADD_DECIDE = 'api -X POST repos/owner/repo/issues/7/labels -f labels[]=decide'  
 REMOVE_LABEL = "api -X DELETE repos/owner/repo/issues/7/labels/merge-needed"
 # the rerun is the owner's answer: each label of an action of the owner goes off
 REMOVE_LABELS = tuple(f"api -X DELETE repos/owner/repo/issues/7/labels/{name}" for name in (
-    "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"))
+    "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo"))
 
 
 def the_step(job: str, does: str, flow: Path = REVIEW) -> dict:

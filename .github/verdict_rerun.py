@@ -68,7 +68,7 @@ APPROVAL_LABEL = "owner-approval-needed"
 RERUN_LABEL = "rerun-needed"
 MERGE_LABEL = "merge-needed"  # an approved workflow change: the owner merges it on GitHub
 WORKFLOW_WAIT = -1  # what `turn_on_auto_merge` returns when the pull request waits for the owner's merge of a workflow file: no failure
-ACTION_LABELS = (APPROVAL_LABEL, "merge-needed", "patch-needed", RERUN_LABEL, "review-start-needed")
+ACTION_LABELS = (APPROVAL_LABEL, "merge-needed", "patch-needed", RERUN_LABEL, "review-start-needed", "move-issue-to-todo")
 
 
 def run(cmd: list[str], stdin: str | None = None, merge_err: bool = False) -> subprocess.CompletedProcess[str]:

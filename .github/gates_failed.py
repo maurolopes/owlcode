@@ -43,7 +43,7 @@ HERE = Path(__file__).resolve().parent
 FAILED_GATES = "The gates failed on this approved head"  # verdict.py's FAILED_GATES: the review counts its rounds from it
 VERDICT = "verdict"
 # The labels of an action of the owner on a pull request (branch_update.py ACTION_LABELS)
-ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
+ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo")
 # the conclusions of a completed check run that count as a pass (GitHub's required checks pass on these)
 PASSED = {"SUCCESS", "NEUTRAL"}
 QUERY = """query($owner: String!, $name: String!) {

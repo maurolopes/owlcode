@@ -869,7 +869,7 @@ def test_the_session_that_took_no_fix_in_a_second_wait_escalates_and_the_comment
         lines = runner.fix_round([waiting_issue(fix_comment(T0 + 300))], [make()], dry=False)
         assert lines == [f"escalated ABC-7 ({why}: the session started for the fix did not take it in 5 min)"], why
         assert [d[:2] for d in writes.done] == [("label", "7"), ("comment", "ABC-7"), ("move", "ABC-7")], why
-        assert writes.done[0][2] == "review-start-needed" and writes.done[2][2] == "Owner action", "OWL-239: the new names, never `merge` or Merge"
+        assert writes.done[0][2] == "move-issue-to-todo" and writes.done[2][2] == "Owner action", "OWL-239: the new names, never `merge` or Merge"
         assert orch.ESCALATION_LABEL in CFG.owner_action_labels
         assert "started one session for the fix" in writes.done[1][2] and "Move the issue to Todo" in writes.done[1][2] and "/implement" not in writes.done[1][2]
         assert len(host.starts) == 1, "no second start"
@@ -1722,7 +1722,7 @@ def test_config_checks_the_session_host_and_the_numbers(tmp_path: Path) -> None:
     assert CFG.session_host == "herdr" and CFG.claim_grace_seconds == 120 and CFG.claim_wait_seconds == 300
     assert CFG.run_command == 'claude --profile {profile}{review_flag}{workers_flag} --permission-mode {permission} --model {model} --effort {effort} {prompt}' and CFG.skill_prompt == "/implement {key} start {token}"
     assert CFG.owner_action == "Owner action" and CFG.owner_action_labels == (
-        "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"), "OWL-238: the names that it reads"
+        "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo"), "OWL-238, OWL-246: the names that it reads"
 
 
 @pytest.mark.time_machine(datetime.fromisoformat("2026-11-02T11:00:00+00:00"))
@@ -5291,7 +5291,7 @@ def test_a_stale_pull_request_goes_back_to_a_normal_state() -> None:
     assert status(open_pr(draft=True, commit=40), busy={"ABC-7"}) == ("building", "")  # a session took it again
 
 
-def test_the_state_owner_action_and_each_of_the_five_labels_wait_on_the_owner() -> None:
+def test_the_state_owner_action_and_each_of_the_six_labels_wait_on_the_owner() -> None:
     """OWL-238, OWL-240: the orchestrator reads Owner action and the five labels, and no longer the old state Merge or the old label `merge`."""
     assert orch.waits_on_owner(issue(state="Owner action"), CFG)
     assert not orch.waits_on_owner(issue(state="Merge"), CFG)
@@ -5302,6 +5302,17 @@ def test_the_state_owner_action_and_each_of_the_five_labels_wait_on_the_owner() 
         assert status(open_pr(labels=(label,)), "Approved") == ("waits on the owner", "not clear: read the issue"), label
         assert status(open_pr(labels=(label, "workflow")), "In Progress") == ("waits on the owner", "not clear: read the issue"), label
     assert status(open_pr(labels=("workflow",)), "Approved")[0] != "waits on the owner", "an Area label is no wait"
+
+
+def test_the_escalation_label_is_the_owners_wait_when_an_installed_config_lists_only_the_five() -> None:
+    """OWL-246: `owlcode install` never changes a value, so an installed `owner_action_labels` may hold the five of before. The escalation's label
+    `move-issue-to-todo` still makes the pull request wait on the owner; without that, a pull request that the orchestrator escalated would count as a fix that no one took."""
+    five = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
+    old = dataclasses.replace(CFG, owner_action_labels=five)
+    assert orch.ESCALATION_LABEL == "move-issue-to-todo" and orch.ESCALATION_LABEL not in five
+    pr = open_pr(labels=(orch.ESCALATION_LABEL,))
+    assert orch.owner_wait(issue(state="Approved"), pr, old) is not None
+    assert orch.owner_wait(issue(state="In Progress"), open_pr(), old) is None
 
 
 def test_what_waits_on_the_owner_and_why() -> None:

@@ -35,7 +35,7 @@ Progress, read its pull request (`gh pr view N -R REPO --json isDraft,reviews,st
 draft stack says "stacks on KEY" in "Runs with", with the blocker's key. A blocker in another team counts like any
 other: an issue waits for it until it is Done. Under the last table, one line: `N pull requests and M
 issues wait on you: /queue`, with N the open pull requests that the skill `queue` reads in its steps 1 and 2 (the label
-`decide` or one of the five labels of an action of the owner, or the comment "Ready to merge. It changes a workflow file" with no auto-merge) and M the
+`decide` or one of the six labels of an action of the owner, or the comment "Ready to merge. It changes a workflow file" with no auto-merge) and M the
 issues in Owner action or Decide with no such pull request, all teams counted. Then stop: the orchestrator starts the issues in Todo, and the
 owner can start one by hand with `/implement KEY`.
 

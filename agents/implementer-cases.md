@@ -36,7 +36,7 @@ When the owner answers an issue in Decide or Owner action and moves it to Todo, 
 (its comment `Decider's answer, DATE: ...` and the label `decided`), read the answer on the issue first, and
 implement what it says on the same branch and pull request ("Before you change a file" step 5). Remove the label `decide`
 or the label of the owner's action (`owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`,
-`review-start-needed`) from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
+`review-start-needed`, `move-issue-to-todo`) from the pull request when it is there (`gh pr edit N --remove-label decide`): the pull request waits on
 you now. The next review is round 1 again, and the review workflow also removes both labels at the start of a round.
 A measurement issue (`Result: a comment`) has no branch: follow "A measurement issue", its paragraph "After the answer".
 
@@ -344,12 +344,12 @@ KEY`; the owner's call, 2026-11-16). The orchestrator wakes only a session that 
 hand gets no message. An issue whose fix no session took within 5 minutes of the event (`claim_wait_seconds`) gets one
 new session from the orchestrator, which resumes the issue from its pull request (a fix round, "Before you change a
 file" step 2; the owner's call, 2026-11-16). When that session takes it neither within 5 minutes, the issue
-goes to Owner action (the label `review-start-needed` on its pull request), and the owner moves it to Todo, so the orchestrator starts the run (agents/README.md "Until an
+goes to Owner action (the label `move-issue-to-todo` on its pull request), and the owner moves it to Todo, so the orchestrator starts the run (agents/README.md "Until an
 orchestrator exists").
 
 After an approve no message comes unless a required check fails or the branch update finds a conflict (the
 check `web` ends about 8 minutes after the ready mark, later than the first verdict). The merge needs nothing from
-the session. A pull request with the label `decide` or a label of the owner's action (`owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`, `review-start-needed`) waits for the owner's step, which can take a night.
+the session. A pull request with the label `decide` or a label of the owner's action (`owner-approval-needed`, `merge-needed`, `patch-needed`, `rerun-needed`, `review-start-needed`, `move-issue-to-todo`) waits for the owner's step, which can take a night.
 
 **A handoff that starts a review.** When the run hands the owner a step that starts a review (a workflow patch to apply
 and a ready mark, "Before you change a file" step 6, where the label's workflow makes the mark; a review that no ready mark started, "When you are done" step 6), it ends its

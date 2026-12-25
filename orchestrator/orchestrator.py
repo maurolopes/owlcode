@@ -18,7 +18,7 @@ idle (`wake_events`, at any round while the fix waits). When no session took the
 session for the fix (the owner's call, 2026-11-16): within `max_runs`, with the run line `Run: MODEL, effort EFFORT (fix
 round of PR #N)`, and never beside a busy session of the key (or one that this process started and the host does not list). One start for each wait: when that session also
 takes no fix within a second `claim_wait_seconds`, or the pull request waits for a fix again after it, the orchestrator moves the
-issue to Owner action, and puts the label `review-start-needed` on the pull request, with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
+issue to Owner action, and puts the label `move-issue-to-todo` on the pull request, with one comment. A fix that waits while a session of the key is busy, or for a free slot only, escalates nothing (`fix_waits`). It starts the issues in Todo that can
 start, within `max_runs` (a slot stands for a session that works: `Runner.held`, OWL-134): none related to an issue that runs, and one per Area while `distinct_areas` is on. A
 follow-up (`From: PR #N`) starts only when pull request N is no longer open (`unmerged_origin`; each of its
 `From: PR #N` lines for a follow-up that collects several reviews' findings). A fast-lane collecting follow-up (`follow-up` and `fast-lane`, not Urgent or High, no run line) also waits until it holds
@@ -162,8 +162,8 @@ DEFAULT_CELLS = (("claude-sonnet-5-5", "medium"), ("claude-sonnet-5-5", "high"),
 
 
 DEFAULT_LINEAR_KEY_ENV = "LINEAR_API_KEY"
-# The five labels of an action of the owner on a pull request, one for each action (OWL-238; the skill `queue` "The rows")
-OWNER_ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
+# The six labels of an action of the owner on a pull request, one for each action (OWL-238; the skill `queue` "The rows")
+OWNER_ACTION_LABELS = ("owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo")
 KEY_ENV_SHAPE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")  # the name goes into the service's command line: nothing else may
 # A product's session endpoint (`Endpoint`): the address that `paseo --host` takes (host:port, a socket, an SSH target), one
 # word that is no option, and the keychain item of that daemon's password, which `security -s` takes.
@@ -254,7 +254,7 @@ class Config:
     read_states: tuple[str, ...] = ()
     todo: str = "Todo"
     in_progress: str = "In Progress"
-    # The state and the five labels of an action of the owner on a pull request: the orchestrator reads and writes these
+    # The state and the six labels of an action of the owner on a pull request: the orchestrator reads and writes these
     owner_action: str = "Owner action"
     # Decide holds an issue with an open choice (DECISIONS.md "Two states wait on the owner"); linear.py `setup` makes it
     # and the review workflow's scripts name it, so it is no key of the config file
@@ -1222,9 +1222,9 @@ def rerun_pending(pr: Mapping[str, Any], why: str, since: float, now: float, cfg
 BUSY_WAIT = "fix waits: its session is busy"  # the plan's reason for a fix that no session took while a session of the key works
 SLOT_WAIT = "fix waits: a slot"  # ... and while no free slot is the only thing that a new session lacks
 ESCALATION = "This issue waits for a fix"  # the first words of the orchestrator's escalation comment
-# The label of that escalation: the table of the five (the skill `queue` "The rows") has no row for "no session took the fix", and the
-# owner's step, a move of the issue to Todo, starts a session as the owner's start of a review does (OWL-239; the pull request's text says why)
-ESCALATION_LABEL = "review-start-needed"
+# The label of that escalation, the sixth of the owner's actions (OWL-246): the owner's step is to move the issue to Todo. The orchestrator
+# reads it as a wait of the owner also when an installed `owner_action_labels` lists only the first five (`owner_wait`).
+ESCALATION_LABEL = "move-issue-to-todo"
 
 
 def escalated_since(issue: Mapping[str, Any], since: float) -> bool:
@@ -1837,7 +1837,7 @@ def last_commit(pr: Mapping[str, Any]) -> float | None:
 
 def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Config) -> tuple[str, float | None] | None:
     """Why the issue and its pull request wait on the owner, and since when, or None when they do not: the issue is in
-    Owner action or Decide, the pull request carries one of the five labels of `owner_action_labels` or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
+    Owner action or Decide, the pull request carries one of the labels of `owner_action_labels`, the escalation's label or `decide`, or the review workflow's comment `WORKFLOW_MERGE` is newer
     than its last commit. The reason comes from the newest comment or review that `OWNER_REASONS` knows and that is newer
     than the pull request's last commit: each of them comes after the head it is about, and a fix always pushes a commit,
     so an older one is from a wait that ended. With none: an issue with no pull request holds a question, and else the
@@ -1854,7 +1854,7 @@ def owner_wait(issue: Mapping[str, Any], pr: Mapping[str, Any] | None, cfg: Conf
     commit = last_commit(pr)
     said = [(t, body) for t, body in said if commit is None or t > commit]
     merge = any(body.startswith(WORKFLOW_MERGE) for _, body in said) and not conflict_after_last_commit(pr, cfg)
-    if not waits_on_owner(issue, cfg) and not labels & {cfg.decide_label, *cfg.owner_action_labels} and not merge:
+    if not waits_on_owner(issue, cfg) and not labels & {cfg.decide_label, ESCALATION_LABEL, *cfg.owner_action_labels} and not merge:
         return None
     for t, body in sorted(said, key=lambda s: -s[0]):
         if reason := next((why for pattern, why in OWNER_REASONS if pattern.search(body)), None):

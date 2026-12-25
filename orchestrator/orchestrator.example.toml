@@ -290,7 +290,7 @@ conflict_comment = "The branch update found a merge conflict with main."   # the
                                            # comment on a pull request (.github/verdict.py CONFLICT)
 conflict_author = "acme-implementer"        # its author: the implementer app's login, as `gh pr list` gives it (its slug).
                                            # A `[[product]]` with its own app pair names its own (see below)
-owner_action_labels = ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed"]
+owner_action_labels = ["owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo"]
                                         # the labels on the pull request of an issue in Owner action: one for each action of the owner
                                         # (agents/README.md "The issue states")
 

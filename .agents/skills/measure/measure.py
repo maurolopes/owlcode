@@ -170,9 +170,9 @@ def size_band(changed: int) -> str:
     return BANDS[-1][1]
 
 
-# the label of the state Merge, its name before OWL-128 (2026-12-20): a window can hold both; and the five labels of the state Owner
+# the label of the state Merge, its name before OWL-128 (2026-12-20): a window can hold both; and the six labels of the state Owner
 # action that replace it (OWL-238)
-OWNER_MERGE_LABELS = ("merge", "escalated", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed")
+OWNER_MERGE_LABELS = ("merge", "escalated", "owner-approval-needed", "merge-needed", "patch-needed", "rerun-needed", "review-start-needed", "move-issue-to-todo")
 
 
 def owner_dwell(pr: Mapping[str, Any]) -> dict[str, float]:
@@ -194,7 +194,7 @@ def owner_dwell(pr: Mapping[str, Any]) -> dict[str, float]:
 
 
 def merge_minutes(pr: Mapping[str, Any]) -> float:
-    """Minutes that a label of OWNER_MERGE_LABELS (`merge`, `escalated` or one of the five of the state Owner action) was on, in all."""
+    """Minutes that a label of OWNER_MERGE_LABELS (`merge`, `escalated` or one of the six of the state Owner action) was on, in all."""
     return sum(owner_dwell(pr).values())
 
 
@@ -346,7 +346,7 @@ def loop_numbers(prs: Sequence[Mapping[str, Any]], owner: str, reviewer: str = R
                  + fmt(median_p90(waits)) if whole else "none"))
     # merge dwell: the hours that a label of the owner's wait was on, summed over the pull requests
     rows.append(("merge dwell", f"{sum(merge_minutes(pr) for pr in prs) / 60:.0f} h in all"))
-    # the dwell of each label of OWNER_MERGE_LABELS (`merge`, `escalated` and the five of the state Owner action, OWL-238): a row once a
+    # the dwell of each label of OWNER_MERGE_LABELS (`merge`, `escalated` and the six of the state Owner action, OWL-238, OWL-246): a row once a
     # pull request carried the label
     each = [owner_dwell(pr) for pr in prs]
     for name in OWNER_MERGE_LABELS:
