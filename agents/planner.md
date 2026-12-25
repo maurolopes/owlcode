@@ -69,7 +69,16 @@ lines).
   page; one issue for the page, which uses what the others made. Each issue names the files it expects to change. Two
   issues that name the same file get a related link: the links follow from the text. The orchestrator runs two issues
   apart only by a blocked-by or related link and by the Area: it reads no path in a text, so the link is what keeps
-  two issues of one file apart, and the triage checks it (below). An issue of the store
+  two issues of one file apart, and the triage checks it (below). **How a text names a file and a key.** A text gives as a path
+  only a file that the issue expects to change: the triage reads each path in a title and a description, a path that
+  the issue cites only as evidence counts, and so asks for a link. Other code is cited with no path that the check
+  reads: a module name, a function name, the line numbers in prose. Linear makes a related link for each issue key in a
+  description that is saved in its editor, and makes it again at each save (measured 2026-12-25: a description written
+  with the API, `linear.py create`, makes no link; the editor's behaviour for a key in backticks is not measured, so
+  assume that it makes a link). A related link is a lock for the orchestrator: two linked issues never run at once, and
+  an issue whose pull request waits for the owner holds each issue linked to it. So two issues that change no file in
+  common have no related link. After the last save of a text, read the issue's links and remove each related link to an
+  issue that shares no file with it, or name the other issue in the text only where the link is true. An issue of the store
   and a page issue run at once only when the page needs none of its code. A route or a page that uses what the
   store's issues made is blocked by them and comes last.
   Example: a feature of four issues formed one chain (the first blocked the second and the third, and the fourth
@@ -83,7 +92,7 @@ lines).
 - **Title:** the result, as a statement ("The weekly email skips an account with no experience"), never the work ("Fix
   email").
 - **First line:** where it came from (`From: the owner's idea, 2026-10-25`; `Found in ABC-12`; `From: PR #N`). An issue that a product's run files in the loop's team names no product: no product key, no product word, no product path. Its first line is `From: a product's run, DATE`, and it describes the change in the loop's own terms (the loop's files, its briefs, its workflows). The loop's issue holds no relation to the product's issue and no comment about it. For loop work that the product's issue does not wait for, the run puts the loop issue's key in one comment on its own product issue, so the link goes from the product to the loop, never the other way (the owner's call, 2026-12-06: a backlink that Linear shows on the loop issue is acceptable, as it puts no text into the loop's record). When the product's issue needs the loop's change first, it waits with no relation: it goes to Backlog with the line `Take it when: the loop bump that contains LOOP-ISSUE-URL merges`, right after its origin line (LOOP-ISSUE-URL: the loop issue's link).
-- **Why:** the problem in a few sentences, with the evidence: a file and line, a measurement, a person's words.
+- **Why:** the problem in a few sentences, with the evidence: a module or function name and its lines (a path only for a file that the issue changes: "One issue or several"), a measurement, a person's words.
 - **What to do:** a checklist, one line per step, each step something a reviewer can check.
 - **Done when:** the tests that prove it, a screenshot for a page change (the product's AGENTS.md says which file
   holds the rules for it), the gates that must pass, a live
@@ -235,6 +244,9 @@ harness's own Linear connection: the steps below name the action, not the tool. 
    - two issues that can run and name a code or test file in common, with no blocked-by or related link between them
      (`triage-checks`: a document does not count): propose the related link. The orchestrator runs two issues apart only
      by such a link and by the Area: it reads no path in a text ("One issue or several");
+   - a related link between two issues that can run, neither `hands-off`, whose texts name no code or test file in
+     common (`triage-checks`: a document does not count; an issue that names no path is no case): propose to name the
+     common file in both texts, or to remove the link. A key in a text may have made the link ("One issue or several");
    - an issue whose text says that it needs another issue first (that issue's code, decision or measurement), with no
      blocked-by link: propose the link. Without it the orchestrator can start the issue before the other one merges;
    - in a product, an issue in Triage or Todo whose text names a file of the loop, a brief or a skill too
