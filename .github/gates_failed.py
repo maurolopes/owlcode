@@ -147,7 +147,7 @@ def comment(pull: Mapping[str, Any], bad: list[Mapping[str, Any]]) -> str:
     what = ", ".join(f"the check {run_['name']} ended with {str(run_.get('conclusion') or 'no result').lower()}" for run_ in bad)
     link = next((str(run_["detailsUrl"]) for run_ in bad if run_.get("detailsUrl")), "")
     return (f"{words(pull['headRefOid'])} {what}{f' ({link})' if link else ''}. A gate that is skipped did not run. A run that is named "
-            "`gates label run: ...` only copies the head's newest full `gates` run: rerun that full run instead, and when it passes, add any label except `recheck` to start a new label run: only that run clears the red one. An implementer "
+            "`gates label run: ...` only copies the head's newest full `gates` run: rerun that full run instead, and when it passes, the owner adds a label that no workflow or script reads (not `recheck`, `owner-approved`, `apply-workflow-patch`, `decide` or a label of the owner's action), and then removes it, to start a new label run: only that run clears the red one. An implementer "
             "fixes what made it fail and marks the pull request ready again: the review runs again as round 1 "
             '(agents/implementer.md "When a review asks for changes").')
 
