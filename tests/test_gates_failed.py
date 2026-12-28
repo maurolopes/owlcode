@@ -116,7 +116,7 @@ def test_a_passed_run_gives_nothing(monkeypatch, capsys):
 def test_the_comment_says_to_rerun_the_full_run_when_the_failed_run_is_a_label_run():
     """OWL-178: a label run only copies the head's newest full run, so its rerun fails again."""
     text = gates.comment({"headRefOid": HEAD}, [run("python", "FAILURE", 10)])
-    assert "gates label run" in text and "rerun that full run" in text
+    assert "gates label run" in text and "rerun that full run" in text and "the owner adds a label that no workflow or script reads" in text and "`owner-approved`" in text
 
 
 def test_a_second_run_on_the_same_head_gives_no_second_comment(monkeypatch, capsys):

@@ -1107,7 +1107,7 @@ fetches from main merges before the workflow change (implementer-cases.md "A wor
 the lines in OWL-177, after the script was on main.
 
 A red label run only copies the head's newest full run, so a rerun of that label run fails again with no new test. To clear it,
-rerun the head's newest full `gates` run (the run that the script's message links); its rerun writes the head's newest checks of the gates, which GitHub reads. The red label run stays, but it is older.
+rerun the head's newest full `gates` run (the run that the script's message links), and when it passes, start a new label run: the owner adds a label that no workflow or script reads (not `recheck`, `owner-approved`, `apply-workflow-patch`, `decide` or a label of the owner's action), and then removes it. The new label run copies the passed full run. Measured 2026-12-28 (OWL-257): the rerun of the full run alone did not clear the block, and the pull request merged within a minute of a new label run. Why GitHub reads the new run is not confirmed. The red label run stays, but it is older.
 
 1. **Two GitHub Apps** under the owner's account, implementer and reviewer, with the permissions in "The guards",
    installed on the repository. An app's private key can mint a token for each repository that the app is installed on.
