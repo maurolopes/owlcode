@@ -438,3 +438,61 @@ def test_the_wait_counts_from_a_claim_inside_the_window_even_when_the_comment_co
     rows = dict(measure.decider_numbers(issues, "2026-12-01", "2026-12-06"))
     assert rows["decider line to its comment"] == "20.0 min median, p90 20.0 (n 1)"
     assert rows["answered by the decider"] == "100% (1 of 1)", "only the answer inside the window counts"
+
+
+def fake_search(created: dict[str, int], calls: list[str]):
+    """A `gh pr list` that holds one pull request per number in `created` (a date -> a count), and caps at 1000 as GitHub does."""
+    from datetime import date
+    serial = iter(range(1, 10**6))
+    held = {d: [next(serial) for _ in range(n)] for d, n in created.items()}
+
+    def ask(*args: str) -> str:
+        window = args[args.index("--search") + 1].removeprefix("created:")
+        calls.append(window)
+        first, last = (date.fromisoformat(d) for d in window.split(".."))
+        found = [n for d, ns in held.items() if first <= date.fromisoformat(d) <= last for n in ns]
+        return json.dumps([{"number": n} for n in found[:1000]])
+    return ask, held
+
+
+def test_a_window_over_1000_is_read_in_slices_with_no_duplicate_and_no_loss():
+    calls: list[str] = []
+    ask, held = fake_search({"2026-10-01": 600, "2026-10-04": 600, "2026-10-20": 5}, calls)
+    numbers, total = measure.list_numbers("o/r", "2026-09-28", "2026-10-25", ask)
+    assert len(numbers) == total == 1205 == sum(len(v) for v in held.values())
+    assert all(c.split("..")[0] <= c.split("..")[1] for c in calls)
+    assert "2026-09-28..2026-10-04" in calls and len(calls) > 4, "the full week is split; the other weeks are not"
+
+
+def test_a_full_slice_is_split_again():
+    calls: list[str] = []
+    ask, _ = fake_search({"2026-10-01": 600, "2026-10-05": 600}, calls)  # one week holds 1200: the search would cap it
+    numbers, total = measure.list_numbers("o/r", "2026-09-28", "2026-10-06", ask)
+    assert len(numbers) == total == 1200 and len(calls) > 1 and "2026-09-28..2026-10-04" in calls
+
+
+def test_a_full_one_day_slice_stops_the_run():
+    ask, _ = fake_search({"2026-10-01": 1000}, [])
+    with pytest.raises(SystemExit) as stop:
+        measure.list_numbers("o/r", "2026-10-01", "2026-10-02", ask)
+    assert "2026-10-01" in str(stop.value) and "short" in str(stop.value)
+
+
+def test_read_prs_counts_the_listed_pull_requests_in_the_report_header(monkeypatch, capsys, tmp_path):
+    calls: list[str] = []
+    ask, held = fake_search({"2026-10-01": 3, "2026-10-09": 2}, calls)
+    made = {n: pr(n, "2026-10-01T10:00:00Z", "2026-10-02T10:00:00Z") for ns in held.values() for n in ns}
+
+    def gh(*args: str) -> str:
+        if args[:2] == ("pr", "list"):
+            return ask(*args)
+        number = int(args[args.index("-F", args.index("-F") + 3) + 1].removeprefix("n="))
+        return json.dumps({"data": {"repository": {"pullRequest": made[number]}}})
+    monkeypatch.setattr(measure, "gh", gh)
+    dump = tmp_path / "prs.json"
+    prs = measure.read_prs("o/r", "2026-10-01", "2026-10-15", dump)
+    assert len(prs) == 5 and len(json.loads(dump.read_text())) == 5
+    measure.report("T", prs, "o", [], [], "2026-10-01", "2026-10-15")
+    assert ": 5 listed" in capsys.readouterr().out
+    again = measure.read_prs("o/r", "2026-10-01", "2026-10-15", dump)  # a resume reads nothing more
+    assert len(again) == 5
