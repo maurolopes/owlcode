@@ -331,6 +331,20 @@ def test_newest_checks_a_running_run_is_newest_and_a_skip_replaces_only_a_cancel
     assert orch.newest_checks([run("web", "CANCELLED", "2026-11-02T10:00:00Z"), skipped])[0]["conclusion"] == "SKIPPED"
 
 
+def test_newest_checks_a_red_label_run_of_a_newer_workflow_run_is_not_hidden_by_a_passed_rerun() -> None:
+    """OWL-259: a rerun keeps its workflow run's id and starts later; the red run of a newer workflow run stays the newest."""
+    def at(item: dict[str, Any], run_id: int) -> dict[str, Any]:
+        return {**item, "detailsUrl": f"https://github.com/acme/product/actions/runs/{run_id}/job/9"}
+    red = at(run("python", "FAILURE", "2026-11-02T10:00:00Z"), 2000)
+    rerun = at(run("python", "SUCCESS", "2026-11-02T10:30:00Z"), 1000)
+    assert orch.newest_checks([red, rerun]) == [red]
+    assert orch.newest_checks([rerun, red]) == [red]
+    fresh = at(run("python", "SUCCESS", "2026-11-02T11:00:00Z"), 3000)
+    assert orch.newest_checks([red, rerun, fresh]) == [fresh]
+    approve = (("APPROVED", "2026-11-02T09:00:00Z"),)
+    assert orch.pr_state(dict(pr(reviews=approve), statusCheckRollup=[red, rerun]), CFG) == "failed"
+
+
 # -- can_resume ------------------------------------------------------------------------------------------------------
 
 

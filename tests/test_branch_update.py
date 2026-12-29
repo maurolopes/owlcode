@@ -252,7 +252,7 @@ def test_the_command_line(tmp_path: Path):
     assert run("choose", str(path), "--skip").returncode == 2
     assert run("refusal", stdin="merge conflict between base and head").stdout.strip() == "conflict"
     query = run("query").stdout
-    assert "mergeable" in query and "checkSuite { app { slug } }" in query
+    assert "mergeable" in query and "checkSuite { databaseId app { slug } }" in query
     assert "mergeStateStatus" not in query and "aheadBy" not in query and "labels(first: 20) { nodes { name } }" in query
     assert "databaseId name status conclusion" in query and "... on StatusContext { context state }" in query
 
@@ -761,3 +761,17 @@ def test_the_conflict_of_an_answered_pull_request_takes_decide_off_and_says_to_a
     assert "adds it again" in comments[0] and "Auto-merge is off" not in comments[0]
     assert "api -X DELETE repos/owner/repo/issues/3/labels/decide" in calls
     assert not any("--disable-auto" in c or "labels/merge-needed" in c or "labels/owner-approved" in c for c in calls)
+
+
+def test_a_red_label_run_in_a_newer_suite_is_not_hidden_by_a_passed_rerun_in_the_older_suite():
+    """OWL-259: a rerun keeps its check suite with a higher run id; GitHub keeps reading the red label run of the newer suite."""
+    def suite(item: dict, ident: int) -> dict:
+        return {**item, "checkSuite": {**item["checkSuite"], "databaseId": ident}}
+    assert "checkSuite { databaseId app { slug } }" in update.QUERY
+    red = suite(check_run("python", "FAILURE", 300), 2000)
+    rerun = suite(check_run("python", "SUCCESS", 400), 1000)
+    def wrap(runs: list) -> dict:
+        return {"commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": runs}}}}]}}
+    assert update.checks(wrap([red, rerun])) == "FAILURE"
+    assert update.checks(wrap([rerun, red])) == "FAILURE"
+    assert update.checks(wrap([red, rerun, suite(check_run("python", "SUCCESS", 600), 4000)])) == "SUCCESS"

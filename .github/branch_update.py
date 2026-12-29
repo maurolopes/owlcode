@@ -90,7 +90,7 @@ QUERY = """query($owner: String!, $name: String!) {
               statusCheckRollup {
                 contexts(first: 100) {
                   nodes {
-                    ... on CheckRun { databaseId name status conclusion title checkSuite { app { slug } } }
+                    ... on CheckRun { databaseId name status conclusion title checkSuite { databaseId app { slug } } }
                     ... on StatusContext { context state }
                   }
                 }
@@ -128,16 +128,24 @@ def app(run: dict[str, Any]) -> str | None:
     return ((run.get("checkSuite") or {}).get("app") or {}).get("slug")
 
 
+def run_order(run: dict[str, Any]) -> tuple[int, int]:
+    """The id of the run's check suite, then the run's own id (the same order as gates_failed.py and review_watchdog.py,
+    OWL-258): a rerun keeps its old suite, so it does not hide a red label run of a newer suite. A run with no suite id
+    orders by its run id alone."""
+    suite = run.get("checkSuite")
+    return (int(suite.get("databaseId") or 0) if isinstance(suite, dict) else 0, int(run.get("databaseId") or 0))
+
+
 def newest(pull: dict[str, Any]) -> dict[tuple[str | None, str], dict[str, Any]]:
     """The newest run of each check of the head, by its app and its name. A workflow whose concurrency group
     cancels an older run leaves that run on the head beside the newer one: only the newer one counts. The newest run is the
-    one with the highest id, since GitHub gives each new run (a rerun too) a higher id; a queued run has no start time. A
+    one in the newest check suite, then with the highest id (`run_order`): a rerun keeps its old suite; a queued run has no start time. A
     skipped run never replaces a run that ran: a workflow that runs on several events skips a job on the events it does not
     act on (the review workflow's `review` on a review event, measured), and that must not hide a failure. It
     replaces a cancelled run only: a cancelled run gave no result, and the gates' `python` and `web` on a docs-only
     pull request are a cancelled run, then a skipped one, when a reopen cancels the first run in their concurrency group."""
     runs: dict[tuple[str | None, str], dict[str, Any]] = {}
-    for run in sorted((c for c in contexts(pull) if "name" in c), key=lambda c: int(c.get("databaseId") or 0)):
+    for run in sorted((c for c in contexts(pull) if "name" in c), key=run_order):
         key = (app(run), run["name"])
         if key not in runs or run.get("conclusion") != "SKIPPED" or runs[key].get("conclusion") in REPLACEABLE:
             runs[key] = run
