@@ -891,13 +891,22 @@ def _check_passed(check: Mapping[str, Any]) -> bool:
     return str(check.get("conclusion") or check.get("state") or "").upper() in {"SUCCESS", "NEUTRAL"}
 
 
+def _run_id(check: Mapping[str, Any]) -> int:
+    """The workflow run's id from the check's `detailsUrl` (`.../actions/runs/ID/job/JOB`), 0 when it has none. A rerun keeps
+    its run id and a new run (a label run) gets a higher one, so this is the order of `run_order` in .github/branch_update.py
+    that `gh` can give: it gives no check suite id (OWL-259)."""
+    found = re.search(r"/actions/runs/(\d+)", str(check.get("detailsUrl") or ""))
+    return int(found.group(1)) if found else 0
+
+
 def newest_checks(checks: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """The newest run of each check name (the same rule as .github/branch_update.py `newest`). GitHub keeps a
     run that a newer one replaced (a cancelled run of a concurrency group, a failed `verdict` beside the rerun's) on the head.
-    `gh` gives no run id, so the order is `startedAt`, and a run that has not finished counts as the newest. A skipped run
+    `gh` gives no check run id, so the order is the workflow run's id from `detailsUrl` (a rerun keeps its old run id, so it does not
+    hide a red run of a newer workflow run), then `startedAt`, and a run that has not finished counts as the newest. A skipped run
     replaces only a cancelled one: it must not hide a failure."""
     runs: dict[str, Mapping[str, Any]] = {}
-    for check in sorted(checks, key=lambda c: (str(c.get("status") or "COMPLETED").upper() != "COMPLETED", str(c.get("startedAt") or ""))):
+    for check in sorted(checks, key=lambda c: (str(c.get("status") or "COMPLETED").upper() != "COMPLETED", _run_id(c), str(c.get("startedAt") or ""))):
         name = _check_name(check)
         old = runs.get(name)
         skipped = str(check.get("conclusion") or "").upper() == "SKIPPED"
