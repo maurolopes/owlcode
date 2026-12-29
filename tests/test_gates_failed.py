@@ -313,3 +313,20 @@ def test_the_comment_is_the_one_the_review_counts_its_rounds_from():
     assert gates.FAILED_GATES == verdict.FAILED_GATES
     comment = {"body": f"{gates.words(HEAD)} the check python ended with failure.", "user": {"login": "u[bot]"}}
     assert verdict.restarts(comment, "r[bot]", "u[bot]") is True
+
+
+def test_a_red_label_run_in_a_newer_suite_is_not_hidden_by_a_passed_rerun_in_the_older_suite(monkeypatch):
+    """OWL-258: a rerun keeps its check suite with a higher run id; GitHub kept reading the red label run of the newer suite."""
+    def suite(item: dict, ident: int) -> dict:
+        return {**item, "checkSuite": {"databaseId": ident}}
+    assert "checkSuite { databaseId }" in gates.QUERY
+    label_red = suite(run("python", "FAILURE", 300), 2000)
+    rerun_passed = suite(run("python", "SUCCESS", 400), 1000)
+    approved = suite(run("verdict", "SUCCESS", 500), 3000)
+    tools = Tools(monkeypatch, [graphql(pull(runs=[approved, label_red, rerun_passed]))])
+    gates.check(ENV)
+    assert len(tools.of("pr comment")) == 1, "the red label run is the newest check"
+    new_label = suite(run("python", "SUCCESS", 600), 4000)
+    tools = Tools(monkeypatch, [graphql(pull(runs=[approved, label_red, rerun_passed, new_label]))])
+    gates.check(ENV)
+    assert not tools.of("pr comment"), "a new label run in a newer suite passed"
