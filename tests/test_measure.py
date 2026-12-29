@@ -466,9 +466,11 @@ def test_a_window_over_1000_is_read_in_slices_with_no_duplicate_and_no_loss():
 
 def test_a_full_slice_is_split_again():
     calls: list[str] = []
-    ask, _ = fake_search({"2026-10-01": 600, "2026-10-05": 600}, calls)  # one week holds 1200: the search would cap it
+    ask, _ = fake_search({"2026-10-01": 600, "2026-10-02": 600}, calls)  # the first week and its halves hold 1200: each is capped
     numbers, total = measure.list_numbers("o/r", "2026-09-28", "2026-10-06", ask)
-    assert len(numbers) == total == 1200 and len(calls) > 1 and "2026-09-28..2026-10-04" in calls
+    assert len(numbers) == total == 1200
+    for window in ("2026-10-01..2026-10-02", "2026-10-01..2026-10-01", "2026-10-02..2026-10-02"):
+        assert window in calls
 
 
 def test_a_full_one_day_slice_stops_the_run():
