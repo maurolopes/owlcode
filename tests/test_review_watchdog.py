@@ -1479,3 +1479,22 @@ def test_each_label_of_an_action_of_the_owner_waits_on_the_owner_as_merge_does()
         assert recheck(gated(7, labels=(label,)), runs=runs) == [], label
         assert merge_names(stuck(7, labels=(label,))) == [], label
     assert [a["action"] for a in recheck(gated(7, labels=("workflow",)), runs=runs)] == ["recheck"], "an Area label waits for nothing"
+
+
+def test_a_red_label_run_in_a_newer_suite_stays_newest_after_a_passed_rerun_in_the_older_suite():
+    """OWL-258: a rerun keeps its old check suite and gets a higher run id; GitHub kept the red label run of the newer suite."""
+    def context(ident: int, suite: int, status: str, conclusion: str | None) -> dict:
+        return {"databaseId": ident, "checkSuite": {"databaseId": suite}, "name": "web", "status": status, "conclusion": conclusion,
+                "completedAt": OLD}
+    label_red = context(140797835290, 124678759500, "COMPLETED", "FAILURE")
+    rerun_passed = context(140800790856, 124678759434, "COMPLETED", "SUCCESS")
+    blocked = gated(7, rollup=[label_red, rerun_passed])
+    assert watchdog.run_order(rerun_passed) > (0, 0) and watchdog.run_order(label_red) > watchdog.run_order(rerun_passed)
+    assert watchdog.red_checks(blocked) == {"web"} and "web" not in watchdog.passed_checks(blocked)
+    assert watchdog.counted_checks(blocked) == {"web"} and watchdog.rerun_checks(blocked) == set()
+    rerun_waits = gated(7, rollup=[label_red, context(140800790900, 124678759434, "IN_PROGRESS", None)])
+    assert watchdog.rerun_checks(rerun_waits) == set(), "the older suite's rerun is no rerun in progress: the red label run is newest"
+    again = gated(7, rollup=[label_red, rerun_passed, context(140900000000, 124679000000, "COMPLETED", "SUCCESS")])
+    assert watchdog.red_checks(again) == set() and "web" in watchdog.passed_checks(again), "a new label run clears it"
+    plain = gated(7, rollup=[{**label_red, "checkSuite": None}, {**rerun_passed, "checkSuite": None}])
+    assert watchdog.red_checks(plain) == set(), "with no suite id the run id orders, as before"

@@ -64,7 +64,7 @@ QUERY = """query($owner: String!, $name: String!) {
               statusCheckRollup {
                 contexts(first: 100) {
                   nodes {
-                    ... on CheckRun { databaseId name status conclusion title detailsUrl }
+                    ... on CheckRun { databaseId checkSuite { databaseId } name status conclusion title detailsUrl }
                   }
                 }
               }
@@ -99,13 +99,20 @@ def linear(*args: str) -> Result:
     return run([sys.executable, "-I", str(HERE / "linear.py"), *args])
 
 
+def run_order(run_: Mapping[str, Any]) -> tuple[int, int]:
+    """The id of the run's check suite, then the run's own id: a context with no suite id orders by its run id alone."""
+    suite = run_.get("checkSuite")
+    return (int(suite.get("databaseId") or 0) if isinstance(suite, Mapping) else 0, int(run_.get("databaseId") or 0))
+
+
 def newest(pull: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
-    """The newest run of each check of the head, by its name: GitHub gives each new run (a rerun too) a higher id, and a
-    run that a newer push cancelled stays on the head beside the newer one."""
+    """The newest run of each check of the head, by its name: the run in the newest check suite, then the highest run id. A
+    rerun stays in its old suite, so it does not hide a red label run of a newer suite (OWL-258; review_watchdog.py `run_order`
+    holds the same order). A run that a newer push cancelled stays on the head beside the newer one."""
     nodes = (pull.get("commits") or {}).get("nodes") or []
     rollup = ((nodes[-1].get("commit") or {}).get("statusCheckRollup") or {}) if nodes else {}
     runs = [c for c in (rollup.get("contexts") or {}).get("nodes") or [] if c and "name" in c]
-    return {run_["name"]: run_ for run_ in sorted(runs, key=lambda c: int(c.get("databaseId") or 0))}
+    return {run_["name"]: run_ for run_ in sorted(runs, key=run_order)}
 
 
 HELD_TITLE = "Waits for the owner's label"  # review_report.py's HELD_TITLE: the failed `verdict` of an approve that waits (OWL-168)

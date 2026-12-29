@@ -208,7 +208,7 @@ QUERY = """query($owner: String!, $name: String!) {
             commit {
               oid
               statusCheckRollup {
-                contexts(first: 100) { nodes { ... on CheckRun { databaseId name status conclusion completedAt } ... on StatusContext { context state createdAt } } }
+                contexts(first: 100) { nodes { ... on CheckRun { databaseId checkSuite { databaseId } name status conclusion completedAt } ... on StatusContext { context state createdAt } } }
               }
             }
           }
@@ -545,22 +545,31 @@ def stalled_gates(pulls: Iterable[Mapping[str, Any]], runs: Iterable[Mapping[str
     return sorted(found)
 
 
+def run_order(context: Mapping[str, Any]) -> tuple[int, int]:
+    """The order of the check runs of one name: the id of the check suite, then the run's own id. A rerun of a run stays in its
+    old suite with a new, higher run id, so a red label run (a newer suite) stays newest after a passed rerun of the full run
+    (OWL-258; inferred from OWL-257's measurement and the rollup's shape, not read from GitHub's merge rule). A context with no
+    suite id orders by its run id alone."""
+    suite = context.get("checkSuite")
+    return (int(suite.get("databaseId") or 0) if isinstance(suite, Mapping) else 0, int(context.get("databaseId") or 0))
+
+
 def counted_checks(pull: Mapping[str, Any]) -> set[str] | None:
     """The names of the checks of the head's check rollup (the pull request's own) that are done and count: a check run whose
-    newest run (the highest `databaseId`, as `red_checks` and `gates_failed.py` read it: GitHub reads a required check from the
-    newest run) is completed and not cancelled or stale, or a commit status that is not pending. A newer run that waits hides an
+    newest run (the highest `run_order`, as `red_checks` and `gates_failed.py` read it: GitHub reads a required check from the
+    newest check suite) is completed and not cancelled or stale, or a commit status that is not pending. A newer run that waits hides an
     older pass. None when the rollup is not the head's (the head moved since the read: the next pass decides)."""
     for item in nodes(pull.get("commits")):
         commit = item.get("commit")
         if not isinstance(commit, Mapping) or commit.get("oid") != pull.get("headRefOid"):
             continue
         rollup = commit.get("statusCheckRollup")
-        newest: dict[str, tuple[int, bool]] = {}
+        newest: dict[str, tuple[tuple[int, int], bool]] = {}
         found: set[str] = set()
         for context in nodes(rollup.get("contexts")) if isinstance(rollup, Mapping) else []:
             if "name" in context:
                 counts = str(context.get("status")).upper() == "COMPLETED" and str(context.get("conclusion")).lower() not in UNCOUNTED
-                order = int(context.get("databaseId") or 0)
+                order = run_order(context)
                 if str(context["name"]) not in newest or order >= newest[str(context["name"])][0]:
                     newest[str(context["name"])] = (order, counts)
             elif str(context.get("state")).upper() in STATUS_DONE:
@@ -570,10 +579,10 @@ def counted_checks(pull: Mapping[str, Any]) -> set[str] | None:
 
 
 def red_checks(pull: Mapping[str, Any]) -> set[str]:
-    """The names of the head's checks whose newest check run (the highest `databaseId`, as `gates_failed.py` reads it) ended
+    """The names of the head's checks whose newest check run (the highest `run_order`, as `gates_failed.py` reads it) ended
     red: a completed run whose conclusion is no pass (success, neutral, skipped) and not cancelled or stale. A commit status in
     failure or error counts too. A newer pass hides an older red run."""
-    newest: dict[str, tuple[int, bool]] = {}
+    newest: dict[str, tuple[tuple[int, int], bool]] = {}
     for item in nodes(pull.get("commits")):
         commit = item.get("commit")
         if not isinstance(commit, Mapping) or commit.get("oid") != pull.get("headRefOid"):
@@ -584,18 +593,18 @@ def red_checks(pull: Mapping[str, Any]) -> set[str]:
                 conclusion = str(context.get("conclusion")).lower()
                 red = (str(context.get("status")).upper() == "COMPLETED" and conclusion not in UNCOUNTED
                        and conclusion not in RECHECK_PASSED)
-                order = int(context.get("databaseId") or 0)
+                order = run_order(context)
                 if str(context["name"]) not in newest or order >= newest[str(context["name"])][0]:
                     newest[str(context["name"])] = (order, red)
             elif str(context.get("state")).upper() in {"FAILURE", "ERROR"}:
-                newest[str(context.get("context"))] = (1 << 62, True)
+                newest[str(context.get("context"))] = ((1 << 62, 0), True)
     return {name for name, (_, red) in newest.items() if red}
 
 
 def rerun_checks(pull: Mapping[str, Any]) -> set[str]:
     """The names of the head's checks that an older check run ended red and whose newest check run is not completed: a rerun
     in progress (the owner's, or `gates-retry`'s), whatever its age."""
-    runs: dict[str, list[tuple[int, bool, bool]]] = {}
+    runs: dict[str, list[tuple[tuple[int, int], bool, bool]]] = {}
     for item in nodes(pull.get("commits")):
         commit = item.get("commit")
         if not isinstance(commit, Mapping) or commit.get("oid") != pull.get("headRefOid"):
@@ -606,7 +615,7 @@ def rerun_checks(pull: Mapping[str, Any]) -> set[str]:
                 conclusion = str(context.get("conclusion")).lower()
                 done = str(context.get("status")).upper() == "COMPLETED"
                 red = done and conclusion not in UNCOUNTED and conclusion not in RECHECK_PASSED
-                runs.setdefault(str(context["name"]), []).append((int(context.get("databaseId") or 0), done, red))
+                runs.setdefault(str(context["name"]), []).append((run_order(context), done, red))
     found = set()
     for name, items in runs.items():
         items.sort()
@@ -700,9 +709,9 @@ def recheck_actions(pulls: Iterable[Mapping[str, Any]], required: Iterable[str],
 
 def passed_checks(pull: Mapping[str, Any]) -> dict[str, datetime | None]:
     """The checks of the head's rollup that passed, with the time of the pass (None when the API gave none): a check whose newest
-    run (the highest `databaseId`) is completed with a passing conclusion, or a commit status in success. A newer run that waits
+    run (the highest `run_order`) is completed with a passing conclusion, or a commit status in success. A newer run that waits
     or failed hides an older pass. {} when the rollup is not the head's."""
-    newest: dict[str, tuple[int, bool, datetime | None]] = {}
+    newest: dict[str, tuple[tuple[int, int], bool, datetime | None]] = {}
     found: dict[str, datetime | None] = {}
     for item in nodes(pull.get("commits")):
         commit = item.get("commit")
@@ -713,7 +722,7 @@ def passed_checks(pull: Mapping[str, Any]) -> dict[str, datetime | None]:
             if "name" in context:
                 passed = (str(context.get("status")).upper() == "COMPLETED"
                           and str(context.get("conclusion")).lower() in RECHECK_PASSED)
-                order = int(context.get("databaseId") or 0)
+                order = run_order(context)
                 if str(context["name"]) not in newest or order >= newest[str(context["name"])][0]:
                     newest[str(context["name"])] = (order, passed, when(context.get("completedAt")))
             elif str(context.get("state")).upper() == "SUCCESS":
