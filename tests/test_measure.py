@@ -461,7 +461,7 @@ def test_a_window_over_1000_is_read_in_slices_with_no_duplicate_and_no_loss():
     numbers, total = measure.list_numbers("o/r", "2026-09-28", "2026-10-25", ask)
     assert len(numbers) == total == 1205 == sum(len(v) for v in held.values())
     assert all(c.split("..")[0] <= c.split("..")[1] for c in calls)
-    assert "2026-09-28..2026-10-04" in calls and len(calls) > 4, "the full week is split; the other weeks are not"
+    assert "2026-09-28..2026-09-30" in calls and calls.count("2026-10-12..2026-10-18") == 1, "the full week is split; the others are not"
 
 
 def test_a_full_slice_is_split_again():
@@ -483,16 +483,24 @@ def test_read_prs_counts_the_listed_pull_requests_in_the_report_header(monkeypat
     ask, held = fake_search({"2026-10-01": 3, "2026-10-09": 2}, calls)
     made = {n: pr(n, "2026-10-01T10:00:00Z", "2026-10-02T10:00:00Z") for ns in held.values() for n in ns}
 
+    graphql: list[int] = []
+
     def gh(*args: str) -> str:
         if args[:2] == ("pr", "list"):
             return ask(*args)
-        number = int(args[args.index("-F", args.index("-F") + 3) + 1].removeprefix("n="))
+        if args[:2] == ("run", "list"):
+            return "[]"
+        graphql.append(1)
+        number = int(next(a for a in args if a.startswith("n=")).removeprefix("n="))
         return json.dumps({"data": {"repository": {"pullRequest": made[number]}}})
     monkeypatch.setattr(measure, "gh", gh)
     dump = tmp_path / "prs.json"
     prs = measure.read_prs("o/r", "2026-10-01", "2026-10-15", dump)
     assert len(prs) == 5 and len(json.loads(dump.read_text())) == 5
     measure.report("T", prs, "o", [], [], "2026-10-01", "2026-10-15")
-    assert ": 5 listed" in capsys.readouterr().out
+    _, total = measure.list_numbers("o/r", "2026-10-01", "2026-10-15", ask)
+    assert f": {total} listed" in capsys.readouterr().out
     again = measure.read_prs("o/r", "2026-10-01", "2026-10-15", dump)  # a resume reads nothing more
-    assert len(again) == 5
+    assert len(again) == 5 and len(graphql) == 5
+    measure.main(["--since", "2026-10-01", "--until", "2026-10-15", "--team", "T=o/r", "--from-dump", str(dump)])
+    assert len(graphql) == 5 and ": 5 listed" in capsys.readouterr().out
