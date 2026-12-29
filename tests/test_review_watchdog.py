@@ -1486,6 +1486,7 @@ def test_a_red_label_run_in_a_newer_suite_stays_newest_after_a_passed_rerun_in_t
     def context(ident: int, suite: int, status: str, conclusion: str | None) -> dict:
         return {"databaseId": ident, "checkSuite": {"databaseId": suite}, "name": "web", "status": status, "conclusion": conclusion,
                 "completedAt": OLD}
+    assert "checkSuite { databaseId }" in watchdog.QUERY
     label_red = context(140797835290, 124678759500, "COMPLETED", "FAILURE")
     rerun_passed = context(140800790856, 124678759434, "COMPLETED", "SUCCESS")
     blocked = gated(7, rollup=[label_red, rerun_passed])

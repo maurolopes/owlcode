@@ -319,6 +319,7 @@ def test_a_red_label_run_in_a_newer_suite_is_not_hidden_by_a_passed_rerun_in_the
     """OWL-258: a rerun keeps its check suite with a higher run id; GitHub kept reading the red label run of the newer suite."""
     def suite(item: dict, ident: int) -> dict:
         return {**item, "checkSuite": {"databaseId": ident}}
+    assert "checkSuite { databaseId }" in gates.QUERY
     label_red = suite(run("python", "FAILURE", 300), 2000)
     rerun_passed = suite(run("python", "SUCCESS", 400), 1000)
     approved = suite(run("verdict", "SUCCESS", 500), 3000)

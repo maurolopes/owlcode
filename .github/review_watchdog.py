@@ -556,8 +556,8 @@ def run_order(context: Mapping[str, Any]) -> tuple[int, int]:
 
 def counted_checks(pull: Mapping[str, Any]) -> set[str] | None:
     """The names of the checks of the head's check rollup (the pull request's own) that are done and count: a check run whose
-    newest run (the highest `run_order`, as `red_checks` and `gates_failed.py` read it: GitHub reads a required check from the
-    newest check suite) is completed and not cancelled or stale, or a commit status that is not pending. A newer run that waits hides an
+    newest run (the highest `run_order`, as `red_checks` and `gates_failed.py` read it: the newest check suite is the inferred
+    order of GitHub's merge rule: see `run_order`) is completed and not cancelled or stale, or a commit status that is not pending. A newer run that waits hides an
     older pass. None when the rollup is not the head's (the head moved since the read: the next pass decides)."""
     for item in nodes(pull.get("commits")):
         commit = item.get("commit")
