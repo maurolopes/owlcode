@@ -24,7 +24,7 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -485,12 +485,46 @@ def gh(*args: str) -> str:
     return subprocess.run(["gh", *args], capture_output=True, text=True, check=True).stdout
 
 
+SEARCH_CAP = 1000  # GitHub's search returns at most this many results, whatever `--limit` says
+SLICE_DAYS = 7
+
+
+def list_numbers(repo: str, since: str, until: str, ask: Callable[..., str] | None = None) -> tuple[set[int], int]:
+    """The numbers of the merged pull requests created in [since, until), and the sum of the slices' sizes. The window is
+    read in slices of SLICE_DAYS days, and a slice that returns SEARCH_CAP results is split in two, down to one day: a
+    full one-day slice stops the run, because the list would be short. `ask` is `gh` (a test gives its own)."""
+    ask = ask or gh
+    numbers: set[int] = set()
+    total = 0
+
+    def read(first: date, after: date) -> None:  # the days first .. after - 1; gh's created:A..B takes both days
+        nonlocal total
+        last = after - timedelta(days=1)
+        found = json.loads(ask("pr", "list", "-R", repo, "--state", "merged", "--limit", str(SEARCH_CAP), "--json", "number",
+                               "--search", f"created:{first}..{last}"))
+        if len(found) >= SEARCH_CAP:
+            if (after - first).days <= 1:
+                sys.exit(f"{repo}: {first} holds {SEARCH_CAP} merged pull requests or more: GitHub's search cannot list them all, "
+                         "so the report would be short. Stopped.")
+            middle = first + (after - first) // 2
+            read(first, middle)
+            read(middle, after)
+            return
+        numbers.update(p["number"] for p in found)
+        total += len(found)
+
+    day, end = date.fromisoformat(since), date.fromisoformat(until)
+    while day < end:
+        read(day, min(day + timedelta(days=SLICE_DAYS), end))
+        day += timedelta(days=SLICE_DAYS)
+    return numbers, total
+
+
 def read_prs(repo: str, since: str, until: str, dump: Path | None) -> list[dict[str, Any]]:
     """The merged pull requests of the window, one GraphQL request each. With `dump`, the file is written after each one,
     and the pull requests already in it are not read again: a run that stopped (GitHub's rate limit) goes on from there."""
     owner, name = repo.split("/")
-    listed = json.loads(gh("pr", "list", "-R", repo, "--state", "merged", "--limit", "2000", "--json", "number",
-                           "--search", f"created:{since}..{until}"))
+    listed = [{"number": n} for n in list_numbers(repo, since, until)[0]]
     kept: dict[int, dict[str, Any]] = {}
     if dump and dump.is_file():
         kept = {pr["number"]: pr for pr in json.loads(dump.read_text())}
@@ -518,7 +552,7 @@ def report(title: str, prs: Sequence[Mapping[str, Any]], owner: str, runs: Seque
     if issues:
         rows += issue_numbers(issues, since, until)
         rows += decider_numbers(issues, since, until)
-    print(f"{title}, pull requests created {since} to {until} (the last day not included) and merged\n")
+    print(f"{title}, pull requests created {since} to {until} (the last day not included) and merged: {len(prs)} listed\n")
     width = max(len(name) for name, _ in rows)
     for name, value in rows:
         print(f"{name:<{width}}  {value}")
