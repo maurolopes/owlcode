@@ -2264,8 +2264,14 @@ def graph_focus_lines(graph: Mapping[str, Any], key: str, width: int) -> list[st
     def short(other: str) -> str:
         return other[len(prefix) + 1:] if prefix and other.startswith(prefix + "-") else other
 
+    narrow = width < NARROW
+
+    def more(of: str) -> str:
+        """The other blockers of `of` that are not done before its parent: `(and 199 202)`, or `*` under `NARROW` columns."""
+        return (" *" if narrow else f" (and {' '.join(short(k) for k in tree.others[of])})") if tree.others.get(of) else ""
+
     def text(other: str) -> str:
-        extra = f" (and {' '.join(short(k) for k in tree.others.get(other) or [])})" if tree.others.get(other) else ""
+        extra = more(other)
         waits = f" +{tree.waits[other]}" if tree.children[other] else ""
         return f"{HAND + ' ' if index.node[other].get('hands_off') else ''}{other}{waits}{extra}"
 
@@ -2278,8 +2284,7 @@ def graph_focus_lines(graph: Mapping[str, Any], key: str, width: int) -> list[st
             chain.append(at)
             at = tree.parent.get(at, "")
         first = f"{HAND + ' ' if index.node[chain[0]].get('hands_off') else ''}{chain[0]}"
-        if tree.others[key]:
-            first += f" (and {' '.join(short(k) for k in tree.others[key])})"
+        first += more(key)
         rest = [f"{HAND + ' ' if index.node[c].get('hands_off') else ''}{c}" for c in chain[1:]]
         lines += ["waits on", "  " + " ◂ ".join([first, *rest]) + (" ◂ …" if at else "")]
 

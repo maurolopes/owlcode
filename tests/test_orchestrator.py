@@ -5034,6 +5034,25 @@ def test_main_watch_draws_with_no_color_when_the_output_is_no_terminal(tmp_path:
     assert "build 1/3 · review 1 · you 2" in out and "\x1b[H" not in out
 
 
+def test_main_graph_draws_the_tree_and_the_focus_from_the_state_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config, state = tmp_path / "c.toml", tmp_path / "state.json"
+    config.write_text(TEST_TOML.replace('state_file = "~/.local/state/orchestrator/state.json"', f'state_file = "{state}"'))
+    orch.write_state(state, plan_of(tmp_path, owl_graph(), [])[0])
+    nothing = reads_of(RuntimeError("no read"), [])
+    assert orch.main(["--config", str(config), "--watch", "--graph", "--once"], nothing) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "◆ ABC-196 +8"
+    assert orch.main(["--config", str(config), "--graph-of", "ABC-201"], nothing) == 0
+    assert capsys.readouterr().out.startswith("ABC-201  waits on 3, 2 wait on it\n")
+    assert orch.main(["--config", str(config), "--graph-of", "ABC-1"], nothing) == 1
+    assert "ABC-1: not in the plan" in capsys.readouterr().out
+
+
+def test_the_focus_uses_the_star_and_short_marks_under_60_columns(tmp_path: Path) -> None:
+    graph = plan_of(tmp_path, owl_graph(), [])[0]["graph"]
+    assert orch.graph_focus_lines(graph, "ABC-201", 44)[3:] == ["unblocks", "  ABC-204", "  ◆ ABC-205 *"]
+    assert "*" in orch.graph_focus_lines(graph, "ABC-205", 44)[2] and "(and" in orch.graph_focus_lines(graph, "ABC-205", 100)[2]
+
+
 @pytest.mark.parametrize("label", ["hands-off", "workflow"])
 def test_the_owners_canceled_issue_keeps_its_pull_request_and_shows_in_the_row_yours(tmp_path: Path, label: str) -> None:
     runner, _, writes, clock = runner_of(tmp_path)
