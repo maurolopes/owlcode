@@ -1747,10 +1747,11 @@ def drop_comment(key: str) -> str:
 
 # -- The round's plan: what the terminal, the log and the state file show. A GUI reads the state file, never the text.
 
-PLAN_VERSION = 10  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
+PLAN_VERSION = 11  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
 # `yours` is a list of what waits on the owner, no longer a count; 4: no key `session`; 5: `pause`; 6: `pause` is a list, a row for each profile with a stop
 # 7: the state file's `hosts`, each session's host (`Hosts.record`); 8: `deciding`, the issues in Decide with a decider at work;
-# 9: `no_session`, the issues in In Progress that hold no slot; 10: `running`, `ready` and `blocked` replace `areas` (OWL-262)
+# 9: `no_session`, the issues in In Progress that hold no slot; 10: `running`, `ready` and `blocked` replace `areas` (OWL-262);
+# 11: `graph`, the blocked-by links of the open issues (OWL-261)
 NO_SLOT = "no free slot"  # the view shows no mark for this wait: the round's line has the count
 # The first words of `pick_starts`' reasons: an issue in Todo that waits for one of them is `ready`, and starts when it clears
 READY_WAITS = ("related to ", "area ", "no Area label", NO_SLOT)
@@ -1911,6 +1912,226 @@ def pr_status(issue: Mapping[str, Any], pr: Mapping[str, Any], cfg: Config, now:
     return state, why, since
 
 
+# -- The blocked-by graph (OWL-261): the plan holds the links of the open issues that the round read, and pure functions
+# compute from that data what blocks most. The view (`render`), the log (`plan_text`) and the pinned comment (`queue_lines`)
+# show the result as the section `bottlenecks`.
+
+BOTTLENECKS = 3  # the issues that the section lists
+EXACT_AT_ONCE = 12  # up to this many issues the largest set that can start at once is exact; past it, greedy in start order
+NARROW = 60  # under this width the section drops the team prefix of a key and the words `on it`
+LOG_WIDTH = 10_000  # the log and the pinned comment have no screen: the section in its wide form, with no cut
+ARROW = " ▸ "
+HAND = "◆"  # the mark of a `hands-off` issue
+
+
+def build_graph(issues: Sequence[Mapping[str, Any]], cfg: Config, runs: Collection[str]) -> dict[str, Any]:
+    """The blocked-by graph of the open issues that the round read, as plan data (keys, states and flags only): `nodes` (the issues
+    in start order, `_order`, then the end nodes by key: each with `key`, `state`, `hands_off` (a skip label), `runs` and `end`),
+    `blocks` (each open blocked-by link as `[blocker, blocked]`) and `related` (each related link as a sorted pair). A `hands-off` issue
+    is a node too. An issue that a link names and the round did not read (Backlog, Triage) is an end node with its state: it has the
+    links of the read issues only. A link to a closed issue is no link. The read gives both directions of each link."""
+    read = {str(i["identifier"]): i for i in issues if i.get("state") not in cfg.closed_states}
+    ordered = sorted(read.values(), key=_order)
+    end: dict[str, str] = {}
+    blocks: set[tuple[str, str]] = set()
+    related: set[tuple[str, str]] = set()
+
+    def named(link: Mapping[str, Any]) -> str | None:
+        key = str(link.get("key"))
+        if key in read:
+            return key
+        if link.get("state") in cfg.closed_states:
+            return None
+        end.setdefault(key, str(link.get("state")))
+        return key
+
+    for issue in ordered:
+        me = str(issue["identifier"])
+        for link in issue.get("blocked_by") or []:
+            if (other := named(link)) is not None:
+                blocks.add((other, me))
+        for link in issue.get("blocks") or []:
+            if (other := named(link)) is not None:
+                blocks.add((me, other))
+        for link in issue.get("related") or []:
+            if (other := named(link)) is not None and other != me:
+                related.add((min(me, other), max(me, other)))
+    nodes = [{"key": str(i["identifier"]), "state": str(i.get("state")), "hands_off": bool(set(i.get("labels") or []) & set(cfg.skip_labels)),
+              "runs": str(i["identifier"]) in runs, "end": False} for i in ordered]
+    nodes += [{"key": k, "state": s, "hands_off": False, "runs": False, "end": True} for k, s in sorted(end.items())]
+    position = {str(n["key"]): at for at, n in enumerate(nodes)}
+    return {"nodes": nodes, "blocks": [list(p) for p in sorted(blocks, key=lambda p: (position[p[0]], position[p[1]]))],
+            "related": [list(p) for p in sorted(related, key=lambda p: (position[p[0]], position[p[1]]))]}
+
+
+class GraphIndex:
+    """The links of a plan's `graph` as dictionaries, in the node order (start order)."""
+
+    def __init__(self, graph: Mapping[str, Any]) -> None:
+        self.node = {str(n["key"]): n for n in graph.get("nodes") or []}
+        self.keys = list(self.node)
+        self.blockers: dict[str, list[str]] = {k: [] for k in self.keys}
+        self.dependents: dict[str, list[str]] = {k: [] for k in self.keys}
+        self.related: dict[str, set[str]] = {k: set() for k in self.keys}
+        for blocker, blocked in graph.get("blocks") or []:  # `build_graph` gives each link once, between two nodes
+            self.blockers[blocked].append(blocker)
+            self.dependents[blocker].append(blocked)
+        for a, b in graph.get("related") or []:
+            self.related[a].add(b)
+            self.related[b].add(a)
+
+    def reach(self, key: str, along: Mapping[str, Sequence[str]]) -> set[str]:
+        """The keys that `along` reaches from `key` in one step or more, never `key` itself. A visited set stops a cycle."""
+        seen: set[str] = set()
+        todo = list(along[key])
+        while todo:
+            found = todo.pop()
+            if found not in seen and found != key:
+                seen.add(found)
+                todo.extend(along[found])
+        return seen
+
+
+def graph_waits(graph: Mapping[str, Any]) -> dict[str, int]:
+    """For each issue, how many open issues wait on it, directly or not."""
+    index = GraphIndex(graph)
+    return {k: len(index.reach(k, index.dependents)) for k in index.keys}
+
+
+def _largest_free(group: Sequence[str], related: Mapping[str, set[str]]) -> int:
+    """The size of the largest set of `group` with no related link inside it: exact up to `EXACT_AT_ONCE` issues, then greedy in
+    the order of `group` (the start order)."""
+    if len(group) > EXACT_AT_ONCE:
+        taken: list[str] = []
+        for key in group:
+            if not related[key] & set(taken):
+                taken.append(key)
+        return len(taken)
+    near = [sum(1 << n for n, other in enumerate(group) if other in related[key]) for key in group]
+
+    def best(left: int) -> int:
+        if not left:
+            return 0
+        low = (left & -left).bit_length() - 1
+        rest = left & ~(1 << low)
+        return max(best(rest), 1 + best(rest & ~near[low]))
+    return best((1 << len(group)) - 1)
+
+
+def graph_unblocks(graph: Mapping[str, Any]) -> dict[str, tuple[int, int | None]]:
+    """For each issue, `(how many issues it unblocks, how many of those can start at once)`: an issue that it blocks directly counts
+    when its other open blockers are all done before this issue (each is a blocker of this one, directly or not). Only an issue that
+    the round read counts (an end node cannot start). The second number is the largest set of those with no related link inside it
+    (`_largest_free`), None when no related link joins two of them."""
+    index = GraphIndex(graph)
+    found: dict[str, tuple[int, int | None]] = {}
+    for key in index.keys:
+        before = index.reach(key, index.blockers)
+        freed = [d for d in index.dependents[key] if not index.node[d].get("end")
+                 and all(b == key or b in before for b in index.blockers[d])]
+        joined = any(index.related[a] & set(freed) for a in freed)
+        found[key] = (len(freed), _largest_free(freed, index.related) if joined else None)
+    return found
+
+
+def graph_cycle(index: GraphIndex) -> list[str] | None:
+    """The first blocked-by cycle that a walk in start order finds, as keys in the order of the links with the first key again at the
+    end (`[A, B, A]`), or None. The walk keeps its own stack and a set of finished keys, so it never loops."""
+    done: set[str] = set()
+    for first in index.keys:
+        if first in done:
+            continue
+        path, steps = [first], [iter(index.dependents[first])]
+        on_path = {first}
+        while steps:
+            nxt = next(steps[-1], None)
+            if nxt is None:
+                left = path.pop()
+                done.add(left)
+                on_path.discard(left)
+                steps.pop()
+                continue
+            if nxt in on_path:
+                return [*path[path.index(nxt):], nxt]
+            if nxt not in done:
+                path.append(nxt)
+                steps.append(iter(index.dependents[nxt]))
+                on_path.add(nxt)
+    return None
+
+
+def graph_chain(graph: Mapping[str, Any]) -> tuple[list[list[str]], list[str] | None]:
+    """(the levels of the longest chain, the cycle). A level holds the keys at one depth: the length of the longest path of blockers
+    above them. The levels are those of the issues linked, directly or not, to the deepest issue (the first in start order), so an
+    issue with no link to the chain never counts. No level when no issue has a blocker. With a cycle, no level and the cycle (`graph_cycle`)."""
+    index = GraphIndex(graph)
+    if cycle := graph_cycle(index):
+        return [], cycle
+    waiting = {k: len(index.blockers[k]) for k in index.keys}
+    ready = [k for k in index.keys if not waiting[k]]
+    depth = dict.fromkeys(ready, 0)
+    while ready:
+        key = ready.pop(0)
+        for d in index.dependents[key]:
+            depth[d] = max(depth.get(d, 0), depth[key] + 1)
+            waiting[d] -= 1
+            if not waiting[d]:
+                ready.append(d)
+    top = max(depth.values(), default=0)
+    if top == 0:
+        return [], None
+    deepest = next(k for k in index.keys if depth.get(k) == top)
+    group, todo = {deepest}, [deepest]
+    while todo:
+        key = todo.pop()
+        for other in index.blockers[key] + index.dependents[key]:
+            if other not in group:
+                group.add(other)
+                todo.append(other)
+    return [[k for k in index.keys if k in group and depth[k] == d] for d in range(top + 1)], None
+
+
+def bottleneck_lines(plan: Mapping[str, Any], width: int, compact: bool = False) -> list[str]:
+    """The section `bottlenecks` as lines for a screen `width` wide, or none (a plan with no `graph`, or no issue that another waits on).
+    The heading; the `BOTTLENECKS` issues with the most issues waiting on them (ties in start order), each as `  ◆ OWL-196  unblocks 1, 8
+    wait on it` (`◆`: a `hands-off` issue; `unblocks 4 (2 at once)` when related links join some of what it frees); then the longest chain
+    (`  chain 196 ▸ 198 ▸ (4) ▸ 201 ▸ (2)`: a depth with one issue shows its key, a depth with more their count; never a team prefix) or,
+    with a blocked-by cycle, `  cycle: A ▸ B ▸ A`. Under `NARROW` columns the keys drop the team prefix and the line ends `wait`. A
+    chain that is too wide keeps its first two parts and its last two with `…` between them, and ends with its depth (`· 12 deep`).
+    `compact`, for a short screen: the heading, the first issue and the chain's line."""
+    graph = plan.get("graph")
+    if not isinstance(graph, dict):
+        return []
+    index = GraphIndex(graph)
+    waits, frees = graph_waits(graph), graph_unblocks(graph)
+    first = sorted((k for k in index.keys if waits[k]), key=lambda k: -waits[k])[:BOTTLENECKS]  # sorted() is stable: ties stay in start order
+    if not first:
+        return []
+    teams = {k.rsplit("-", 1)[0] for k in index.keys}  # a blocker of another team keeps the full keys
+    prefix, narrow = next(iter(teams)) if len(teams) == 1 else None, width < NARROW
+
+    def short(key: str, drop: bool = True) -> str:
+        return key[len(prefix) + 1:] if prefix and drop and key.startswith(prefix + "-") else key
+    rows: list[str] = []
+    for key in first:
+        count, at_once = frees[key]
+        rows.append(f"  {HAND if index.node[key].get('hands_off') else ' '} {short(key, narrow)}  unblocks {count}"
+                    f"{'' if at_once is None else f' ({at_once} at once)'}, "
+                    f"{waits[key]} wait{'' if narrow else ' on it'}")
+    levels, cycle = graph_chain(graph)
+    tail: list[str] = []
+    if cycle:
+        tail = [f"  cycle: {ARROW.join(short(k, narrow) for k in cycle)}"]
+    elif levels:
+        parts = [short(level[0]) if len(level) == 1 else f"({len(level)})" for level in levels]
+        line = "  chain " + ARROW.join(parts)
+        if len(line) > width and len(parts) > 4:
+            line = "  chain " + ARROW.join([*parts[:2], "…", *parts[-2:]]) + f" · {len(parts)} deep"
+        tail = [line]
+    lines = ["bottlenecks", *rows[:1 if compact else BOTTLENECKS], *tail]
+    return [line if len(line) <= width else line[:max(1, width - 1)] + "…" for line in lines]
+
+
 def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], cfg: Config, *, stamp: str,
                slots: Mapping[str, str], running: Sequence[str], events: Sequence[Event],
                waits: Sequence[Wait], stacks: Sequence[tuple[str, str]], by_hand: Sequence[Dropped] = (),
@@ -1975,7 +2196,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
         "slots": [{"key": k, "reason": why} for k, why in slots.items()],
         "running": runs, "ready": [{"key": w.key, "reason": w.reason} for w in ready], "blocked": blocked,
         "other_waits": [{"key": w.key, "reason": w.reason} for w in other],
-        "hands_off": hands_off,
+        "hands_off": hands_off, "graph": build_graph(issues, cfg, [r["key"] for r in runs]),
         "events": [{"event": e.kind, "key": e.key, **({"reason": e.reason} if e.reason else {}),
                     **({"model": e.model, "effort": e.effort} if e.model else {})} for e in events],
         "pause": [dict(row) for row in pause],
@@ -1986,12 +2207,12 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
 
 def shown_state(plan: Mapping[str, Any]) -> dict[str, Any]:
     """The part of a plan that the loop prints only when it changed: the counts, the slots' keys (a slot's age
-    changes each minute), `pause`, a dry run's repeated events, the three groups, the other waits, the hands-off count, the stacks, the closes by hand,
+    changes each minute), `pause`, a dry run's repeated events, the three groups, the other waits, the hands-off count, the stacks, the closes by hand, the lines of the section `bottlenecks`,
     `yours`, and each pull request's state and reason (not its `since`: a reason names its limit, never an age)."""
     return {"counts": counts_text(plan), "slots": [s["key"] for s in plan["slots"]], "pause": plan.get("pause"),
             "quiet": [e for e in plan["events"] if e["event"] in QUIET], **{k: plan.get(k) or [] for k in ("running", "ready", "blocked", "other_waits", "stacks")},
             "hands_off": plan.get("hands_off") or 0, "close_by_hand": plan.get("close_by_hand") or [],
-            "no_session": plan.get("no_session") or [],
+            "no_session": plan.get("no_session") or [], "bottlenecks": bottleneck_lines(plan, LOG_WIDTH),
             "yours": plan.get("yours"), "deciding": plan.get("deciding") or [], "prs": [{k: p[k] for k in ("key", "number", "state", "reason")} for p in plan.get("prs") or []]}
 
 
@@ -2106,9 +2327,10 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
         rows.append(("yours", " · ".join(yours)))
     width = max((len(name) for name, _ in rows), default=0) + 2
     lines += [f"{name:<{width}}{text}" for name, text in rows]
-    if not events and not rows:
+    section = bottleneck_lines(plan, LOG_WIDTH)
+    if not events and not rows and not section:
         lines.append("nothing to do")
-    return lines
+    return lines + section
 
 
 def halt_banner(plan: Mapping[str, Any]) -> list[str]:
@@ -2245,15 +2467,17 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
     """The plan as the lines of a screen `width` wide and `height` tall: the round's local time, the counts and the plan's
     age (in a narrow pane `updated` goes first, then the counts' names `b` and `r`, then the age); then the slots with the session of each
     (`slots  2 of 4: ABC-12 (busy), XYZ-7 (idle 3 min)`) and the issues in In Progress that no session works on
-    (`waits  ABC-9 (In Progress, no session works)`); then three groups, each name in bold (OWL-262): `running`, the issues
+    (`waits  ABC-9 (In Progress, no session works)`); then the section `bottlenecks` (`bottleneck_lines`: what blocks most and the
+    longest chain, from the plan's `graph`); then three groups, each name in bold (OWL-262): `running`, the issues
     that run (`●` building, `◐` in review) on wrapped lines; `ready`, the issues in Todo that start next, in their order
     after `▸`, wrapped, each with its wait reason up to its first comma (`ready_items`); `blocked`, one line per issue with its
     mark (`ABC-30 after ABC-21 (Todo)`); then `yours`: what waits on the owner with its reason (bold yellow), `deciding`: the issues in Decide with a
     decider at work, `pull requests`: each other open
     pull request on one line with its age and state (a stale one red), and `other`: the count of the `hands-off` issues, the other waits, the draft stacks,
     the closes by hand and, while two hosts are in use, the keys of each host's sessions (`hosts_text`).
-    When the plan is taller than the screen, `ready` and `blocked` take one line each, ending in `+N more`; when it is still
-    taller, the two go and `running` stays, and then the lines past the screen's last (`+N more`), so the top line always shows. The marks carry the meaning, so the lines read with no color. A pure function: the
+    When the plan is taller than the screen, `ready` and `blocked` take one line each, ending in `+N more`, and `bottlenecks`
+    keeps its heading, its first issue and its chain line; when it is still taller, `ready` and `blocked` go and `running` stays; when
+    it is still taller, `bottlenecks` goes too, and then the lines past the screen's last (`+N more`), so the top line always shows. The marks carry the meaning, so the lines read with no color. A pure function: the
     tests need no terminal. While the state file's round start is newer than its plan and its process still runs, the first line is `round running for N min
     (since HH:MM)`. With a `commit` (the installed copy's), the top line ends with `· owlcode COMMIT`; a narrow pane drops it
     before the counts' words and the age's."""
@@ -2325,19 +2549,22 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
     sections = [(name, lines) for name, lines in (("yours", yours), ("deciding", deciding), ("pull requests", prs),
                                                   ("other", [(cut(x), "") for x in other])) if lines]
     rest = [line for name, lines in sections for line in [(name, BOLD, True), *((text, code, False) for text, code in lines)]]
-    body = groups(compact=False)
-    if len(top) + len(body) + len(rest) > height:
-        body = groups(compact=True)
-    if len(top) + len(body) > height:  # still too tall: `running` keeps its lines, `ready` and `blocked` go
+    bottle, body = bottleneck_lines(plan, width), groups(compact=False)
+    if len(top) + len(bottle) + len(body) + len(rest) > height:
+        bottle, body = bottleneck_lines(plan, width, compact=True), groups(compact=True)
+    if len(top) + len(bottle) + len(body) > height:  # still too tall: `running` keeps its lines, `ready` and `blocked` go
         body = groups(compact=True, waits=False)
-    room = height - len(top) - len(body)  # the lines left for the sections, their names included
+    if len(top) + len(bottle) + len(body) > height:  # and still: `bottlenecks` goes, `running` stays
+        bottle = []
+    room = height - len(top) - len(bottle) - len(body)  # the lines left for the sections, their names included
     if len(rest) > room:  # `running` always shows; the sections take the lines left, or none
         keep = rest[:max(0, room - 1)]
         while keep and keep[-1][2]:  # never a section's name with no line under it
             keep.pop()
         dropped = sum(1 for line in rest[len(keep):] if not line[2])
         rest = [*keep, (f"  +{dropped} more", "", False)] if keep else []
-    return (top + body + [paint(text, code) for text, code, _ in rest])[:max(height, 1)]  # never taller: the pane would scroll
+    return (top + [paint(line, BOLD) if n == 0 else line for n, line in enumerate(bottle)] + body
+            + [paint(text, code) for text, code, _ in rest])[:max(height, 1)]  # never taller: the pane would scroll
 
 
 def render_all(plan: Mapping[str, Any], now: float, width: int, height: int, color: bool, tz: Any = None, commit: str = "") -> list[str]:
