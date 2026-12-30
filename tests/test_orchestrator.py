@@ -4932,6 +4932,10 @@ def test_the_tree_names_the_issues_that_no_blocked_by_link_puts_in_it(tmp_path: 
         lines = orch.graph_tree_lines(big, 80, height)
         assert len(lines) <= height and lines[-2].endswith("more roots") and lines[-1] == "no blocked-by link  ABC-900"
     assert len(orch.render_graph({"graph": big}, 80, 7)) <= 7
+    # R1-1: a blocker that sits only in `(and 3)` of another issue has a link
+    other = plan_of(tmp_path, [chain_issue(1), chain_issue(2, (1,)), chain_issue(3), chain_issue(4, (2, 3)), chain_issue(5)], [])[0]["graph"]
+    lines = orch.graph_tree_lines(other, 100, 40)
+    assert "ABC-4 (and 3)" in lines[-2] and lines[-1] == "no blocked-by link  ABC-5"
     # no blocked-by link at all: only the line
     alone = plan_of(tmp_path, [chain_issue(1), chain_issue(2, related=(1,))], [])[0]["graph"]
     assert orch.graph_tree_lines(alone, 100, 40) == ["no blocked-by link  ABC-1  ABC-2"]
@@ -4940,8 +4944,8 @@ def test_the_tree_names_the_issues_that_no_blocked_by_link_puts_in_it(tmp_path: 
 
 def test_the_tree_shows_a_cycle_as_one_line(tmp_path: Path) -> None:
     graph = plan_of(tmp_path, [chain_issue(1, (2,)), chain_issue(2, (1,)), chain_issue(3)], [])[0]["graph"]
-    assert orch.graph_tree_lines(graph, 80, 20) == ["cycle: ABC-1 ▸ ABC-2 ▸ ABC-1"]
-    assert orch.graph_tree_lines(graph, 40, 20) == ["cycle: 1 ▸ 2 ▸ 1"]
+    assert orch.graph_tree_lines(graph, 80, 20) == ["cycle: ABC-1 ▸ ABC-2 ▸ ABC-1", "no blocked-by link  ABC-3"]
+    assert orch.graph_tree_lines(graph, 40, 20) == ["cycle: 1 ▸ 2 ▸ 1", "no blocked-by link  3"]
     assert orch.graph_focus_lines(graph, "ABC-3", 80) == ["cycle: ABC-1 ▸ ABC-2 ▸ ABC-1"]
 
 
