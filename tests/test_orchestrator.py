@@ -596,7 +596,7 @@ def reads_of(issues: Any, prs: Any) -> Any:
 def test_a_round_prints_the_plan_and_writes_nothing(capsys: pytest.CaptureFixture[str]) -> None:
     assert orch.round_once(CFG, reads_of([issue("ABC-2", area="backend")], [])) is True
     assert unstamped(capsys.readouterr().out) == ["T build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium)",
-                                                  "backend  ABC-2 (starting)", '{"event": "would_start", "key": "ABC-2", "model": "claude-sonnet-5-5", "effort": "medium", "time": "T"}']
+                                                  "running  ABC-2 (starting)", '{"event": "would_start", "key": "ABC-2", "model": "claude-sonnet-5-5", "effort": "medium", "time": "T"}']
 
 
 def test_a_failed_read_logs_and_the_next_round_goes_on() -> None:
@@ -627,8 +627,8 @@ def test_main_sleeps_poll_seconds_between_rounds_and_a_failed_read_never_ends_it
     assert slept == [7, 7, 7]
     printed = unstamped(capsys.readouterr().out)
     assert [line for line in printed if not line.startswith("{")] == [  # the service's log: each line starts with its time
-        "T round failed: RuntimeError: down", "T build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium)", "docs  ABC-2 (starting)",
-        "T build 0/2 · review 0 · you 0", "would start ABC-3 (claude-sonnet-5-5, medium)", "docs  ABC-3 (starting)"]
+        "T round failed: RuntimeError: down", "T build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium)", "running  ABC-2 (starting)",
+        "T build 0/2 · review 0 · you 0", "would start ABC-3 (claude-sonnet-5-5, medium)", "running  ABC-3 (starting)"]
     assert (tmp_path / "home" / ".local" / "state" / "orchestrator" / "state.json").exists()  # the config's default path
 
 
@@ -1492,8 +1492,7 @@ def test_a_recent_run_line_of_another_starter_holds_the_start_and_its_related_li
         "ABC-635 waits: started elsewhere at 09:57 UTC, not claimed yet", "ABC-636 waits: related to ABC-635, which runs"]
     assert host.starts == [] and writes.done == []
     plan, _ = runner.plan([elsewhere], [], dry=True)
-    assert {"key": "ABC-635", "reason": "started elsewhere at 09:57 UTC, not claimed yet"} in [
-        *plan["other_waits"], *({"key": i["key"], "reason": i.get("reason")} for q in plan["areas"] for i in q["queue"])]
+    assert {"key": "ABC-635", "reason": "started elsewhere at 09:57 UTC, not claimed yet"} in plan["other_waits"]
     clock.now += 60  # the reason names the start's time, so a later round shows the same plan and the loop prints nothing new
     assert orch.shown_state(runner.plan([elsewhere], [], dry=True)[0]) == orch.shown_state(plan)
     clock.now += 390  # 600 s after the other start: its session never claimed, so this one starts
@@ -2562,7 +2561,7 @@ def test_a_follow_up_starts_only_after_its_pull_request_merged(tmp_path: Path) -
         "ABC-832 waits: after the merge of PR #57", "started ABC-60 (claude-sonnet-5-5, medium)", "started ABC-61 (claude-sonnet-5-5, medium)"]
     assert [c for _, c, _ in host.starts] == ["run-it ABC-60 start", "run-it ABC-61 start"]
     plan, _ = runner.plan([follow_up], open_pr, dry=True)
-    assert plan["other_waits"] == [{"key": "ABC-832", "reason": "after the merge of PR #57"}] and plan["areas"] == []
+    assert plan["other_waits"] == [{"key": "ABC-832", "reason": "after the merge of PR #57"}] and plan["ready"] == plan["running"] == []
     # the pull request merged (or closed): it is no longer among the open ones, and the follow-up starts
     assert runner.start_round([follow_up], [pr(758, "abc-800-other")], dry=False) == ["started ABC-832 (claude-sonnet-5-5, medium)"]
     assert orch.unmerged_origin(follow_up, open_pr) == 57 and orch.unmerged_origin(follow_up, []) is None
@@ -3200,31 +3199,52 @@ def plan_of(tmp_path: Path, issues: list[dict[str, Any]], prs: list[dict[str, An
     return runner.plan(issues, prs, dry)
 
 
-def test_the_plan_groups_the_waits_in_one_queue_per_area(tmp_path: Path) -> None:
+def test_the_plan_groups_the_issues_as_running_ready_and_blocked(tmp_path: Path) -> None:
+    # OWL-262: three groups, not one queue per Area; the Area shows only in a wait of the Area rule (distinct_areas is on here)
     issues = [issue("ABC-386", state="In Review", area="orchestrator"), issue("ABC-388", area="orchestrator"),
               issue("ABC-658", priority="low", area="orchestrator"), issue("ABC-602", size="XS", area="docs"),
               issue("ABC-636", area="docs"), issue("ABC-700", related=("ABC-602",), area="frontend"), issue("ABC-701"),
-              issue("ABC-9", state="Owner action", area="infra"), issue("ABC-5", state="In Progress", area="backend")]
+              issue("ABC-9", state="Owner action", area="infra"), issue("ABC-5", state="In Progress", area="backend"),
+              issue("ABC-30", blocked=(("ABC-388", "Todo"), ("ABC-40", "Backlog")), area="docs"),
+              issue("ABC-31", blocked=(("ABC-386", "In Review"),), area="docs")]
     plan, events = plan_of(tmp_path, issues, [pr(386, "abc-386-x"), pr(9, "abc-9-y")], max_runs=3, busy=("ABC-5",))
     assert [(e.kind, e.key) for e in events] == [("would_start", "ABC-602")]
     assert (plan["building"], plan["max_runs"], plan["reviewing"], orch.your_count(plan)) == (1, 3, 1, 1)
-    assert [(q["area"], [h["key"] for h in q["holders"]], [i["key"] for i in q["queue"]], q["next"]) for q in plan["areas"]] == [
-        ("backend", ["ABC-5"], [], None),  # ABC-9, in Merge, holds no Area: infra has no queue
-        ("orchestrator", ["ABC-386"], ["ABC-388", "ABC-658"], "ABC-388"), ("docs", ["ABC-602"], ["ABC-636"], "ABC-636")]
-    assert plan["other_waits"] == [{"key": "ABC-700", "reason": "related to ABC-602, which runs"},
-                                   {"key": "ABC-701", "reason": "no Area label: add one"}]
-    assert plan["version"] == orch.PLAN_VERSION and plan["events"] == [{"event": "would_start", "key": "ABC-602",
-                                                                                 "model": "claude-sonnet-5-5", "effort": "medium"}]
+    assert plan["running"] == [{"key": "ABC-386", "state": "In Review", "kind": "review"},  # ABC-9, in Owner action, does not run
+                               {"key": "ABC-5", "state": "In Progress", "kind": "building"},
+                               {"key": "ABC-602", "state": "starting", "kind": "building"}]
+    assert plan["ready"] == [{"key": "ABC-388", "reason": "area orchestrator: ABC-386 runs"},  # in start order: ABC-658 is low
+                             {"key": "ABC-636", "reason": "area docs: ABC-602 runs"},
+                             {"key": "ABC-700", "reason": "related to ABC-602, which runs"},
+                             {"key": "ABC-701", "reason": "no Area label: add one"},
+                             {"key": "ABC-658", "reason": "area orchestrator: ABC-386 runs"}]
+    assert plan["blocked"] == [  # the first open blocker and its state, or the draft stack
+        {"key": "ABC-30", "mark": "after ABC-388 (Todo)", "blockers": [{"key": "ABC-388", "state": "Todo"}, {"key": "ABC-40", "state": "Backlog"}]},
+        {"key": "ABC-31", "mark": "stacks on ABC-386", "blockers": [{"key": "ABC-386", "state": "In Review"}]}]
+    assert plan["other_waits"] == [] and "areas" not in plan
+    assert plan["version"] == orch.PLAN_VERSION == 10 and plan["events"] == [{"event": "would_start", "key": "ABC-602",
+                                                                                       "model": "claude-sonnet-5-5", "effort": "medium"}]
     text = orch.plan_text(plan, events)
     assert text[1:] == [
         "slots: ABC-5 (busy)",
         "would start ABC-602 (claude-sonnet-5-5, medium)",
-        "backend       ABC-5",
-        "orchestrator  ABC-386 (in review) ▸ ABC-388, ABC-658",
-        "docs          ABC-602 (starting) ▸ ABC-636",
-        "other waits   ABC-700 related to ABC-602, which runs · ABC-701 no Area label: add one",
+        "running       ABC-386 (in review), ABC-5, ABC-602 (starting)",
+        "ready         ABC-388 (area orchestrator: ABC-386 runs), ABC-636 (area docs: ABC-602 runs), "
+        "ABC-700 (related to ABC-602, which runs), ABC-701 (no Area label: add one), ABC-658 (area orchestrator: ABC-386 runs)",
+        "blocked       ABC-30 after ABC-388 (Todo), ABC-31 stacks on ABC-386",
+        "draft stacks  ABC-31 on ABC-386 (by hand: /implement)",
         "#386          ABC-386 stale: no review run 20 min after the last commit",  # its last commit is a day old
         "yours         ABC-9 #9 not clear: read the issue"]
+    assert orch.queue_lines(plan) == ["build 1/3 · review 1 · you 1", *text[3:]]  # the pinned comment: no slots, no events
+    assert orch.render(plan, T0, 54, 40, False, tz=orch.UTC)[2:12] == [
+        "running", "  ◐ ABC-386  ● ABC-5  ● ABC-602",
+        "ready", "  ▸ ABC-388 (area orchestrator: ABC-386 runs)", "    ABC-636 (area docs: ABC-602 runs)",
+        "    ABC-700 (related to ABC-602)", "    ABC-701 (no Area label: add one)", "    ABC-658 (area orchestrator: ABC-386 runs)",
+        "blocked", "  ABC-30 after ABC-388 (Todo)"]
+    # with the Area rule off (the installed config), no Area name shows anywhere
+    plan, events = plan_of(tmp_path, issues, [pr(386, "abc-386-x"), pr(9, "abc-9-y")], max_runs=3, busy=("ABC-5",), distinct_areas=False)
+    shown = "\n".join(orch.plan_text(plan, events) + orch.render(plan, T0, 54, 40, False, tz=orch.UTC))
+    assert not any(name in shown for name in ("orchestrator", "docs", "frontend", "infra", "backend"))
 
 
 def ended_space(label: str, status: str = "done") -> dict[str, Any]:
@@ -3467,39 +3487,36 @@ def test_the_plan_names_a_wait_for_a_slot_and_a_start_never_claimed(tmp_path: Pa
     plan, _ = runner.plan(todo, [], dry=True)
     assert {"key": "ABC-635", "pr": None, "reason": "no session claimed it after 2 starts"} in plan["yours"]
     assert "ABC-635" not in [w["key"] for w in plan["other_waits"]]
-    # a wait for a slot: in its Area's queue (the round's line has the count), or in the other waits with no Area
-    issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-635", area="docs"), issue("ABC-636", area="docs")]
-    plan, _ = plan_of(tmp_path, issues, [], max_runs=1, busy=("ABC-5",))
-    assert plan["other_waits"] == [] and plan["building"] == 1
-    assert [(q["area"], [i["key"] for i in q["queue"]], q["next"]) for q in plan["areas"]] == [
-        ("backend", [], None), ("docs", ["ABC-635", "ABC-636"], "ABC-635")]
-    assert "docs     ▸ ABC-635, ABC-636" in orch.plan_text(plan, [])
-    plan, _ = plan_of(tmp_path, [issue("ABC-5", state="In Progress"), issue("ABC-635")], [], max_runs=1, distinct_areas=False, busy=("ABC-5",))
-    assert plan["other_waits"] == [{"key": "ABC-635", "reason": "no free slot"}]
+    # a wait for a slot is `ready`, with or without an Area; the text shows no reason for it: the round's line has the count
+    for distinct in (True, False):
+        issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-635", area="docs"), issue("ABC-636")]
+        plan, _ = plan_of(tmp_path, issues, [], max_runs=1, busy=("ABC-5",), distinct_areas=distinct)
+        assert plan["other_waits"] == [] and plan["building"] == 1
+        assert plan["ready"] == [{"key": "ABC-635", "reason": "no free slot"},
+                                 {"key": "ABC-636", "reason": "no Area label: add one" if distinct else "no free slot"}]
+        assert ("ready    ABC-635, ABC-636 (no Area label: add one)" if distinct else "ready    ABC-635, ABC-636") in orch.plan_text(plan, [])
 
 
-def test_a_blocked_issue_queues_after_its_blocker_or_carries_a_mark(tmp_path: Path) -> None:
+def test_a_blocked_issue_names_its_first_open_blocker_and_its_state_or_its_stack(tmp_path: Path) -> None:
     issues = [issue("ABC-602", size="XS", area="docs"),
-              issue("ABC-610", priority="high", blocked=(("ABC-611", "Todo"),), area="docs"),  # after ABC-611 in the queue: no mark
+              issue("ABC-610", priority="high", blocked=(("ABC-611", "Todo"),), area="docs"),
               issue("ABC-611", area="docs"), issue("ABC-612", priority="urgent", blocked=(("ABC-602", "Todo"),), area="docs"),
               issue("ABC-613", priority="urgent", blocked=(("ABC-5", "In Progress"),), area="docs"),
               issue("ABC-614", priority="urgent", blocked=(("ABC-40", "Backlog"),), area="docs"),
               issue("ABC-615", priority="urgent", blocked=(("ABC-9", "In Review"),), area="docs"),
+              issue("ABC-616", blocked=(("ABC-1", "Todo"),), labels=("hands-off",)),  # a skip label: the hands-off count only
+              issue("ABC-617", blocked=(("ABC-1", "Todo"),), size="L"),  # size L: in `yours` only
               issue("ABC-5", state="In Progress", area="backend"), issue("ABC-9", state="In Review", area="infra")]
-    plan, _ = plan_of(tmp_path, issues, [pr(9, "abc-9-x")], max_runs=5)
-    docs = next(q for q in plan["areas"] if q["area"] == "docs")
-    assert [h["key"] for h in docs["holders"]] == ["ABC-602"]
-    assert [(i["key"], i["mark"]) for i in docs["queue"]] == [
-        ("ABC-612", None), ("ABC-613", "after ABC-5 (backend)"), ("ABC-614", "after ABC-40 (Backlog)"),
-        ("ABC-615", "stacks on ABC-9"), ("ABC-611", None), ("ABC-610", None)]
-    assert docs["next"] == "ABC-612"
-    assert docs["queue"][1]["blockers"] == [{"key": "ABC-5", "state": "In Progress", "area": "backend"}]
+    plan, _ = plan_of(tmp_path, issues, [pr(9, "abc-9-x")], max_runs=5, distinct_areas=False, busy=("ABC-5",))
+    assert [r["key"] for r in plan["running"]] == ["ABC-5", "ABC-9", "ABC-602", "ABC-611"]
+    assert plan["ready"] == []
+    assert [(b["key"], b["mark"]) for b in plan["blocked"]] == [  # in start order, each with its blocker's state, never its Area
+        ("ABC-612", "after ABC-602 (Todo)"), ("ABC-613", "after ABC-5 (In Progress)"), ("ABC-614", "after ABC-40 (Backlog)"),
+        ("ABC-615", "stacks on ABC-9"), ("ABC-610", "after ABC-611 (Todo)")]
+    assert plan["blocked"][1]["blockers"] == [{"key": "ABC-5", "state": "In Progress"}]
     assert plan["stacks"] == [{"key": "ABC-615", "on": "ABC-9"}]
-    assert "docs          ABC-602 (starting) ▸ ABC-612, ABC-613 after ABC-5 (backend), ABC-614 after ABC-40 (Backlog), " \
-           "ABC-615 stacks on ABC-9, ABC-611, ABC-610" in orch.plan_text(plan, [])
-    # a queue whose every issue is marked has no next start
-    plan, _ = plan_of(tmp_path, [issue("ABC-613", blocked=(("ABC-5", "In Progress"),), area="docs"), issue("ABC-5", state="In Progress", area="backend")], [])
-    assert next(q for q in plan["areas"] if q["area"] == "docs")["next"] is None
+    assert "blocked       ABC-612 after ABC-602 (Todo), ABC-613 after ABC-5 (In Progress), ABC-614 after ABC-40 (Backlog), " \
+           "ABC-615 stacks on ABC-9, ABC-610 after ABC-611 (Todo)" in orch.plan_text(plan, [])
 
 
 def test_the_plan_holds_no_issue_text(tmp_path: Path) -> None:
@@ -3540,16 +3557,17 @@ def test_the_loop_prints_only_changes_and_a_heartbeat_after_fifteen_quiet_minute
         return said
 
     assert loop(todo, 15) == [
-        "2026-11-02T10:00:00Z build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium)", "docs  ABC-2 (starting) ▸ ABC-3",
+        "2026-11-02T10:00:00Z build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium)", "running  ABC-2 (starting)",
+        "ready    ABC-3 (area docs: ABC-2 runs)",
         '{"event": "would_start", "key": "ABC-2", "model": "claude-sonnet-5-5", "effort": "medium", "time": "2026-11-02T10:00:00Z"}']  # then 14 quiet rounds print nothing
     assert loop(todo) == ["2026-11-02T10:15:00Z no change since 2026-11-02T10:00:00Z"]  # 15 quiet minutes
     assert loop(todo, 14) == []
     assert loop(todo) == ["2026-11-02T10:30:00Z no change since 2026-11-02T10:00:00Z"]
-    assert "docs  ABC-3 (starting)" in loop(todo[1:])  # the queue changed: it prints again
+    assert "running  ABC-3 (starting)" in loop(todo[1:])  # the queue changed: it prints again
     assert loop(OSError("down"), 2) == ["2026-11-02T10:32:00Z round failed: OSError: down",
                                         "2026-11-02T10:33:00Z round failed: OSError: down"]  # a failed round prints every time
     assert loop(todo[1:])[0] == "2026-11-02T10:34:00Z build 0/2 · review 0 · you 0"  # and the next good round prints in full
-    assert orch.json.loads(state.read_text())["areas"][0]["holders"] == [{"key": "ABC-3", "state": "starting", "kind": "building"}]
+    assert orch.json.loads(state.read_text())["running"] == [{"key": "ABC-3", "state": "starting", "kind": "building"}]
     real = runner.plan
 
     def with_event(*args: Any) -> Any:  # an event that is no dry run's repeat prints, whatever the plan
@@ -3625,12 +3643,12 @@ def test_the_queue_is_one_comment_edited_in_place(tmp_path: Path) -> None:
     assert said[-1] == "wrote the queue to ABC-900" and fake.calls == [("find", "ABC-900"), ("create", "ABC-900")]
     body = fake.held[0][1]
     assert body.startswith("Orchestrator queue at 2026-11-02T10:00:00Z.")
-    assert orch.block_lines(body) == ["build 0/2 · review 0 · you 0", "docs  ABC-2 (starting) ▸ ABC-3"]
+    assert orch.block_lines(body) == ["build 0/2 · review 0 · you 0", "running  ABC-2 (starting)", "ready    ABC-3 (area docs: ABC-2 runs)"]
     clock.now += 5 * 60
     working(runner.host, "ABC-2")
     queue_round(runner, [issue("ABC-2", state="In Progress", area="docs"), issue("ABC-3", area="docs")])
     assert fake.calls[2:] == [("update", "c1")] and len(fake.held) == 1  # the same comment, never a second one
-    assert orch.block_lines(fake.held[0][1]) == ["build 1/2 · review 0 · you 0", "docs  ABC-2 ▸ ABC-3"]
+    assert orch.block_lines(fake.held[0][1]) == ["build 1/2 · review 0 · you 0", "running  ABC-2", "ready    ABC-3 (area docs: ABC-2 runs)"]
 
 
 def test_the_queue_writes_nothing_when_nothing_changed(tmp_path: Path) -> None:
@@ -3657,7 +3675,7 @@ def test_the_queue_writes_at_most_once_per_queue_write_minutes(tmp_path: Path) -
 
 
 def test_after_a_restart_the_queue_edits_its_old_comment_and_keeps_the_rate_limit(tmp_path: Path) -> None:
-    lines = ["build 0/2 · review 0 · you 0", "docs  ABC-2 (starting)"]
+    lines = ["build 0/2 · review 0 · you 0", "running  ABC-2 (starting)"]
     other = ("c1", "A comment of the owner", "2026-11-01T09:00:00Z")
     old = ("c2", orch.comment_body(orch.QUEUE_MARK, lines, "2026-11-02T09:58:00Z"), "2026-11-02T09:58:00Z")
     fake = FakeComments([other, old])
@@ -3689,7 +3707,7 @@ def test_a_dry_run_prints_the_queue_it_would_write(tmp_path: Path) -> None:
     said = queue_round(runner, [issue("ABC-2", area="docs")])
     at = said.index("would write the queue to ABC-900:")
     assert said[at + 1:] == ["Orchestrator queue at 2026-11-02T10:00:00Z. The orchestrator edits this comment in place.", "",
-                             "```", "build 0/2 · review 0 · you 0", "docs  ABC-2 (starting)", "```"]
+                             "```", "build 0/2 · review 0 · you 0", "running  ABC-2 (starting)", "```"]
     clock.now += 10 * 60
     assert not any(line.startswith("would write") for line in queue_round(runner, [issue("ABC-2", area="docs")]))
 
@@ -4486,7 +4504,7 @@ def test_an_issue_with_any_skip_label_is_a_hands_off_count_and_the_plan_has_no_s
     # the plan has no `session` row; a skip label's issues in Todo are one count whatever the label
     issues = [issue("ABC-651", labels=("workflow",)), issue("ABC-479", labels=("workflow",), size="L")]
     plan, events = plan_of(tmp_path, issues, [])
-    assert events == [] and plan["areas"] == [] and "session" not in plan
+    assert events == [] and plan["running"] == plan["ready"] == plan["blocked"] == [] and "session" not in plan
     assert plan["hands_off"] == 2 and plan["other_waits"] == []
     assert "/implement" not in "\n".join(orch.plan_text(plan, []) + orch.render(plan, T0, 54, 40, False))
 
@@ -4521,24 +4539,25 @@ def test_with_no_skipped_issue_the_plan_shows_no_hands_off_line(tmp_path: Path) 
 
 def test_the_yours_row_of_the_text_keeps_the_count_and_the_closes_by_hand() -> None:
     plan = dict(VIEW_PLAN, hands_off=2, close_by_hand=[{"key": "ABC-7", "pr": 70, "label": ""}])
-    assert any(line.endswith("yours         2 hands-off: /queue · ABC-7 canceled: close PR 70 by hand") for line in orch.plan_text(plan, []))
-    assert orch.queue_lines(plan)[-1] == "yours         2 hands-off: /queue · ABC-7 canceled: close PR 70 by hand"
+    assert any(line.endswith("yours        2 hands-off: /queue · ABC-7 canceled: close PR 70 by hand") for line in orch.plan_text(plan, []))
+    assert orch.queue_lines(plan)[-1] == "yours        2 hands-off: /queue · ABC-7 canceled: close PR 70 by hand"
 
 
-def test_each_holder_carries_the_kind_that_the_view_marks(tmp_path: Path) -> None:
+def test_each_running_issue_carries_the_kind_that_the_view_marks(tmp_path: Path) -> None:
     issues = [issue("ABC-9", state="In Review", area="infra"), issue("ABC-5", state="In Progress", area="backend"),
-              issue("ABC-2", area="docs")]
-    plan, _ = plan_of(tmp_path, issues, [pr(9, "abc-9-x")], max_runs=3)
-    assert {q["area"]: q["holders"] for q in plan["areas"]} == {
-        "backend": [{"key": "ABC-5", "state": "In Progress", "kind": "building"}],
-        "infra": [{"key": "ABC-9", "state": "In Review", "kind": "review"}],
-        "docs": [{"key": "ABC-2", "state": "starting", "kind": "building"}]}
+              issue("ABC-2", area="docs"), issue("ABC-6", state="In Progress")]
+    plan, _ = plan_of(tmp_path, issues, [pr(9, "abc-9-x")], max_runs=4, busy=("ABC-5",))
+    assert plan["running"] == [{"key": "ABC-9", "state": "In Review", "kind": "review"},
+                               {"key": "ABC-5", "state": "In Progress", "kind": "building"},
+                               {"key": "ABC-2", "state": "starting", "kind": "building"}]
+    # ABC-6 holds no slot, as no session works on it: it shows in `no_session` only, never in `running`
+    assert plan["no_session"] == [{"key": "ABC-6", "reason": "In Progress, no session works"}]
 
 
 @pytest.mark.parametrize("state", ["Owner action"])
-def test_an_escalated_issue_holds_no_area_so_no_holder_is_marked_yours(tmp_path: Path, state: str) -> None:
+def test_an_escalated_issue_does_not_run_so_no_running_issue_is_marked_yours(tmp_path: Path, state: str) -> None:
     plan, _ = plan_of(tmp_path, [issue("ABC-4", state=state, area="infra")], [pr(4, "abc-4-x")], max_runs=3)
-    assert [h for q in plan["areas"] for h in q["holders"]] == [] and plan["yours"] == [{"key": "ABC-4", "pr": 4, "reason": "not clear: read the issue"}]
+    assert plan["running"] == [] and plan["yours"] == [{"key": "ABC-4", "pr": 4, "reason": "not clear: read the issue"}]
     assert "yours" not in orch.MARKS
 
 
@@ -4689,10 +4708,12 @@ def test_the_example_config_sets_the_canceled_state_and_the_grace_time() -> None
 
 VIEW_PLAN = {"version": 2, "time": "2026-11-10T18:30:00Z", "poll_seconds": 60, "building": 1, "max_runs": 3, "reviewing": 1,
              "yours": 3, "slots": [], "events": [], "stacks": [],
-             "areas": [{"area": "orchestrator", "holders": [{"key": "ABC-677", "state": "In Review", "kind": "review"}],
-                        "queue": [{"key": k, "mark": None} for k in ("ABC-684", "ABC-665", "ABC-672", "ABC-674", "ABC-388", "ABC-658")]},
-                       {"area": "docs", "holders": [{"key": "ABC-647", "state": "In Progress", "kind": "building"}], "queue": []}],
-             "other_waits": [{"key": "ABC-689", "reason": "no Area label: add one"}], "hands_off": 0}
+             "running": [{"key": "ABC-677", "state": "In Review", "kind": "review"}, {"key": "ABC-647", "state": "In Progress", "kind": "building"}],
+             "ready": [{"key": k, "reason": "related to ABC-677, which runs" if k == "ABC-665" else "no free slot"}
+                       for k in ("ABC-684", "ABC-665", "ABC-672", "ABC-674", "ABC-388", "ABC-658")],
+             "blocked": [{"key": "ABC-30", "mark": "after ABC-684 (Todo)", "blockers": [{"key": "ABC-684", "state": "Todo"}]},
+                         {"key": "ABC-31", "mark": "stacks on ABC-677", "blockers": [{"key": "ABC-677", "state": "In Review"}]}],
+             "other_waits": [{"key": "ABC-689", "reason": "after the merge of PR #57"}], "hands_off": 0}
 VIEW_NOW = datetime.fromisoformat("2026-11-10T18:30:12+00:00").timestamp()
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -4701,37 +4722,49 @@ def view(width: int = 54, height: int = 40, color: bool = False, now: float = VI
     return list(orch.render(plan or VIEW_PLAN, now, width, height, color, tz=orch.UTC))
 
 
-def test_the_view_wraps_the_queue_to_the_width_and_never_inside_a_key() -> None:
+def test_the_view_shows_running_ready_and_blocked_wrapped_to_the_width_and_never_inside_a_key() -> None:
+    # OWL-262: the issue's shape; a wait for a slot has no mark, and a wait's reason ends at its first comma
     assert view(54) == [
         "18:30 · build 1/3 · review 1 · you 3 · 12 s ago",  # "updated" does not fit in 54 columns
-        "orchestrator", "◐ ABC-677", "  ▸ ABC-684, ABC-665, ABC-672, ABC-674, ABC-388,", "    ABC-658",
-        "docs", "● ABC-647", "other", "  ABC-689 no Area label: add one"]
-    assert view(100)[:4] == ["18:30 · build 1/3 · review 1 · you 3 · updated 12 s ago", "orchestrator", "◐ ABC-677",
-                             "  ▸ ABC-684, ABC-665, ABC-672, ABC-674, ABC-388, ABC-658"]
+        "running", "  ◐ ABC-677  ● ABC-647",
+        "ready", "  ▸ ABC-684  ABC-665 (related to ABC-677)  ABC-672", "    ABC-674  ABC-388  ABC-658",
+        "blocked", "  ABC-30 after ABC-684 (Todo)", "  ABC-31 stacks on ABC-677",
+        "other", "  ABC-689 after the merge of PR #57"]
+    assert view(100)[:5] == ["18:30 · build 1/3 · review 1 · you 3 · updated 12 s ago", "running", "  ◐ ABC-677  ● ABC-647",
+                             "ready", "  ▸ ABC-684  ABC-665 (related to ABC-677)  ABC-672  ABC-674  ABC-388  ABC-658"]
     assert all(len(line) <= 54 for line in view(54))
+    assert view(14)[1:3] == ["running", "  ◐ ABC-677"]  # the running issues wrap too
+    assert orch.plan_text(VIEW_PLAN, [])[1:4] == [  # the log has the whole reason, and no mark for a wait for a slot
+        "running      ABC-677 (in review), ABC-647",
+        "ready        ABC-684, ABC-665 (related to ABC-677, which runs), ABC-672, ABC-674, ABC-388, ABC-658",
+        "blocked      ABC-30 after ABC-684 (Todo), ABC-31 stacks on ABC-677"]
 
 
 def test_the_view_colors_the_marks_the_counts_and_the_age_and_reads_the_same_without_color() -> None:
     lines = view(54, color=True)
     assert [ANSI.sub("", line) for line in lines] == view(54)
     assert "\x1b[1;33myou 3\x1b[0m" in lines[0] and "\x1b[90m12 s ago\x1b[0m" in lines[0]
-    assert "\x1b[34m◐ ABC-677\x1b[0m" in lines and "\x1b[32m● ABC-647\x1b[0m" in lines and "\x1b[1morchestrator\x1b[0m" in lines
-    assert lines[3].startswith("\x1b[90m  ▸ ABC-684")
+    assert lines[2] == "  \x1b[34m◐ ABC-677\x1b[0m  \x1b[32m● ABC-647\x1b[0m" and "\x1b[1mrunning\x1b[0m" in lines
+    assert "\x1b[1mready\x1b[0m" in lines and "\x1b[1mblocked\x1b[0m" in lines
+    assert lines[4].startswith("\x1b[90m  ▸ ABC-684") and lines[7] == "\x1b[90m  ABC-30 after ABC-684 (Todo)\x1b[0m"
     assert "\x1b[31m3 min ago\x1b[0m" in view(54, color=True, now=VIEW_NOW + 169)[0]  # older than three poll periods: red
     assert "you 0 ·" in view(54, color=True, plan=dict(VIEW_PLAN, yours=0))[0]  # bold yellow only when something waits on you
     failed = view(54, color=True, plan=dict(VIEW_PLAN, failed={"time": "2026-11-10T18:31:00Z", "error": "OSError"}))
     assert failed[0] == "\x1b[31m18:31 · round failed: OSError\x1b[0m" and "build 1/3" in failed[1]
 
 
-def test_the_view_shortens_each_queue_to_one_line_when_the_plan_is_taller_than_the_pane() -> None:
-    assert view(54, height=8) == [
-        "18:30 · build 1/3 · review 1 · you 3 · 12 s ago", "orchestrator", "◐ ABC-677", "  ▸ ABC-684, ABC-665, ABC-672, ABC-674 +2 more",
-        "docs", "● ABC-647", "other", "  ABC-689 no Area label: add one"]
-    assert view(54, height=6) == view(54, height=8)[:6]  # the top line and the holders always show; `other` goes first
-    many = dict(VIEW_PLAN, other_waits=[{"key": f"ABC-{n}", "reason": "no Area label: add one"} for n in range(5)])
-    assert view(54, height=9, plan=many)[-3:] == ["other", "  ABC-0 no Area label: add one", "  +4 more"]
-    assert view(54, height=5) == ["18:30 · build 1/3 · review 1 · you 3 · 12 s ago", "orchestrator", "◐ ABC-677", "docs", "● ABC-647"]
-    assert view(54, height=3) == ["18:30 · build 1/3 · review 1 · you 3 · 12 s ago", "orchestrator", "◐ ABC-677"]  # never taller
+def test_the_view_shortens_ready_and_blocked_to_one_line_each_when_the_plan_is_taller_than_the_pane() -> None:
+    assert view(54, height=9) == [
+        "18:30 · build 1/3 · review 1 · you 3 · 12 s ago", "running", "  ◐ ABC-677  ● ABC-647",
+        "ready", "  ▸ ABC-684  ABC-665 (related to ABC-677) +4 more", "blocked", "  ABC-30 after ABC-684 (Todo) +1 more",
+        "other", "  ABC-689 after the merge of PR #57"]
+    assert view(54, height=7) == view(54, height=9)[:7]  # the top line and the groups show first; `other` goes first
+    many = dict(VIEW_PLAN, other_waits=[{"key": f"ABC-{n}", "reason": "after the merge of PR #57"} for n in range(5)])
+    assert view(54, height=10, plan=many)[-3:] == ["other", "  ABC-0 after the merge of PR #57", "  +4 more"]
+    # still too tall: `ready` and `blocked` go, and `running` stays
+    assert view(54, height=6, plan=many)[:3] == ["18:30 · build 1/3 · review 1 · you 3 · 12 s ago", "running", "  ◐ ABC-677  ● ABC-647"]
+    assert "ready" not in view(54, height=6, plan=many) and "blocked" not in view(54, height=6, plan=many)
+    assert view(54, height=2) == ["18:30 · build 1/3 · review 1 · you 3 · 12 s ago", "running"]  # never taller
 
 
 def test_the_view_of_a_plan_with_no_round_yet_shows_the_failure_or_says_so() -> None:
@@ -4837,7 +4870,7 @@ def test_a_skip_label_that_only_the_fresh_read_shows_keeps_the_pull_request_too(
 
 
 def test_the_row_yours_is_part_of_what_the_loop_prints_when_it_changes() -> None:
-    plan = dict(VIEW_PLAN, areas=[], close_by_hand=[])
+    plan = dict(VIEW_PLAN, close_by_hand=[])
     assert orch.shown_state(plan) != orch.shown_state(dict(plan, close_by_hand=[{"key": "ABC-7", "pr": 70, "label": "hands-off"}]))
 
 
@@ -5423,16 +5456,25 @@ def test_the_view_shows_the_pull_requests_and_what_waits_on_the_owner_at_40_colu
     assert view(30, plan=plan)[0] == "18:30 · b 1/3 · r 1 · you 1"  # the age goes last
     assert view(40, color=True, now=VIEW_NOW + 169, plan=plan)[0].endswith("\x1b[31m3 min ago\x1b[0m")  # a stale age stays red
     assert lines[-7:] == ["yours", "  ABC-9 #9 code owner's file: owner-app…", "pull requests", "  #897 ABC-677 (12 min) in review",
-                          "  #898 ABC-647 (1 h) stale: draft, no s…", "other", "  ABC-689 no Area label: add one"]
+                          "  #898 ABC-647 (1 h) stale: draft, no s…", "other", "  ABC-689 after the merge of PR #57"]
     painted = view(40, color=True, plan=plan)
     assert "\x1b[31m  #898 ABC-647 (1 h) stale: draft, no s…\x1b[0m" in painted and "\x1b[1;33m  ABC-9 #9 code owner's file: owner-app…\x1b[0m" in painted
-    assert view(40, height=9, plan=plan)[-3:] == ["yours", "  ABC-9 #9 code owner's file: owner-app…", "  +3 more"]  # names are no lines
-    assert view(40, height=8, plan=plan)[-1] == "● ABC-647"  # no room for a name and a line: no section
+    assert view(40, height=10, plan=plan)[-3:] == ["yours", "  ABC-9 #9 code owner's file: owner-app…", "  +3 more"]  # names are no lines
+    assert view(40, height=9, plan=plan)[-1] == "  ABC-30 after ABC-684 (Todo) +1 more"  # no room for a name and a line: no section
+
+
+def test_the_view_and_the_text_read_a_state_file_from_before_the_three_groups() -> None:
+    # a plan of version 9 holds `areas` and no `running`, `ready` or `blocked`: until the next round writes, it shows no group
+    old = {k: v for k, v in VIEW_PLAN.items() if k not in ("running", "ready", "blocked")}
+    old["areas"] = [{"area": "docs", "holders": [{"key": "ABC-647", "state": "In Progress", "kind": "building"}], "queue": []}]
+    assert view(54, plan=old) == ["18:30 · build 1/3 · review 1 · you 3 · 12 s ago", "other", "  ABC-689 after the merge of PR #57"]
+    assert orch.plan_text(old, [])[1:] == ["other waits  ABC-689 after the merge of PR #57"]
+    assert orch.shown_state(old)["running"] == []
 
 
 def test_the_view_reads_a_plan_from_before_the_list_of_yours() -> None:
     assert "you 3" in view(54, plan=dict(VIEW_PLAN, yours=3))[0]
-    assert orch.your_count({"yours": 2}) == 2 and "yours" not in "\n".join(orch.plan_text(dict(VIEW_PLAN, yours=2, areas=[]), []))
+    assert orch.your_count({"yours": 2}) == 2 and "yours" not in "\n".join(orch.plan_text(dict(VIEW_PLAN, yours=2), []))
 
 
 # -- The pause while the newest Paseo session stopped on an API error --------------------------------------------
