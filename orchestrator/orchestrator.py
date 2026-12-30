@@ -2247,7 +2247,7 @@ def graph_tree_lines(graph: Mapping[str, Any], width: int, height: int) -> list[
     a `hands-off` issue; `+N`: the issues that wait on it, directly or not; `(and 199 202)`: its other blockers that are not done before its
     parent, or `*` under `NARROW` columns (where the keys drop the team prefix). The issues with no issue under them share the lines at the end
     of their parent's. A branch below depth `TREE_DEPTH` shows one line `… N more`. When the roots do not fit `height`, the last line is `+N more
-    roots`. A blocked-by cycle is one line `cycle: A ▸ B ▸ A`. The last line names each issue that the tree does not show, the issues with no
+    roots`. A blocked-by cycle is one line `cycle: A ▸ B ▸ A`, with no last line (no tree tells the roots from the free issues there). The last line names each issue that the tree does not show, the issues with no
     blocked-by link (OWL-270), in the order of the issue number: `no blocked-by link  OWL-268  ◆ OWL-143`; one that is too wide ends with `+N more`.
     It takes one line of `height`, so the roots get the rest. A graph with no blocked-by link gives only that line; an empty graph, no line."""
     tree = GraphTree(graph)
