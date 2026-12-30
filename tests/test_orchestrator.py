@@ -4816,6 +4816,70 @@ def test_the_plan_graph_holds_each_open_issue_and_each_open_link_and_the_screen_
     assert orch.graph_waits(graph)["ABC-201"] == 2 and orch.graph_unblocks(graph)["ABC-205"] == (0, None)
 
 
+GRAPH_WIDE = ["◆ ABC-196 +8", "└─ ABC-198 +7", "   ├─ ABC-200 +3", "   │  └─ ABC-201 +2",
+              "   │     └─ ABC-204  ◆ ABC-205 (and 199 202 203)", "   └─ ABC-199  ABC-202  ABC-203"]
+GRAPH_NARROW = ["◆ 196 +8", "└─ 198 +7", "   ├─ 200 +3", "   │  └─ 201 +2", "   │     └─ 204  ◆ 205 *", "   └─ 199  202  203"]
+
+
+def test_the_tree_puts_each_issue_under_the_blocker_whose_merge_unblocks_it(tmp_path: Path) -> None:
+    # OWL-263: the issue's tree at both widths
+    graph = plan_of(tmp_path, owl_graph(), [])[0]["graph"]
+    assert orch.graph_tree_lines(graph, 100, 40) == GRAPH_WIDE
+    assert orch.graph_tree_lines(graph, 44, 40) == GRAPH_NARROW
+    plan = {"graph": graph}
+    assert orch.render_graph(plan, 100, 40) == GRAPH_WIDE
+    assert orch.render_graph({}, 100, 40) == ["no graph in the plan: the service is older"]
+    assert orch.render_graph({"graph": {"nodes": [{"key": "ABC-1"}], "blocks": [], "related": []}}, 100, 40) == ["no blocked-by link in the plan"]
+
+
+def test_the_tree_keeps_the_screen_s_height_for_a_graph_of_60_issues(tmp_path: Path) -> None:
+    # a chain of 12 with 40 issues under its last, and 3 more roots with one issue each
+    issues = [chain_issue(1)] + [chain_issue(n, (n - 1,)) for n in range(2, 13)] + [chain_issue(100 + n, (12,)) for n in range(40)]
+    issues += [chain_issue(300 + n) for n in range(3)] + [chain_issue(400 + n, (300 + n,)) for n in range(3)]
+    graph = plan_of(tmp_path, issues, [])[0]["graph"]
+    assert len(graph["nodes"]) == 58
+    tall = orch.graph_tree_lines(graph, 80, 200)
+    assert len(tall) == 11 and tall[:5] == ["ABC-1 +51", "└─ ABC-2 +50", "   └─ ABC-3 +49", "      └─ ABC-4 +48", "         └─ … 48 more"]
+    assert tall[5:7] == ["ABC-300 +1", "└─ ABC-400"]  # past depth 3 a branch is one line; the roots go in the order of the most issues waiting
+    for height in (3, 6, 7, 10):
+        lines = orch.graph_tree_lines(graph, 80, height)
+        assert len(lines) <= height and lines[-1] == f"+{3 if height < 8 else 1} more roots"
+    assert orch.graph_tree_lines(graph, 80, 7)[-2:] == ["         └─ … 48 more", "+3 more roots"]
+    assert len(orch.render_graph({"graph": graph}, 80, 7)) <= 7
+
+
+def test_the_tree_shows_a_cycle_as_one_line(tmp_path: Path) -> None:
+    graph = plan_of(tmp_path, [chain_issue(1, (2,)), chain_issue(2, (1,)), chain_issue(3)], [])[0]["graph"]
+    assert orch.graph_tree_lines(graph, 80, 20) == ["cycle: ABC-1 ▸ ABC-2 ▸ ABC-1"]
+    assert orch.graph_tree_lines(graph, 40, 20) == ["cycle: 1 ▸ 2 ▸ 1"]
+    assert orch.graph_focus_lines(graph, "ABC-3", 80) == ["cycle: ABC-1 ▸ ABC-2 ▸ ABC-1"]
+
+
+def test_the_focus_shows_what_one_issue_waits_on_and_unblocks(tmp_path: Path) -> None:
+    graph = plan_of(tmp_path, owl_graph(), [])[0]["graph"]
+    assert orch.graph_focus_lines(graph, "ABC-201", 100) == [
+        "ABC-201  waits on 3, 2 wait on it", "waits on", "  ABC-200 ◂ ABC-198 ◂ ◆ ABC-196", "unblocks", "  ABC-204", "  ◆ ABC-205 (and 199 202 203)"]
+    assert orch.graph_focus_lines(graph, "ABC-196", 100) == [
+        "ABC-196  waits on 0, 8 wait on it", "unblocks", "  ABC-198 +7", "    ABC-200 +3", "      … 3 more", "    ABC-199", "    ABC-202", "    ABC-203"]
+    assert orch.graph_focus_lines(graph, "ABC-204", 100)[:3] == ["ABC-204  waits on 4, 0 wait on it", "waits on", "  ABC-201 ◂ ABC-200 ◂ ABC-198 ◂ …"]
+    assert orch.graph_focus_lines(graph, "ABC-999", 100) is None
+
+
+def test_graph_of_prints_the_focus_or_exits_1_for_a_key_the_plan_does_not_hold(tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    orch.write_state(path, plan_of(tmp_path, owl_graph(), [])[0])
+    out: list[str] = []
+    assert orch.graph_of(path, "ABC-201", out.append, 100) == 0 and out[0].startswith("ABC-201  waits on 3, 2 wait on it\n")
+    out.clear()
+    assert orch.graph_of(path, "ABC-1", out.append, 100) == 1
+    assert out == ["ABC-1: not in the plan (the round reads Todo, In Progress, In Review, Approved, Owner action and Decide)\n"]
+    out.clear()
+    assert orch.graph_of(tmp_path / "none.json", "ABC-1", out.append, 100) == 1 and "no plan yet" in out[0]
+    shown: list[str] = []
+    assert orch.watch(path, shown.append, lambda: (100, 40), False, once=True, graph=True) == 0
+    assert shown == ["\n".join(GRAPH_WIDE) + "\n"]
+
+
 def test_the_graph_marks_what_runs_reads_both_directions_and_keeps_an_unread_issue_as_an_end_node(tmp_path: Path) -> None:
     issues = [chain_issue(1, state="In Progress"), chain_issue(2, (1,)), chain_issue(3, (8,), (60,)),
               dict(chain_issue(5), blocks=[{"key": "ABC-6", "state": "Todo"}, {"key": "ABC-70", "state": "Triage"}]), chain_issue(6)]

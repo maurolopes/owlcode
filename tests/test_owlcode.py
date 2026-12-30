@@ -165,12 +165,18 @@ def test_watch_runs_the_installed_watch_as_the_service_s_user(tmp_path: Path, mo
     assert owlcode.argv_for(["watch"]) == [*run[:4], "NO_COLOR=1", *run[4:]]
     assert "watch" in owlcode.FROM_ROOT  # the service's user cannot open the owner's checkout
     monkeypatch.delenv("NO_COLOR")
+    assert owlcode.argv_for(["watch", "--graph", "--once"]) == [*run, "--graph", "--once"]
+    assert owlcode.argv_for(["graph", "ABC-201"]) == [*run[:-1], "--graph-of", "ABC-201"]  # OWL-263: as the service's user, like watch
+    assert "graph" in owlcode.FROM_ROOT
+    for bad in (["graph"], ["graph", "201"], ["graph", "ABC-1", "ABC-2"], ["graph", "--once"], ["watch", "--graph", "--graph"]):
+        with pytest.raises(owlcode.Refused):
+            owlcode.argv_for(bad)
     config.write_text(WATCH.replace('"acme-orch"', "'acme-orch'").replace('"/usr/local/lib/orchestrator"', "'/usr/local/lib/orchestrator'"))
     assert owlcode.argv_for(["watch"]) == run, "TOML's literal strings, as products() reads them"
 
 
 @pytest.mark.parametrize(("args", "text", "fault"), [
-    (["watch", "--all"], WATCH, r"owlcode watch \[--once\]: --once prints the plan one time; no other argument"),
+    (["watch", "--all"], WATCH, r"owlcode watch \[--once\] \[--graph\]: --once prints the plan one time, --graph draws the blocked-by tree; no other argument"),
     (["watch"], WATCH.replace('install_dir = "/usr/local/lib/orchestrator"', ""), r"has no \[service\] install_dir"),
     (["watch"], "[github]\nuser = \"x\"\n", r"has no \[service\] user or install_dir"),
     (["watch"], WATCH.replace('"/usr/local/lib/orchestrator"', '"lib/orchestrator"'), "install_dir 'lib/orchestrator' is not an absolute path"),
