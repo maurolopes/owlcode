@@ -448,11 +448,72 @@ def test_pick_starts_takes_priority_then_number_and_stops_at_the_free_slots() ->
     assert picked(orch.pick_starts(issues, [], 0, True, by_label)) == []
 
 
-def test_issues_of_one_priority_start_in_the_owners_order_whatever_their_sizes() -> None:
-    """The owner drags the issues in Linear: the lower `manual_order` starts first, the size does not count."""
-    issues = [issue("ABC-1", size="XS", manual_order=-10.5, area="docs"), issue("ABC-2", size="M", manual_order=-200, area="backend"),
-              issue("ABC-3", size="S", manual_order=-50, area="infra")]
+def test_issues_of_one_priority_and_one_chain_start_in_the_owners_order() -> None:
+    """The owner drags the issues in Linear: at one chain and one fan-out, the lower `manual_order` starts first."""
+    issues = [issue("ABC-1", manual_order=-10.5, area="docs"), issue("ABC-2", manual_order=-200, area="backend"),
+              issue("ABC-3", manual_order=-50, area="infra")]
     assert picked(orch.pick_starts(issues, [], 3, True, by_label)) == ["ABC-2", "ABC-3", "ABC-1"]
+
+
+def ranks_of(issues: list[dict[str, Any]], max_runs: int = 2) -> dict[str, tuple[int, int]]:
+    return orch.start_ranks(orch.build_graph(issues, CFG, ()), max_runs)
+
+
+def case_of_2026_12_30() -> list[dict[str, Any]]:
+    """OWL-266: A (M) is related to B; B (M); C (M) is blocked by A and related to B; one priority; B above A in the owner's order."""
+    return [issue("ABC-1", size="M", related=("ABC-2",), manual_order=-5), issue("ABC-2", size="M", manual_order=-50),
+            issue("ABC-3", size="M", blocked=(("ABC-1", "Todo"),), related=("ABC-2",))]
+
+
+def test_at_one_priority_the_issue_with_the_longest_chain_starts_first() -> None:
+    # the case of 2026-12-30: one free slot, B is above A in the owner's order, and A starts: its chain is A and C, 4 + 4
+    issues = case_of_2026_12_30()
+    ranks = ranks_of(issues)
+    assert ranks == {"ABC-1": (8, 1), "ABC-2": (4, 0), "ABC-3": (4, 0)}
+    assert orch.pick_starts(issues[:2], [], 1, False, by_label, ranks=ranks) == [("ABC-1", None), ("ABC-2", "related to ABC-1, which runs")]
+    assert orch.pick_starts(issues[:2], [], 1, False, by_label) == [("ABC-2", None), ("ABC-1", "related to ABC-2, which runs")]  # no ranks: no links
+    # a chain of three XS issues (1 + 1 + 1) loses to one M with an M after it (4 + 4)
+    xs = [issue("ABC-10", size="XS", manual_order=-90), issue("ABC-11", size="XS", blocked=(("ABC-10", "Todo"),)),
+          issue("ABC-12", size="XS", blocked=(("ABC-11", "Todo"),))]
+    m = [issue("ABC-20", size="M"), issue("ABC-21", size="M", blocked=(("ABC-20", "Todo"),))]
+    ranks = ranks_of(xs + m)
+    assert (ranks["ABC-10"][0], ranks["ABC-20"][0]) == (3, 8)
+    assert orch.pick_starts([xs[0], m[0]], [], 1, False, by_label, ranks=ranks) == [("ABC-20", None), ("ABC-10", "no free slot")]
+
+
+def test_at_one_chain_the_issue_that_unblocks_more_at_once_wins_then_the_owners_order() -> None:
+    # ABC-1 frees two issues that can run together; ABC-2 frees two that are related, so one at a time; ABC-2 is first in the owner's order
+    issues = [issue("ABC-1", manual_order=10), issue("ABC-2", manual_order=-10),
+              issue("ABC-3", blocked=(("ABC-1", "Todo"),)), issue("ABC-4", blocked=(("ABC-1", "Todo"),)),
+              issue("ABC-5", blocked=(("ABC-2", "Todo"),), related=("ABC-6",)), issue("ABC-6", blocked=(("ABC-2", "Todo"),))]
+    ranks = ranks_of(issues)
+    assert (ranks["ABC-1"], ranks["ABC-2"]) == ((4, 2), (4, 1))
+    assert picked(orch.pick_starts(issues[:2], [], 1, False, by_label, ranks=ranks)) == ["ABC-1"]
+    assert ranks_of(issues, max_runs=1)["ABC-1"] == (4, 1)  # capped at `max_runs`: then the owner's order decides
+    assert picked(orch.pick_starts(issues[:2], [], 1, False, by_label, ranks=ranks_of(issues, max_runs=1))) == ["ABC-2"]
+    # at one chain and one fan-out, the owner's order decides, then the number
+    same = [issue("ABC-7", manual_order=3), issue("ABC-8", manual_order=-3), issue("ABC-9")]
+    assert picked(orch.pick_starts(same, [], 3, False, by_label, ranks=ranks_of(same))) == ["ABC-8", "ABC-7", "ABC-9"]
+
+
+def test_a_higher_priority_still_starts_before_a_longer_chain() -> None:
+    issues = [issue("ABC-1", size="L"), issue("ABC-2", size="L", blocked=(("ABC-1", "Todo"),)), issue("ABC-3", size="XS", priority="high")]
+    ranks = ranks_of(issues)
+    assert ranks["ABC-1"][0] == 16 and ranks["ABC-3"][0] == 1
+    assert orch.pick_starts([issues[0], issues[2]], [], 1, False, by_label, ranks=ranks) == [("ABC-3", None), ("ABC-1", "no free slot")]
+
+
+def test_the_chain_weighs_each_size_counts_an_issue_with_none_as_2_and_never_loops_on_a_cycle() -> None:
+    issues = [issue("ABC-1", size="XS"), issue("ABC-2", size="S", blocked=(("ABC-1", "Todo"),)),
+              issue("ABC-3", size="L", blocked=(("ABC-2", "Todo"),)), issue("ABC-4", size=None, labels=("hands-off",), blocked=(("ABC-3", "Todo"),)),
+              issue("ABC-5", size="M", blocked=(("ABC-9", "Backlog"),))]  # ABC-9 is an end node: the round did not read its size
+    chains = orch.graph_chains(orch.build_graph(issues, CFG, ()))
+    assert chains == {"ABC-1": 13, "ABC-2": 12, "ABC-3": 10, "ABC-4": 2, "ABC-5": 4, "ABC-9": 6}
+    cycle = [issue("ABC-1", size="M", blocked=(("ABC-2", "Todo"),)), issue("ABC-2", size="XS", blocked=(("ABC-1", "Todo"),)),
+             issue("ABC-3", size="S", blocked=(("ABC-2", "Todo"),))]
+    chains = orch.graph_chains(orch.build_graph(cycle, CFG, ()))
+    assert chains == {"ABC-1": 7, "ABC-2": 3, "ABC-3": 2}  # the link back to ABC-1 adds nothing: the walk ends
+    assert orch.graph_chains({"nodes": [{"key": "A"}], "blocks": [["A", "A"]]}) == {"A": 2}  # a link to itself, and no size
 
 
 def test_priority_comes_before_the_owners_order() -> None:
@@ -471,7 +532,7 @@ def test_an_issue_without_the_owners_order_comes_after_the_ones_with_it_then_by_
 
 def test_pick_starts_one_run_per_area_when_distinct_areas_is_on() -> None:
     docs = [issue("ABC-635", size="XS", area="docs"), issue("ABC-602", priority="low", size="XS", area="docs"),
-            issue("ABC-645", area="frontend")]
+            issue("ABC-645", size="XS", area="frontend")]  # one size: the chain does not decide here
     assert orch.pick_starts(docs, [], 2, True, by_label) == [
         ("ABC-635", None), ("ABC-645", None), ("ABC-602", "area docs: ABC-635 runs")]
     running = [issue("ABC-9", state="In Review", area="frontend")]
@@ -595,8 +656,8 @@ def reads_of(issues: Any, prs: Any) -> Any:
 
 def test_a_round_prints_the_plan_and_writes_nothing(capsys: pytest.CaptureFixture[str]) -> None:
     assert orch.round_once(CFG, reads_of([issue("ABC-2", area="backend")], [])) is True
-    assert unstamped(capsys.readouterr().out) == ["T build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium)",
-                                                  "running  ABC-2 (starting)", '{"event": "would_start", "key": "ABC-2", "model": "claude-sonnet-5-5", "effort": "medium", "time": "T"}']
+    assert unstamped(capsys.readouterr().out) == ["T build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium, chain 2)",
+                                                  "running  ABC-2 (starting)", '{"event": "would_start", "key": "ABC-2", "model": "claude-sonnet-5-5", "effort": "medium", "chain": 2, "time": "T"}']
 
 
 def test_a_failed_read_logs_and_the_next_round_goes_on() -> None:
@@ -627,8 +688,8 @@ def test_main_sleeps_poll_seconds_between_rounds_and_a_failed_read_never_ends_it
     assert slept == [7, 7, 7]
     printed = unstamped(capsys.readouterr().out)
     assert [line for line in printed if not line.startswith("{")] == [  # the service's log: each line starts with its time
-        "T round failed: RuntimeError: down", "T build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium)", "running  ABC-2 (starting)",
-        "T build 0/2 · review 0 · you 0", "would start ABC-3 (claude-sonnet-5-5, medium)", "running  ABC-3 (starting)"]
+        "T round failed: RuntimeError: down", "T build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium, chain 2)", "running  ABC-2 (starting)",
+        "T build 0/2 · review 0 · you 0", "would start ABC-3 (claude-sonnet-5-5, medium, chain 2)", "running  ABC-3 (starting)"]
     assert (tmp_path / "home" / ".local" / "state" / "orchestrator" / "state.json").exists()  # the config's default path
 
 
@@ -652,9 +713,9 @@ def test_main_with_log_appends_each_line_to_the_file_and_a_rotation_loses_none(t
     assert orch.main(["--config", str(config), "--log", str(log)], orch.Reads(issues=lambda: answers.pop(0), prs=lambda: []), sleep, host=FakeHost()) == 0
     assert capsys.readouterr().out == ""  # every line went to the file
     old = (tmp_path / "orchestrator.log.0").read_text()
-    assert "would start ABC-2 (claude-sonnet-5-5, medium)" in old and "ABC-3" not in old
+    assert "would start ABC-2 (claude-sonnet-5-5, medium, chain 2)" in old and "ABC-3" not in old
     tail = orch.read_log_tail(log)
-    assert tail is not None and "would start ABC-3 (claude-sonnet-5-5, medium)" in tail and "ABC-2" not in tail
+    assert tail is not None and "would start ABC-3 (claude-sonnet-5-5, medium, chain 2)" in tail and "ABC-2" not in tail
 
 
 def test_main_with_log_prints_a_line_that_the_file_cannot_take(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1373,7 +1434,7 @@ def test_a_run_line_whose_write_failed_is_written_again_while_the_issue_is_in_to
     runner, host, writes, _ = runner_of(tmp_path, run_command="run-it {key} {model} {effort}")
     writes.fail = True
     todo = [issue("ABC-7", area="docs")]
-    assert runner.start_round(todo, [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium)",
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium, chain 2)",
                                                        "run line of ABC-7 failed: RuntimeError"]
     assert runner.start_round(todo, [], dry=False) == ["run line of ABC-7 failed again: RuntimeError"]
     assert runner.start_round(todo, [], dry=False) == []  # the same error prints once
@@ -1413,7 +1474,7 @@ def test_a_start_passes_the_cell_of_the_labels_it_has_now_and_writes_the_run_lin
     host, writes = FakeHost(), FakeWrites()
     runner = orch.Runner(fix_cfg(tmp_path, run_command="run-it {key} {model} {effort}"), host, writes.writes())
     issues = [issue("ABC-635", area="docs", labels=("needs-judgment",)), issue("ABC-645", area="infra", labels=("intricate",))]
-    assert runner.start_round(issues, [], dry=False) == ["started ABC-635 (claude-opus-5-5, medium)", "started ABC-645 (claude-sonnet-5-5, high)"]
+    assert runner.start_round(issues, [], dry=False) == ["started ABC-635 (claude-opus-5-5, medium, chain 2)", "started ABC-645 (claude-sonnet-5-5, high, chain 2)"]
     assert [command for _, command, _ in host.starts] == ["run-it ABC-635 claude-opus-5-5 medium", "run-it ABC-645 claude-sonnet-5-5 high"]
     assert writes.done == [("comment", "ABC-635",
                             "Run: claude-opus-5-5, effort medium; review claude-sonnet-5-5, effort high; profile claude"),
@@ -1422,17 +1483,17 @@ def test_a_start_passes_the_cell_of_the_labels_it_has_now_and_writes_the_run_lin
     # A run that added `intricate` and went back to Todo starts on the next cell.
     later = orch.Runner(fix_cfg(tmp_path, run_command="run-it {key} {model} {effort}"), FakeHost(), FakeWrites().writes())
     assert later.start_round([issue("ABC-635", area="docs", labels=("needs-judgment", "intricate"))], [], dry=False) == [
-        "started ABC-635 (claude-opus-5-5, high)"]
+        "started ABC-635 (claude-opus-5-5, high, chain 2)"]
 
 
 def test_a_dry_run_prints_the_cell_and_writes_no_run_line(tmp_path: Path) -> None:
     host = FakeHost()
     runner = orch.Runner(fix_cfg(tmp_path), host, None)
     todo = [issue("ABC-635", area="docs", labels=("intricate",))]
-    assert runner.start_round(todo, [], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, high)"]
+    assert runner.start_round(todo, [], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, high, chain 2)"]
     plan, events = runner.plan(todo, [], dry=True)
-    assert orch.plan_text(plan, events)[1] == "would start ABC-635 (claude-sonnet-5-5, high)"
-    assert plan["events"] == [{"event": "would_start", "key": "ABC-635", "model": "claude-sonnet-5-5", "effort": "high"}]
+    assert orch.plan_text(plan, events)[1] == "would start ABC-635 (claude-sonnet-5-5, high, chain 2)"
+    assert plan["events"] == [{"event": "would_start", "key": "ABC-635", "model": "claude-sonnet-5-5", "effort": "high", "chain": 2}]
     assert host.starts == []
 
 
@@ -1441,7 +1502,7 @@ def test_a_failed_run_line_keeps_the_run_and_says_so(tmp_path: Path) -> None:
     writes.fail = True
     runner = orch.Runner(fix_cfg(tmp_path), host, writes.writes())
     assert runner.start_round([issue("ABC-635", area="docs")], [], dry=False) == [
-        "started ABC-635 (claude-sonnet-5-5, medium)", "run line of ABC-635 failed: RuntimeError"]
+        "started ABC-635 (claude-sonnet-5-5, medium, chain 2)", "run line of ABC-635 failed: RuntimeError"]
     assert len(host.starts) == 1
 
 
@@ -1496,13 +1557,13 @@ def test_a_recent_run_line_of_another_starter_holds_the_start_and_its_related_li
     clock.now += 60  # the reason names the start's time, so a later round shows the same plan and the loop prints nothing new
     assert orch.shown_state(runner.plan([elsewhere], [], dry=True)[0]) == orch.shown_state(plan)
     clock.now += 390  # 600 s after the other start: its session never claimed, so this one starts
-    assert runner.start_round([elsewhere], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([elsewhere], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
 
 
 def test_a_start_writes_its_token_on_the_run_line_and_gives_the_session_the_same_one(tmp_path: Path) -> None:
     runner, host, writes, _ = runner_of(tmp_path, run_command=TOKEN_COMMAND)
     runner.host_name = "mini"
-    assert runner.start_round([todo_with()], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([todo_with()], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     assert [command for _, command, _ in host.starts] == ["run-it ABC-635 start 20261102T100000Z-mini"]
     assert writes.done == [("comment", "ABC-635",
                             "Run: claude-sonnet-5-5, effort medium; review claude-sonnet-5-5, effort high; profile claude "
@@ -1516,15 +1577,15 @@ def test_a_start_writes_its_token_on_the_run_line_and_gives_the_session_the_same
 
 def test_its_own_run_line_does_not_hold_the_retry_of_an_unclaimed_start(tmp_path: Path) -> None:
     runner, host, writes, clock = runner_of(tmp_path, run_command=TOKEN_COMMAND)
-    assert runner.start_round([todo_with()], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([todo_with()], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     own = todo_with(run_comment(writes.done[-1][2], clock.now))
     host.ended.add("s1")  # the session ended before its claim
     clock.now += 121
-    assert runner.start_round([own], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([own], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     assert len(host.starts) == 2 and host.starts[0][1] != host.starts[1][1]  # each start has its own token
     # After a restart the process keeps no table of tokens, but a token that ends with its host's name is its own: no wait.
     restarted = orch.Runner(runner.cfg, FakeHost(), FakeWrites().writes(), clock)
-    assert restarted.start_round([own], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert restarted.start_round([own], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     # Another host's token is another orchestrator's: it waits for the window.
     restarted = orch.Runner(runner.cfg, FakeHost(), FakeWrites().writes(), clock)
     restarted.host_name = "other-mac"
@@ -1592,11 +1653,11 @@ def test_a_failed_run_line_write_starts_as_before_and_writes_the_token_later(tmp
     runner.host_name = "mini"
     writes.fail = True
     assert runner.start_round([todo_with()], [], dry=False) == [
-        "started ABC-635 (claude-sonnet-5-5, medium)", "run line of ABC-635 failed: RuntimeError"]
+        "started ABC-635 (claude-sonnet-5-5, medium, chain 2)", "run line of ABC-635 failed: RuntimeError"]
     assert len(host.starts) == 1
     # No line on the issue, so no guard: another orchestrator starts it as before.
     other, other_host, _, _ = runner_of(tmp_path, run_command=TOKEN_COMMAND)
-    assert other.start_round([todo_with()], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert other.start_round([todo_with()], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     assert len(other_host.starts) == 1
     writes.fail = False  # the next round writes the same line, with the token that the session got
     assert runner.write_again([todo_with()]) == [orch.Event("run_line_written", "ABC-635", "run line of ABC-635 written on a second try")]
@@ -1773,14 +1834,14 @@ def test_main_escalates_a_fix_that_its_session_did_not_take(tmp_path: Path, caps
 
 def test_start_round_starts_the_picks_with_the_start_mode(tmp_path: Path) -> None:
     runner, host, _, _ = runner_of(tmp_path)
-    issues = [issue("ABC-635", size="XS", area="docs"), issue("ABC-602", priority="low", area="docs"), issue("ABC-645", area="frontend")]
-    assert runner.start_round(issues, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)", "started ABC-645 (claude-sonnet-5-5, medium)", "ABC-602 waits: area docs: ABC-635 runs"]
+    issues = [issue("ABC-635", size="XS", area="docs"), issue("ABC-602", priority="low", area="docs"), issue("ABC-645", size="XS", area="frontend")]
+    assert runner.start_round(issues, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 1)", "started ABC-645 (claude-sonnet-5-5, medium, chain 1)", "ABC-602 waits: area docs: ABC-635 runs"]
     assert [c for _, c, _ in host.starts] == ["run-it ABC-635 start", "run-it ABC-645 start"]
 
 
 def test_start_round_in_a_dry_run_starts_nothing(tmp_path: Path) -> None:
     runner, host, _, _ = runner_of(tmp_path)
-    assert runner.start_round([issue("ABC-635", area="docs")], [], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([issue("ABC-635", area="docs")], [], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     assert host.starts == []
 
 
@@ -1955,7 +2016,7 @@ def test_a_started_issue_is_not_started_again_while_linear_still_shows_it_in_tod
     assert len(host.starts) == 1
     host.ended.add("s1")
     clock.now += 200  # past the grace time, the session gone, and the issue still in Todo: it starts again
-    assert runner.start_round(todo, [], dry=False)[0] == "started ABC-635 (claude-sonnet-5-5, medium)"
+    assert runner.start_round(todo, [], dry=False)[0] == "started ABC-635 (claude-sonnet-5-5, medium, chain 2)"
 
 
 def test_an_issue_in_review_with_its_pull_request_open_holds_its_area(tmp_path: Path) -> None:
@@ -1963,7 +2024,7 @@ def test_an_issue_in_review_with_its_pull_request_open_holds_its_area(tmp_path: 
     issues = [issue("ABC-9", state="In Review", area="docs"), issue("ABC-635", area="docs"), issue("ABC-8", state="Approved", area="infra"),
               issue("ABC-645", area="infra")]
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == [
-        "ABC-635 waits: area docs: ABC-9 runs", "would start ABC-645 (claude-sonnet-5-5, medium)"]  # ABC-8 has no open pull request: it holds nothing
+        "ABC-635 waits: area docs: ABC-9 runs", "would start ABC-645 (claude-sonnet-5-5, medium, chain 2)"]  # ABC-8 has no open pull request: it holds nothing
 
 
 def test_an_issue_in_escalated_holds_no_area_but_holds_its_related_links(tmp_path: Path) -> None:
@@ -1973,10 +2034,10 @@ def test_an_issue_in_escalated_holds_no_area_but_holds_its_related_links(tmp_pat
     issues = [issue("ABC-9", state="Owner action", area="docs", related=("ABC-646",)), issue("ABC-635", area="docs"),
               issue("ABC-646", area="frontend"), issue("ABC-647", area="infra", related=("ABC-9",))]
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == [
-        "would start ABC-635 (claude-sonnet-5-5, medium)", "ABC-646 waits: related to ABC-9, which waits for the owner",
+        "would start ABC-635 (claude-sonnet-5-5, medium, chain 2)", "ABC-646 waits: related to ABC-9, which waits for the owner",
         "ABC-647 waits: related to ABC-9, which waits for the owner"]
     # with no open pull request it holds nothing (a question for the owner)
-    assert runner.start_round(issues, [], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, medium)", "would start ABC-646 (claude-sonnet-5-5, medium)", "would start ABC-647 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(issues, [], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, medium, chain 2)", "would start ABC-646 (claude-sonnet-5-5, medium, chain 2)", "would start ABC-647 (claude-sonnet-5-5, medium, chain 2)"]
     # the same issue in Decide holds no Area either (DECISIONS.md "Two states wait on the owner")
     decide = [dict(issues[0], state="Decide"), *issues[1:]]
     assert runner.start_round(decide, [pr(9, "abc-9-y")], dry=True) == runner.start_round(issues, [pr(9, "abc-9-y")], dry=True)
@@ -1988,14 +2049,14 @@ def test_an_issue_in_escalated_holds_no_area_but_holds_its_related_links(tmp_pat
 def test_an_issue_this_process_started_holds_no_area_in_escalated_while_its_session_lives(tmp_path: Path) -> None:
     """An interactive session stays alive after its run ends at a question for the owner."""
     runner, host, _, clock = runner_of(tmp_path, max_runs=3)
-    assert runner.start_round([issue("ABC-9", area="docs")], [], dry=False) == ["started ABC-9 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([issue("ABC-9", area="docs")], [], dry=False) == ["started ABC-9 (claude-sonnet-5-5, medium, chain 2)"]
     clock.now += CFG.claim_grace_seconds + 1
     assert host.alive("s1")
     issues = [issue("ABC-9", state="Owner action", area="docs"), issue("ABC-635", area="docs")]
-    assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == ["would start ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     # a run that asked the owner a choice moved its issue to Decide: the same
     assert runner.start_round([dict(issues[0], state="Decide"), issues[1]], [pr(9, "abc-9-y")], dry=True) == \
-        ["would start ABC-635 (claude-sonnet-5-5, medium)"]
+        ["would start ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     # in In Progress (the owner's answer, a fix round) it holds its Area again
     issues[0] = dict(issues[0], state="In Progress")
     assert runner.start_round(issues, [pr(9, "abc-9-y")], dry=True) == ["ABC-635 waits: area docs: ABC-9 runs"]
@@ -2240,7 +2301,7 @@ def test_the_setup_preflight_runs_only_before_a_real_start(tmp_path: Path) -> No
     assert calls == [] and host.starts == [], "full slots start nothing, so no preflight"
 
     # one slot free: the preflight runs once, before the start
-    assert runner.start_round(issues[1:], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(issues[1:], [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     assert calls == [1] and len(host.starts) == 1
 
     # two starts in one round: one preflight for both
@@ -2253,8 +2314,8 @@ def test_the_setup_preflight_runs_only_before_a_real_start(tmp_path: Path) -> No
 
     runner2.prestart = prestart2
     todo = [issue("ABC-8", area="backend"), issue("ABC-9", area="docs")]
-    assert runner2.start_round(todo, [], dry=False) == ["started ABC-8 (claude-sonnet-5-5, medium)",
-                                                        "started ABC-9 (claude-sonnet-5-5, medium)"]
+    assert runner2.start_round(todo, [], dry=False) == ["started ABC-8 (claude-sonnet-5-5, medium, chain 2)",
+                                                        "started ABC-9 (claude-sonnet-5-5, medium, chain 2)"]
     assert calls2 == [1] and len(host2.starts) == 2
 
 
@@ -2464,7 +2525,7 @@ def test_a_session_that_is_not_busy_does_not_hold_its_issue(tmp_path: Path) -> N
                        {"workspace_id": "w2", "label": "ABC-8 ·", "agent_status": "working"},
                        {"workspace_id": "w3", "label": "abc-7-by-hand", "agent_status": "working"}]  # not the orchestrator's label
         restarted = orch.Runner(fix_cfg(tmp_path), host, None, Clock())
-        assert restarted.start_round([issue("ABC-7", area="backend")], [], dry=False)[-1] == "started ABC-7 (claude-sonnet-5-5, medium)"
+        assert restarted.start_round([issue("ABC-7", area="backend")], [], dry=False)[-1] == "started ABC-7 (claude-sonnet-5-5, medium, chain 2)"
 
 
 def test_a_failed_session_list_starts_nothing_and_gives_one_event(tmp_path: Path) -> None:
@@ -2501,7 +2562,7 @@ def test_start_round_reads_the_area_of_a_closed_origin_once(tmp_path: Path) -> N
         return ["follow-up", "infra"]
 
     issues = [issue("ABC-50", description="Found in ABC-49"), issue("ABC-51", area="infra")]
-    assert runner.start_round(issues, [], dry=True, labels=labels) == ["would start ABC-50 (claude-sonnet-5-5, medium)", "ABC-51 waits: area infra: ABC-50 runs"]
+    assert runner.start_round(issues, [], dry=True, labels=labels) == ["would start ABC-50 (claude-sonnet-5-5, medium, chain 2)", "ABC-51 waits: area infra: ABC-50 runs"]
     assert asked == ["ABC-49"]
 
 
@@ -2520,7 +2581,7 @@ def test_start_round_never_starts_an_l_a_hands_off_a_workflow_or_a_blocked_issue
     issues = [issue("ABC-71", size="L", area="backend"), issue("ABC-72", labels=("hands-off",), area="infra"),
               issue("ABC-73", area="workflow"), issue("ABC-74", blocked=(("ABC-1", "Todo"),), area="frontend"),
               issue("ABC-75", area="docs")]
-    assert runner.start_round(issues, [], dry=False) == ["started ABC-75 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(issues, [], dry=False) == ["started ABC-75 (claude-sonnet-5-5, medium, chain 2)"]
     assert [c for _, c, _ in host.starts] == ["run-it ABC-75 start"]
 
 
@@ -2541,7 +2602,7 @@ def test_an_old_follow_up_from_a_pull_request_takes_the_area_of_the_pull_request
 
     old = issue("ABC-60", description="From: PR #50, round 2, abc, depth 1")
     assert runner.start_round([old, issue("ABC-61", area="infra")], [], dry=True, labels=labels, branch=branch) == [
-        "would start ABC-60 (claude-sonnet-5-5, medium)", "ABC-61 waits: area infra: ABC-60 runs"]
+        "would start ABC-60 (claude-sonnet-5-5, medium, chain 2)", "ABC-61 waits: area infra: ABC-60 runs"]
     assert asked == [50, "ABC-12"]
     # an open pull request is in the read already: no read of its branch (its follow-up waits for the merge)
     asked.clear()
@@ -2558,12 +2619,12 @@ def test_a_follow_up_starts_only_after_its_pull_request_merged(tmp_path: Path) -
               issue("ABC-61", area="backend", description="From: PR #75, round 1, abc, depth 1")]  # another number: #75 is not open
     open_pr = [pr(57, "abc-796-compact-header")]
     assert runner.start_round([follow_up, *others], open_pr, dry=False) == [
-        "ABC-832 waits: after the merge of PR #57", "started ABC-60 (claude-sonnet-5-5, medium)", "started ABC-61 (claude-sonnet-5-5, medium)"]
+        "ABC-832 waits: after the merge of PR #57", "started ABC-60 (claude-sonnet-5-5, medium, chain 2)", "started ABC-61 (claude-sonnet-5-5, medium, chain 2)"]
     assert [c for _, c, _ in host.starts] == ["run-it ABC-60 start", "run-it ABC-61 start"]
     plan, _ = runner.plan([follow_up], open_pr, dry=True)
     assert plan["other_waits"] == [{"key": "ABC-832", "reason": "after the merge of PR #57"}] and plan["ready"] == plan["running"] == []
     # the pull request merged (or closed): it is no longer among the open ones, and the follow-up starts
-    assert runner.start_round([follow_up], [pr(758, "abc-800-other")], dry=False) == ["started ABC-832 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([follow_up], [pr(758, "abc-800-other")], dry=False) == ["started ABC-832 (claude-sonnet-5-5, medium, chain 2)"]
     assert orch.unmerged_origin(follow_up, open_pr) == 57 and orch.unmerged_origin(follow_up, []) is None
     assert orch.unmerged_origin(issue("ABC-1", description="Found in ABC-757"), open_pr) is None
     assert orch.unmerged_origin(issue("ABC-1"), open_pr) is None
@@ -2590,16 +2651,16 @@ def test_a_failed_origin_read_holds_only_its_issue(tmp_path: Path) -> None:
 
     issues = [issue("ABC-70", description="Found in ABC-1"), issue("ABC-71", area="docs")]
     assert runner.start_round(issues, [], dry=True, labels=labels) == [
-        "ABC-70 waits: no Area label, and its origin could not be read (RuntimeError: no issue ABC-1)", "would start ABC-71 (claude-sonnet-5-5, medium)"]
+        "ABC-70 waits: no Area label, and its origin could not be read (RuntimeError: no issue ABC-1)", "would start ABC-71 (claude-sonnet-5-5, medium, chain 2)"]
 
 
 def test_a_start_that_never_claims_is_tried_once_more_then_waits(tmp_path: Path) -> None:
     runner, host, _, clock = runner_of(tmp_path)
     todo = [issue("ABC-635", area="docs")]
-    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     host.ended.add("s1")  # the session ended before its claim: Linear still says Todo
     clock.now += 121
-    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     host.ended.add("s2")
     clock.now += 121
     noted = ["ABC-635: no session claimed it after 2 starts: noted on the issue"]
@@ -2609,7 +2670,7 @@ def test_a_start_that_never_claims_is_tried_once_more_then_waits(tmp_path: Path)
     assert len(host.starts) == 2
     # once claimed (In Progress), the count goes; back in Todo later, it starts again
     runner.start_round([issue("ABC-635", state="In Progress", area="docs")], [], dry=False)
-    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
 
 
 def test_a_run_that_claimed_and_gave_the_issue_back_is_no_start_never_claimed(tmp_path: Path) -> None:
@@ -2625,7 +2686,7 @@ def test_a_run_that_claimed_and_gave_the_issue_back_is_no_start_never_claimed(tm
         return made
 
     for n in (1, 2, 3):
-        assert runner.start_round([issue("ABC-832", area="docs")], [], dry=False) == ["started ABC-832 (claude-sonnet-5-5, medium)"]
+        assert runner.start_round([issue("ABC-832", area="docs")], [], dry=False) == ["started ABC-832 (claude-sonnet-5-5, medium, chain 2)"]
         host.ended.add(f"s{n}")
         clock.now += 61
         # a round reads Todo again: the run claimed and gave it back in between
@@ -2672,8 +2733,8 @@ def test_the_example_skips_only_hands_off_and_starts_a_workflow_issue_like_any_o
     issues = [issue("ABC-72", labels=("hands-off",), area="infra"), issue("ABC-73", area="workflow"),
               issue("ABC-74", area="workflow"), issue("ABC-75", area="workflow")]
     assert runner.start_round(issues, [], dry=False) == [  # one Area, three runs: no Area rule, three slots
-        "started ABC-73 (claude-sonnet-5-5, medium)", "started ABC-74 (claude-sonnet-5-5, medium)",
-        "started ABC-75 (claude-sonnet-5-5, medium)"]
+        "started ABC-73 (claude-sonnet-5-5, medium, chain 2)", "started ABC-74 (claude-sonnet-5-5, medium, chain 2)",
+        "started ABC-75 (claude-sonnet-5-5, medium, chain 2)"]
     assert [c for _, c, _ in host.starts] == ["run-it ABC-73 start", "run-it ABC-74 start", "run-it ABC-75 start"]
 
 
@@ -3202,7 +3263,7 @@ def plan_of(tmp_path: Path, issues: list[dict[str, Any]], prs: list[dict[str, An
 def test_the_plan_groups_the_issues_as_running_ready_and_blocked(tmp_path: Path) -> None:
     # OWL-262: three groups, not one queue per Area; the Area shows only in a wait of the Area rule (distinct_areas is on here)
     issues = [issue("ABC-386", state="In Review", area="orchestrator"), issue("ABC-388", area="orchestrator"),
-              issue("ABC-658", priority="low", area="orchestrator"), issue("ABC-602", size="XS", area="docs"),
+              issue("ABC-658", priority="low", area="orchestrator"), issue("ABC-602", area="docs"),
               issue("ABC-636", area="docs"), issue("ABC-700", related=("ABC-602",), area="frontend"), issue("ABC-701"),
               issue("ABC-9", state="Owner action", area="infra"), issue("ABC-5", state="In Progress", area="backend"),
               issue("ABC-30", blocked=(("ABC-388", "Todo"), ("ABC-40", "Backlog")), area="docs"),
@@ -3213,21 +3274,21 @@ def test_the_plan_groups_the_issues_as_running_ready_and_blocked(tmp_path: Path)
     assert plan["running"] == [{"key": "ABC-386", "state": "In Review", "kind": "review"},  # ABC-9, in Owner action, does not run
                                {"key": "ABC-5", "state": "In Progress", "kind": "building"},
                                {"key": "ABC-602", "state": "starting", "kind": "building"}]
-    assert plan["ready"] == [{"key": "ABC-388", "reason": "area orchestrator: ABC-386 runs"},  # in start order: ABC-658 is low
-                             {"key": "ABC-636", "reason": "area docs: ABC-602 runs"},
-                             {"key": "ABC-700", "reason": "related to ABC-602, which runs"},
-                             {"key": "ABC-701", "reason": "no Area label: add one"},
-                             {"key": "ABC-658", "reason": "area orchestrator: ABC-386 runs"}]
+    assert plan["ready"] == [{"key": "ABC-388", "reason": "area orchestrator: ABC-386 runs", "chain": 4},  # in start order: ABC-30 waits
+                             {"key": "ABC-636", "reason": "area docs: ABC-602 runs", "chain": 2},  # on ABC-388; ABC-658 is low
+                             {"key": "ABC-700", "reason": "related to ABC-602, which runs", "chain": 2},
+                             {"key": "ABC-701", "reason": "no Area label: add one", "chain": 2},
+                             {"key": "ABC-658", "reason": "area orchestrator: ABC-386 runs", "chain": 2}]
     assert plan["blocked"] == [  # the first open blocker and its state, or the draft stack
         {"key": "ABC-30", "mark": "after ABC-388 (Todo)", "blockers": [{"key": "ABC-388", "state": "Todo"}, {"key": "ABC-40", "state": "Backlog"}]},
         {"key": "ABC-31", "mark": "stacks on ABC-386", "blockers": [{"key": "ABC-386", "state": "In Review"}]}]
     assert plan["other_waits"] == [] and "areas" not in plan
-    assert plan["version"] == orch.PLAN_VERSION == 11 and plan["events"] == [{"event": "would_start", "key": "ABC-602",
-                                                                                       "model": "claude-sonnet-5-5", "effort": "medium"}]
+    assert plan["version"] == orch.PLAN_VERSION == 12 and plan["events"] == [{"event": "would_start", "key": "ABC-602",
+                                                                                       "model": "claude-sonnet-5-5", "effort": "medium", "chain": 2}]
     text = orch.plan_text(plan, events)
     assert text[1:] == [
         "slots: ABC-5 (busy)",
-        "would start ABC-602 (claude-sonnet-5-5, medium)",
+        "would start ABC-602 (claude-sonnet-5-5, medium, chain 2)",
         "running       ABC-386 (in review), ABC-5, ABC-602 (starting)",
         "ready         ABC-388 (area orchestrator: ABC-386 runs), ABC-636 (area docs: ABC-602 runs), "
         "ABC-700 (related to ABC-602, which runs), ABC-701 (no Area label: add one), ABC-658 (area orchestrator: ABC-386 runs)",
@@ -3260,14 +3321,14 @@ def ended_space(label: str, status: str = "done") -> dict[str, Any]:
 def test_an_agent_that_the_list_shows_at_rest_before_its_claim_is_tried_again_in_the_next_round(tmp_path: Path) -> None:
     runner, host, _, clock = runner_of(tmp_path)
     todo = [issue("ABC-635", area="docs")]
-    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     clock.now += 10
     host.spaces = [ended_space("ABC-635 ·", "working")]
     assert runner.start_round(todo, [], dry=False) == []  # a working agent keeps the wait of today
     host.spaces = []
     assert runner.start_round(todo, [], dry=False) == []  # an agent that the list does not show keeps it too
     host.spaces = [ended_space("ABC-635 ·", "done")]  # in error or closed, before the claim
-    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
     assert [label for label, _, _ in host.starts] == ["ABC-635 ·", "ABC-635 · #2"]
     # The new start is a session that the list does not show as at rest: an older session at rest does not end it.
     host.spaces = [ended_space("ABC-635 ·", "done"), ended_space("ABC-635 · #2", "working")]
@@ -3281,7 +3342,7 @@ def test_an_ended_start_holds_no_slot_for_its_own_retry(tmp_path: Path) -> None:
     clock.now += 10
     host.spaces = [ended_space("ABC-635 ·")]
     assert runner.held(todo, [], frozenset()) == {"ABC-635": "started 1 min ago, not claimed yet"}
-    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-635 (claude-sonnet-5-5, medium, chain 2)"]
 
 
 def test_the_second_miss_writes_one_note_with_the_last_error_line_and_no_third_start(tmp_path: Path) -> None:
@@ -3331,8 +3392,8 @@ def test_an_answered_decision_starts_and_a_failed_note_is_tried_again(tmp_path: 
                       comments=[{"created": stamp(0), "body": "The owner's call, 2026-12-07: option 2."}])
     in_text = issue("ABC-8", description=OPEN_CHOICE.replace("30.", "30.\n\n- **Decider's answer, 2026-12-07:** option 1."),
                     area="backend")
-    assert runner.start_round([in_comment, in_text], [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium)",
-                                                                        "started ABC-8 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([in_comment, in_text], [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium, chain 2)",
+                                                                        "started ABC-8 (claude-sonnet-5-5, medium, chain 2)"]
     assert not [w for w in writes.done if w[0] == "move"]
     other, other_host, other_writes, _ = runner_of(tmp_path)
     other_writes.fail = True  # the comment fails, before the move: the issue stays in Todo
@@ -3462,7 +3523,7 @@ def test_a_failed_history_read_and_a_failed_tail_leave_the_count_and_the_note_st
     other = orch.Runner(fix_cfg(tmp_path), host, writes.writes(), clock)
     other.start_round([issue("ABC-7", area="docs")], [], dry=False)
     host.spaces = [{"workspace_id": "s1", "label": "unrelated", "agent_status": "done"}]
-    assert other.start_round([issue("ABC-7", area="docs")], [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium)"]
+    assert other.start_round([issue("ABC-7", area="docs")], [], dry=False) == ["started ABC-7 (claude-sonnet-5-5, medium, chain 2)"]
     assert other.errors == {"ABC-7": ""}
 
 
@@ -3498,8 +3559,8 @@ def test_the_plan_names_a_wait_for_a_slot_and_a_start_never_claimed(tmp_path: Pa
         issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-635", area="docs"), issue("ABC-636")]
         plan, _ = plan_of(tmp_path, issues, [], max_runs=1, busy=("ABC-5",), distinct_areas=distinct)
         assert plan["other_waits"] == [] and plan["building"] == 1
-        assert plan["ready"] == [{"key": "ABC-635", "reason": "no free slot"},
-                                 {"key": "ABC-636", "reason": "no Area label: add one" if distinct else "no free slot"}]
+        assert plan["ready"] == [{"key": "ABC-635", "reason": "no free slot", "chain": 2},
+                                 {"key": "ABC-636", "reason": "no Area label: add one" if distinct else "no free slot", "chain": 2}]
         assert ("ready    ABC-635, ABC-636 (no Area label: add one)" if distinct else "ready    ABC-635, ABC-636") in orch.plan_text(plan, [])
 
 
@@ -3514,7 +3575,7 @@ def test_a_blocked_issue_names_its_first_open_blocker_and_its_state_or_its_stack
               issue("ABC-617", blocked=(("ABC-1", "Todo"),), size="L"),  # size L: in `yours` only
               issue("ABC-5", state="In Progress", area="backend"), issue("ABC-9", state="In Review", area="infra")]
     plan, _ = plan_of(tmp_path, issues, [pr(9, "abc-9-x")], max_runs=5, distinct_areas=False, busy=("ABC-5",))
-    assert [r["key"] for r in plan["running"]] == ["ABC-5", "ABC-9", "ABC-602", "ABC-611"]
+    assert [r["key"] for r in plan["running"]] == ["ABC-5", "ABC-9", "ABC-611", "ABC-602"]  # ABC-611 blocks ABC-610: the longer chain
     assert plan["ready"] == []
     assert [(b["key"], b["mark"]) for b in plan["blocked"]] == [  # in start order, each with its blocker's state, never its Area
         ("ABC-612", "after ABC-602 (Todo)"), ("ABC-613", "after ABC-5 (In Progress)"), ("ABC-614", "after ABC-40 (Backlog)"),
@@ -3563,9 +3624,9 @@ def test_the_loop_prints_only_changes_and_a_heartbeat_after_fifteen_quiet_minute
         return said
 
     assert loop(todo, 15) == [
-        "2026-11-02T10:00:00Z build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium)", "running  ABC-2 (starting)",
+        "2026-11-02T10:00:00Z build 0/2 · review 0 · you 0", "would start ABC-2 (claude-sonnet-5-5, medium, chain 2)", "running  ABC-2 (starting)",
         "ready    ABC-3 (area docs: ABC-2 runs)",
-        '{"event": "would_start", "key": "ABC-2", "model": "claude-sonnet-5-5", "effort": "medium", "time": "2026-11-02T10:00:00Z"}']  # then 14 quiet rounds print nothing
+        '{"event": "would_start", "key": "ABC-2", "model": "claude-sonnet-5-5", "effort": "medium", "chain": 2, "time": "2026-11-02T10:00:00Z"}']  # then 14 quiet rounds print nothing
     assert loop(todo) == ["2026-11-02T10:15:00Z no change since 2026-11-02T10:00:00Z"]  # 15 quiet minutes
     assert loop(todo, 14) == []
     assert loop(todo) == ["2026-11-02T10:30:00Z no change since 2026-11-02T10:00:00Z"]
@@ -4436,7 +4497,7 @@ def test_a_failed_read_or_list_gives_its_error_type_and_the_round_goes_on(tmp_pa
     host.spaces = [space(), space("ABC-8 ·", workspace="w8")]
     final = FinalReads({"ABC-7": RuntimeError("Linear is down"), "ABC-8": ("Done", NOW - 13 * HOUR)})  # type: ignore[dict-item]
     _, events = runner.plan([issue("ABC-3", area="docs")], [], False, final=final)
-    assert [e.text for e in events] == ["started ABC-3 (claude-sonnet-5-5, medium)", "close of the workspace of ABC-7: reading the issue failed: RuntimeError",
+    assert [e.text for e in events] == ["started ABC-3 (claude-sonnet-5-5, medium, chain 2)", "close of the workspace of ABC-7: reading the issue failed: RuntimeError",
                                         "closed the workspace of ABC-8 (Done 13 h ago)"]
 
     class NoList(FakeHost):
@@ -4796,7 +4857,7 @@ def test_the_plan_graph_holds_each_open_issue_and_each_open_link_and_the_screen_
     # OWL-261: the issue's graph gives the issue's lines at both widths
     plan, _ = plan_of(tmp_path, owl_graph(), [])
     graph = plan["graph"]
-    assert plan["version"] == orch.PLAN_VERSION == 11
+    assert plan["version"] == orch.PLAN_VERSION == 12
     assert [(n["key"], n["hands_off"], n["runs"], n["end"]) for n in graph["nodes"]] == [
         (f"ABC-{n}", n in (196, 205), False, False) for n in (196, 198, 199, 200, 201, 202, 203, 204, 205)]
     assert graph["blocks"][:3] == [["ABC-196", "ABC-198"], ["ABC-198", "ABC-199"], ["ABC-198", "ABC-200"]] and len(graph["blocks"]) == 13
@@ -4837,6 +4898,29 @@ def test_the_graph_marks_what_runs_reads_both_directions_and_keeps_an_unread_iss
     lines = screen(plan, 100)
     assert lines[lines.index("bottlenecks"):][:3] == ["bottlenecks", "    ABC-5  unblocks 1, 2 wait on it", "    ABC-1  unblocks 0, 1 wait on it"]  # ABC-2 waits on ABC-9 too
     assert lines[1].startswith("slots") and lines[2] == "bottlenecks"  # the section follows the `slots` line
+
+
+def test_the_round_starts_the_longest_chain_and_the_log_and_the_view_show_each_chain(tmp_path: Path) -> None:
+    # OWL-266, the case of 2026-12-30 with one slot: ABC-1 starts, and the log line of the start says its chain
+    plan, events = plan_of(tmp_path, case_of_2026_12_30(), [], max_runs=1, distinct_areas=False)
+    assert [(e.kind, e.key, e.chain) for e in events] == [("would_start", "ABC-1", 8)]
+    assert orch.plan_text(plan, events)[1] == "would start ABC-1 (claude-sonnet-5-5, medium, chain 8)"
+    assert plan["ready"] == [{"key": "ABC-2", "reason": "related to ABC-1, which runs", "chain": 4}]
+    lines = screen(plan, 100)
+    assert lines[lines.index("ready"):][:2] == ["ready", "  ▸ ABC-2 (chain 4, related to ABC-1)"]
+    # no free slot: both wait in the start order, ABC-1 first, whatever the owner's order
+    busy = [*case_of_2026_12_30(), issue("ABC-7", state="In Progress")]
+    plan, _ = plan_of(tmp_path, busy, [], max_runs=1, distinct_areas=False, busy=("ABC-7",))
+    full = dict(plan, ready=[{"key": "ABC-1", "reason": orch.NO_SLOT, "chain": 8},
+                             {"key": "ABC-2", "reason": "related to ABC-1, which runs", "chain": 4}])
+    assert [r["key"] for r in plan["ready"]] == ["ABC-1", "ABC-2"]
+    lines = screen(full, 100)
+    assert lines[lines.index("ready"):][:2] == ["ready", "  ▸ ABC-1 (chain 8)  ABC-2 (chain 4, related to ABC-1)"]
+    lines = screen(full, 59)  # under 60 columns: no chain
+    assert lines[lines.index("ready"):][:2] == ["ready", "  ▸ ABC-1  ABC-2 (related to ABC-1)"]
+    lines = screen(full, 60)
+    assert lines[lines.index("ready") + 1].startswith("  ▸ ABC-1 (chain 8)")
+    assert orch.ready_items({"ready": [{"key": "ABC-5", "reason": orch.NO_SLOT}]}, chain=True) == ["ABC-5"]  # a plan from before the chain
 
 
 def test_an_issue_from_backlog_that_blocks_shows_as_a_bottleneck_and_starts_the_chain(tmp_path: Path) -> None:
@@ -6561,8 +6645,8 @@ def test_a_start_builds_its_command_from_the_cells_profile_and_names_it_on_the_r
     runner = orch.Runner(cfg, host, writes.writes(), Clock())
     runner.host_name = "mini"
     hard, easy = issue("ABC-7", area="docs", labels=("intricate",)), issue("ABC-8", area="infra")
-    assert runner.start_round([hard, easy], [], dry=False) == ["started ABC-7 (claude-opus-5-5, high)",
-                                                              "started ABC-8 (pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash, high)"]
+    assert runner.start_round([hard, easy], [], dry=False) == ["started ABC-7 (claude-opus-5-5, high, chain 2)",
+                                                              "started ABC-8 (pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash, high, chain 2)"]
     [(_, claude, _), (_, pi, _)] = host.starts
     assert " --provider claude --model claude-opus-5-5 --thinking high --mode auto '/implement ABC-7 start 20261102T100000Z-mini'" in claude
     assert " --provider pi --model pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash --thinking high '/skill:implement ABC-8 start " in pi
@@ -6810,7 +6894,7 @@ def test_a_stop_of_one_profile_pauses_its_cells_and_the_other_cells_start(tmp_pa
     plan, events = runner.plan([plain, hard], [], dry=False)
     assert PAUSED_LITHOS in orch.plan_text(plan, events)
     assert plan["pause"] == [{"profile": "pi-lithosai", "key": "ABC-1", "cause": LITHOS_STOP[1], "phase": "paused"}]
-    assert [e.text for e in events if e.kind == "started"] == ["started ABC-3 (claude-opus-5-5, high)"]
+    assert [e.text for e in events if e.kind == "started"] == ["started ABC-3 (claude-opus-5-5, high, chain 2)"]
     assert plan["other_waits"] == [{"key": "ABC-2", "reason": "its cell runs on pi-lithosai, which is paused"}]
     assert [label for label, _, _ in host.starts] == ["ABC-3 ·"]
     assert " --label profile=claude " in host.starts[0][1] and " --provider claude " in host.starts[0][1]
@@ -6823,7 +6907,7 @@ def test_a_stop_of_one_profile_pauses_its_cells_and_the_other_cells_start(tmp_pa
     host.pauses = {}  # the owner archived the stopped agent: the issue starts on its cell
     events = runner.plan([plain], [], dry=False)[1]
     assert [e.text for e in events] == ["resumed (pi-lithosai): the newest session no longer shows no credit left on the provider",
-                                        "started ABC-2 (pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash, high)"]
+                                        "started ABC-2 (pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash, high, chain 2)"]
     assert len(writes.done) == 2  # one run line for each start
 
 
@@ -6832,7 +6916,7 @@ def test_a_stop_of_the_other_profile_holds_the_intricate_issues_only(tmp_path: P
     host.pauses = {"claude": ("ABC-5", "the usage limit")}
     plain, hard = issue("ABC-2", area="docs"), issue("ABC-3", area="infra", labels=("intricate",))
     plan, events = runner.plan([plain, hard], [], dry=False)
-    assert [e.text for e in events if e.kind == "started"] == ["started ABC-2 (pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash, high)"]
+    assert [e.text for e in events if e.kind == "started"] == ["started ABC-2 (pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash, high, chain 2)"]
     assert plan["other_waits"] == [{"key": "ABC-3", "reason": "its cell runs on claude, which is paused"}]
     assert "paused (claude): the usage limit (the newest session, of ABC-5, stopped on an API error)" in orch.plan_text(plan, events)
 
@@ -6875,7 +6959,7 @@ def test_each_profile_has_its_own_retry_and_window(tmp_path: Path) -> None:
     assert len(host.wakes) == 2, "no second retry"
     hard, plain = issue("ABC-3", area="infra", labels=("intricate",)), issue("ABC-2", area="docs")
     assert runner.start_round([plain, hard], [], dry=False) == [
-        "ABC-2 waits: its cell runs on pi-lithosai, which is paused", "started ABC-3 (claude-opus-5-5, high)"]
+        "ABC-2 waits: its cell runs on pi-lithosai, which is paused", "started ABC-3 (claude-opus-5-5, high, chain 2)"]
 
 
 def test_a_stop_holds_the_wake_the_start_and_the_escalation_of_its_profile_only(tmp_path: Path) -> None:
@@ -6911,13 +6995,13 @@ def test_a_failed_check_of_one_profile_halts_only_its_cells(tmp_path: Path) -> N
     plain, hard = issue("ABC-2", area="docs"), issue("ABC-3", area="infra", labels=("intricate",))
     assert runner.start_round([plain, hard], [], dry=False) == [
         "no start of a cell on claude this round: the setup preflight failed",
-        "ABC-3 waits: its cell runs on claude, which is halted", "started ABC-2 (pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash, high)"]
+        "ABC-3 waits: its cell runs on claude, which is halted", "started ABC-2 (pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash, high, chain 2)"]
     assert [label for label, _, _ in host.starts] == ["ABC-2 ·"]
     assert runner.halt.scope == {"claude"} and runner.halt.text() == f"cells on claude only: {claude_key}"
     # the halt holds the next round's start of its cell, says nothing new about the same failed check, and starts the other
     later = [issue("ABC-4", area="backend"), issue("ABC-5", area="frontend", labels=("intricate",))]
     assert runner.start_round(later, [], dry=False) == ["ABC-5 waits: its cell runs on claude, which is halted",
-                                                        "started ABC-4 (pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash, high)"]
+                                                        "started ABC-4 (pi-lithosai/deepseek-ai/DeepSeek-V4.1-Flash, high, chain 2)"]
     # a failed check that no profile owns halts every start, as before
     runner2, host2, _, _ = mixed_runner(tmp_path)
     runner2.prestart = lambda: [(orch.OK, "Linear: answers"), (orch.FAIL, "Paseo daemon profile: cannot verify the running daemon")]
@@ -7332,7 +7416,7 @@ def test_a_halt_of_every_start_narrows_to_the_profile_whose_check_still_fails(tm
     assert runner.halt.scope == {"pi-lithosai"}
     assert runner.halt.text() == "cells on pi-lithosai only: inference profile: pi-lithosai, its key is not in the keychain"
     assert runner.start_round([plain, hard], [], dry=False) == ["ABC-2 waits: its cell runs on pi-lithosai, which is halted",
-                                                                "started ABC-3 (claude-opus-5-5, high)"]
+                                                                "started ABC-3 (claude-opus-5-5, high, chain 2)"]
     fails[:] = []
     assert runner.halt.recover(runner.cfg, runner.halt.next_check) is not None and runner.halt.cause is None
 
@@ -8698,15 +8782,15 @@ def test_a_fast_lane_collecting_follow_up_waits_for_findings_or_age(tmp_path: Pa
     clock.now = datetime(2026, 12, 20, 11, 0, tzinfo=UTC).timestamp()  # one hour of age
     waits = ["ABC-9 waits: collects findings (1 of 4) until 2026-12-21 10:00"]
     assert runner.start_round([hold_issue(1)], [], dry=True) == waits
-    assert runner.start_round([hold_issue(4)], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([hold_issue(4)], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium, chain 2)"]
     clock.now = datetime(2026, 12, 21, 10, 0, tzinfo=UTC).timestamp()  # 24 hours of age
-    assert runner.start_round([hold_issue(1)], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round([hold_issue(1)], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium, chain 2)"]
 
 
 def test_the_follow_up_hold_has_exceptions_and_an_off_switch(tmp_path: Path) -> None:
     runner, _, _, clock = runner_of(tmp_path, max_runs=9, follow_up_hold_findings=4, follow_up_hold_hours=24)
     clock.now = datetime(2026, 12, 20, 11, 0, tzinfo=UTC).timestamp()
-    starts = ["would start ABC-9 (claude-sonnet-5-5, medium)"]
+    starts = ["would start ABC-9 (claude-sonnet-5-5, medium, chain 2)"]
     assert runner.start_round([hold_issue(1, priority="high")], [], dry=True) == starts
     assert runner.start_round([hold_issue(1, priority="urgent")], [], dry=True) == starts
     plain = hold_issue(1) | {"labels": ["docs", "follow-up"]}  # the owner moved it to Todo: no fast-lane
@@ -8727,7 +8811,7 @@ def test_the_follow_up_hold_works_with_one_key_and_counts_only_findings(tmp_path
     clock.now = clock_at
     assert only_age.start_round([hold_issue(1)], [], dry=True) == ["ABC-9 waits: collects findings until 2026-12-21 10:00"]
     undated = {k: v for k, v in hold_issue(1).items() if k != "created"}
-    assert only_age.start_round([undated], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium)"], "no creation time: no hold"
+    assert only_age.start_round([undated], [], dry=True) == ["would start ABC-9 (claude-sonnet-5-5, medium, chain 2)"], "no creation time: no hold"
     text = "From: PR #5\n\n## From PR #5\n\n- [ ] R1-1 a\n  - [x] R1-2 b\n\n## Notes\n\n- [ ] not a finding\n"
     assert orch.finding_count({"description": text}) == 2
 
@@ -8741,7 +8825,7 @@ def test_a_measurement_run_that_ends_with_no_branch_is_no_failure_and_starts_no_
     runner, host, writes, clock = runner_of(tmp_path)
     measured = "Found in ABC-1\nResult: a comment\n\n## Done when\n\n* the count of failed sends of 7 days"
     todo = [issue("ABC-249", area="docs", description=measured)]
-    assert runner.start_round(todo, [], dry=False) == ["started ABC-249 (claude-sonnet-5-5, medium)"]
+    assert runner.start_round(todo, [], dry=False) == ["started ABC-249 (claude-sonnet-5-5, medium, chain 2)"]
     clock.now += 30
     if seen == "In Progress":
         claimed = [issue("ABC-249", state="In Progress", area="docs", description=measured)]
