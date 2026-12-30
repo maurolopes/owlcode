@@ -391,8 +391,8 @@ def linked(issue: Mapping[str, Any]) -> set[str]:
 
 def related_missing(issues: Iterable[Mapping[str, Any]]) -> list[Case]:
     """Issues that can run (`ACTIVE`, not `hands-off`, not an older `Question:`) whose texts name a file in common (`paths`: no
-    document), with no link between them. The orchestrator runs two issues apart only by a blocked-by or related link and
-    by the Area: it reads no path. One case for each issue with the newer issues it shares a file with, so a group of N
+    document), with no link between them. The orchestrator runs two issues apart only by a blocked-by or related link: it reads
+    no path. One case for each issue with the newer issues it shares a file with, so a group of N
     issues gives N - 1 cases, not a case for each pair."""
     near = sorted((i for i in issues if i.get("state") in ACTIVE and makes_pull_request(i)), key=number)
     named = {str(i["identifier"]): set(paths(i)) for i in near}
