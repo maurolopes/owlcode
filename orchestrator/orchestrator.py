@@ -2771,7 +2771,8 @@ def render_graph(plan: Mapping[str, Any], width: int, height: int) -> list[str]:
 
 def graph_of(path: Path, key: str, write: Callable[[str], object], width: int) -> int:
     """`owlcode graph KEY`: print `graph_focus_lines` of the first team's plan in the state file that holds `key`, one time, and return 0.
-    A key that no plan holds prints one line and returns 1."""
+    A key that no plan holds prints one line and returns 1. The key is upper-cased first: Linear's identifiers are upper case."""
+    key = key.upper()
     try:
         found = json.loads(path.read_text())
     except (OSError, ValueError):

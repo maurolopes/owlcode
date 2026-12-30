@@ -4871,6 +4871,8 @@ def test_graph_of_prints_the_focus_or_exits_1_for_a_key_the_plan_does_not_hold(t
     out: list[str] = []
     assert orch.graph_of(path, "ABC-201", out.append, 100) == 0 and out[0].startswith("ABC-201  waits on 3, 2 wait on it\n")
     out.clear()
+    assert orch.graph_of(path, "abc-201", out.append, 100) == 0 and out[0].startswith("ABC-201  waits on 3, 2 wait on it\n")  # R1-1: a lower-case key
+    out.clear()
     assert orch.graph_of(path, "ABC-1", out.append, 100) == 1
     assert out == ["ABC-1: not in the plan (the round reads Todo, In Progress, In Review, Approved, Owner action and Decide)\n"]
     out.clear()
