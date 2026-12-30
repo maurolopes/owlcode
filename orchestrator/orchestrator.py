@@ -1017,7 +1017,7 @@ def pr_for(key: str, prs: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | No
 def _order(issue: Mapping[str, Any]) -> tuple[int, int, float, int]:
     """Priority (no priority last), then the owner's order in Linear (`manual_order`, the lower first: the owner drags the
     issues in a view ordered by priority), then the issue's number. An issue without the field (a read from before
-    it) comes after the ones with it. The size does not count."""
+    it) comes after the ones with it. The order of the lists of the plan; the starts use `start_order`, which adds the chain."""
     number = re.search(r"(\d+)$", str(issue.get("identifier", "")))
     manual = issue.get("manual_order")
     placed = float(manual) if isinstance(manual, int | float) and not isinstance(manual, bool) else None
@@ -1141,16 +1141,40 @@ def related_keys(issue: Mapping[str, Any]) -> set[str]:
     return {str(r.get("key")) for r in issue.get("related") or []}
 
 
+# The weight of an issue in its chain (OWL-266): the size as work time. An issue with no size, a `hands-off` issue included (the
+# owner's step takes time too), and an end node (the round did not read its size) weigh `NO_SIZE_WEIGHT`.
+SIZE_WEIGHTS = {"XS": 1, "S": 2, "M": 4, "L": 8}
+NO_SIZE_WEIGHT = 2
+
+
+def size_weight(size: object) -> int:
+    return SIZE_WEIGHTS.get(str(size), NO_SIZE_WEIGHT)
+
+
+def start_order(issue: Mapping[str, Any], ranks: Mapping[str, tuple[int, int]]) -> tuple[int, int, int, int, float, int]:
+    """The order of the starts (the owner's call, 2026-12-30, OWL-266): priority, then the chain (larger first), then how many
+    issues it unblocks that can start at once (larger first), then the owner's order and the number (`_order`). `ranks` gives
+    each key `(chain, at once)` (`start_ranks`); a key that it lacks has its own weight as its chain and unblocks none."""
+    priority, unplaced, placed, number = _order(issue)
+    chain, at_once = rank_of(issue, ranks)
+    return priority, -chain, -at_once, unplaced, placed, number
+
+
+def rank_of(issue: Mapping[str, Any], ranks: Mapping[str, tuple[int, int]]) -> tuple[int, int]:
+    """The issue's `(chain, at once)` from `ranks`, or its own weight and none for a key that `ranks` lacks."""
+    return ranks.get(str(issue["identifier"])) or (size_weight(issue.get("size")), 0)
+
+
 def pick_starts(candidates: Sequence[Mapping[str, Any]], running: Sequence[Mapping[str, Any]], free: int,
                 distinct_areas: bool, area: Callable[[Mapping[str, Any]], str | None],
-                waiting: Sequence[Mapping[str, Any]] = ()) -> list[tuple[str, str | None]]:
-    """What starts: for each candidate, in the order of `_order`, its key and None when it starts, or the reason it waits. A
+                waiting: Sequence[Mapping[str, Any]] = (), ranks: Mapping[str, tuple[int, int]] | None = None) -> list[tuple[str, str | None]]:
+    """What starts: for each candidate, in the order of `start_order` with `ranks`, its key and None when it starts, or the reason it waits. A
     candidate waits when it has a related link to an issue that runs, that starts now or that waits for the owner with its
     pull request open (`waiting`: the planner's statement that the two touch the same files), when `distinct_areas` is on
     and its Area is one that runs or is unknown (off since the owner's call of 2026-11-16), or when no slot is free. An issue in `waiting` holds no Area (the owner's call, 2026-11-10)."""
     taken = list(running)
     out: list[tuple[str, str | None]] = []
-    for issue in sorted(candidates, key=_order):
+    for issue in sorted(candidates, key=lambda i: start_order(i, ranks or {})):
         key = str(issue["identifier"])
         mine = area(issue)
         near = [*taken, *waiting]
@@ -1747,11 +1771,11 @@ def drop_comment(key: str) -> str:
 
 # -- The round's plan: what the terminal, the log and the state file show. A GUI reads the state file, never the text.
 
-PLAN_VERSION = 11  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
+PLAN_VERSION = 12  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
 # `yours` is a list of what waits on the owner, no longer a count; 4: no key `session`; 5: `pause`; 6: `pause` is a list, a row for each profile with a stop
 # 7: the state file's `hosts`, each session's host (`Hosts.record`); 8: `deciding`, the issues in Decide with a decider at work;
 # 9: `no_session`, the issues in In Progress that hold no slot; 10: `running`, `ready` and `blocked` replace `areas` (OWL-262);
-# 11: `graph`, the blocked-by links of the open issues (OWL-261)
+# 11: `graph`, the blocked-by links of the open issues (OWL-261); 12: each `ready` item's `chain` and each graph node's `size` (OWL-266)
 NO_SLOT = "no free slot"  # the view shows no mark for this wait: the round's line has the count
 # The first words of `pick_starts`' reasons: an issue in Todo that waits for one of them is `ready`, and starts when it clears
 READY_WAITS = ("related to ", "area ", "no Area label", NO_SLOT)
@@ -1800,7 +1824,8 @@ class Event:
     """Something the round did: kind is retrying, paused, resumed, started, would_start, woke, would_wake, no_wake, wake_failed, started_fix, would_start_fix, start_failed, run_line_failed, run_line_written, escalated, would_escalate,
     escalation_failed, no_claim, no_claim_failed, closed, would_close, close_failed, closed_pr, would_close_pr, close_pr_failed, started_decider,
     would_start_decider, decider_line_failed, decider_read_failed, draft_read_failed, undecided, would_decide or undecided_failed. A start carries the run's model and effort level.
-    `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text."""
+    `reason` goes to the state file and the JSON line: a cause or an error's type, never an error's text. A start from Todo
+    carries its chain too (`graph_chains`, OWL-266)."""
 
     kind: str
     key: str
@@ -1808,6 +1833,12 @@ class Event:
     reason: str = ""
     model: str = ""
     effort: str = ""
+    chain: int | None = None
+
+    @property
+    def cell(self) -> str:
+        """The start's settings for a line: `claude-opus-5-5, medium, chain 8`."""
+        return ", ".join([self.model, self.effort, *([f"chain {self.chain}"] if self.chain is not None else [])])
 
 
 @dataclass(frozen=True)
@@ -1917,7 +1948,7 @@ def pr_status(issue: Mapping[str, Any], pr: Mapping[str, Any], cfg: Config, now:
 # show the result as the section `bottlenecks`.
 
 BOTTLENECKS = 3  # the issues that the section lists
-EXACT_AT_ONCE = 12  # up to this many issues the largest set that can start at once is exact; past it, greedy in start order
+EXACT_AT_ONCE = 12  # up to this many issues the largest set that can start at once is exact; past it, greedy in the order of `_order`
 NARROW = 60  # under this width the section drops the team prefix of a key and the words `on it`
 LOG_WIDTH = 10_000  # the log and the pinned comment have no screen: the section in its wide form, with no cut
 ARROW = " ▸ "
@@ -1926,7 +1957,7 @@ HAND = "◆"  # the mark of a `hands-off` issue
 
 def build_graph(issues: Sequence[Mapping[str, Any]], cfg: Config, runs: Collection[str]) -> dict[str, Any]:
     """The blocked-by graph of the open issues that the round read, as plan data (keys, states and flags only): `nodes` (the issues
-    in start order, `_order`, then the end nodes by key: each with `key`, `state`, `hands_off` (a skip label), `runs` and `end`),
+    in the order of `_order`, then the end nodes by key: each with `key`, `state`, `hands_off` (a skip label), `runs`, `end` and `size`),
     `blocks` (each open blocked-by link as `[blocker, blocked]`) and `related` (each related link as a sorted pair). A `hands-off` issue
     is a node too. An issue that a link names and the round did not read (Backlog, Triage) is an end node with its state: it has the
     links of the read issues only. A link to a closed issue is no link. The read gives both directions of each link."""
@@ -1957,15 +1988,15 @@ def build_graph(issues: Sequence[Mapping[str, Any]], cfg: Config, runs: Collecti
             if (other := named(link)) is not None and other != me:
                 related.add((min(me, other), max(me, other)))
     nodes = [{"key": str(i["identifier"]), "state": str(i.get("state")), "hands_off": bool(set(i.get("labels") or []) & set(cfg.skip_labels)),
-              "runs": str(i["identifier"]) in runs, "end": False} for i in ordered]
-    nodes += [{"key": k, "state": s, "hands_off": False, "runs": False, "end": True} for k, s in sorted(end.items())]
+              "runs": str(i["identifier"]) in runs, "end": False, "size": i.get("size")} for i in ordered]
+    nodes += [{"key": k, "state": s, "hands_off": False, "runs": False, "end": True, "size": None} for k, s in sorted(end.items())]
     position = {str(n["key"]): at for at, n in enumerate(nodes)}
     return {"nodes": nodes, "blocks": [list(p) for p in sorted(blocks, key=lambda p: (position[p[0]], position[p[1]]))],
             "related": [list(p) for p in sorted(related, key=lambda p: (position[p[0]], position[p[1]]))]}
 
 
 class GraphIndex:
-    """The links of a plan's `graph` as dictionaries, in the node order (start order)."""
+    """The links of a plan's `graph` as dictionaries, in the node order (the order of `_order`)."""
 
     def __init__(self, graph: Mapping[str, Any]) -> None:
         self.node = {str(n["key"]): n for n in graph.get("nodes") or []}
@@ -2000,7 +2031,7 @@ def graph_waits(graph: Mapping[str, Any]) -> dict[str, int]:
 
 def _largest_free(group: Sequence[str], related: Mapping[str, set[str]]) -> int:
     """The size of the largest set of `group` with no related link inside it: exact up to `EXACT_AT_ONCE` issues, then greedy in
-    the order of `group` (the start order)."""
+    the order of `group` (the order of `_order`)."""
     if len(group) > EXACT_AT_ONCE:
         taken: list[str] = []
         for key in group:
@@ -2034,8 +2065,39 @@ def graph_unblocks(graph: Mapping[str, Any]) -> dict[str, tuple[int, int | None]
     return found
 
 
+def graph_chains(graph: Mapping[str, Any]) -> dict[str, int]:
+    """For each issue, its chain (OWL-266): its own weight (`size_weight`) plus the largest chain among the open issues that it
+    blocks. A walk with its own stack: a link back to a key on the walk's path (a blocked-by cycle) adds nothing, so it never loops."""
+    index = GraphIndex(graph)
+    chain: dict[str, int] = {}
+    for first in index.keys:
+        if first in chain:
+            continue
+        path, steps, on_path = [first], [iter(index.dependents[first])], {first}
+        while steps:
+            nxt = next(steps[-1], None)
+            if nxt is None:
+                done = path.pop()
+                steps.pop()
+                on_path.discard(done)
+                chain[done] = size_weight(index.node[done].get("size")) + max(
+                    (chain[d] for d in index.dependents[done] if d in chain), default=0)
+            elif nxt not in on_path and nxt not in chain:
+                path.append(nxt)
+                steps.append(iter(index.dependents[nxt]))
+                on_path.add(nxt)
+    return chain
+
+
+def start_ranks(graph: Mapping[str, Any], max_runs: int) -> dict[str, tuple[int, int]]:
+    """For each issue, `(chain, at once)`: its chain (`graph_chains`) and how many issues it unblocks that can start at once
+    (`graph_unblocks`), capped at `max_runs`: more than the slots cannot start at once. `start_order` reads it."""
+    chains = graph_chains(graph)
+    return {k: (chains[k], min(max_runs, count if at_once is None else at_once)) for k, (count, at_once) in graph_unblocks(graph).items()}
+
+
 def graph_cycle(index: GraphIndex) -> list[str] | None:
-    """The first blocked-by cycle that a walk in start order finds, as keys in the order of the links with the first key again at the
+    """The first blocked-by cycle that a walk in the order of `_order` finds, as keys in the order of the links with the first key again at the
     end (`[A, B, A]`), or None. The walk keeps its own stack and a set of finished keys, so it never loops."""
     done: set[str] = set()
     for first in index.keys:
@@ -2062,7 +2124,7 @@ def graph_cycle(index: GraphIndex) -> list[str] | None:
 
 def graph_chain(graph: Mapping[str, Any]) -> tuple[list[list[str]], list[str] | None]:
     """(the levels of the longest chain, the cycle). A level holds the keys at one depth: the length of the longest path of blockers
-    above them. The levels are those of the issues linked, directly or not, to the deepest issue (the first in start order), so an
+    above them. The levels are those of the issues linked, directly or not, to the deepest issue (the first in the order of `_order`), so an
     issue with no link to the chain never counts. No level when no issue has a blocker. With a cycle, no level and the cycle (`graph_cycle`)."""
     index = GraphIndex(graph)
     if cycle := graph_cycle(index):
@@ -2093,7 +2155,7 @@ def graph_chain(graph: Mapping[str, Any]) -> tuple[list[list[str]], list[str] | 
 
 def bottleneck_lines(plan: Mapping[str, Any], width: int, compact: bool = False) -> list[str]:
     """The section `bottlenecks` as lines for a screen `width` wide, or none (a plan with no `graph`, or no issue that another waits on).
-    The heading; the `BOTTLENECKS` issues with the most issues waiting on them (ties in start order), each as `  ◆ OWL-196  unblocks 1, 8
+    The heading; the `BOTTLENECKS` issues with the most issues waiting on them (ties in the order of `_order`), each as `  ◆ OWL-196  unblocks 1, 8
     wait on it` (`◆`: a `hands-off` issue; `unblocks 4 (2 at once)` when related links join some of what it frees); then the longest chain
     (`  chain 196 ▸ 198 ▸ (4) ▸ 201 ▸ (2)`: a depth with one issue shows its key, a depth with more their count; never a team prefix) or,
     with a blocked-by cycle, `  cycle: A ▸ B ▸ A`. Under `NARROW` columns the keys drop the team prefix and the line ends `wait`. A
@@ -2104,7 +2166,7 @@ def bottleneck_lines(plan: Mapping[str, Any], width: int, compact: bool = False)
         return []
     index = GraphIndex(graph)
     waits, frees = graph_waits(graph), graph_unblocks(graph)
-    first = sorted((k for k in index.keys if waits[k]), key=lambda k: -waits[k])[:BOTTLENECKS]  # sorted() is stable: ties stay in start order
+    first = sorted((k for k in index.keys if waits[k]), key=lambda k: -waits[k])[:BOTTLENECKS]  # sorted() is stable: ties stay in the order of `_order`
     if not first:
         return []
     teams = {k.rsplit("-", 1)[0] for k in index.keys}  # a blocker of another team keeps the full keys
@@ -2140,7 +2202,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     """The round as data: the counts, `pause` (a row for each profile with a stop: its retry's wait or its pause, with the key, cause and phase),
     three groups (OWL-262): `running` (the issues that hold a slot or are in review, and the starts of the round, each with
     its kind for the view's mark; not an issue of `no_session`), `ready` (the issues in Todo with no open blocker that wait for a reason of `READY_WAITS`,
-    in the order they start, each with that reason) and `blocked` (the issues in Todo with an open blocker, each with its
+    in the order they start, `start_order`, each with that reason and its chain) and `blocked` (the issues in Todo with an open blocker, each with its
     mark: `stacks on KEY`, or its first open blocker and that blocker's state), the slots in use with why each counts
     (`Runner.held`), the other waits, the count of the issues in Todo that a skip label holds back (`hands_off`), the events, the draft stacks, and the open pull requests of canceled issues
     that the owner closes by hand (`close_by_hand`), and `graph` (`build_graph`: the blocked-by links of the open issues). Each open pull request of an issue with its state (`prs`,
@@ -2170,8 +2232,9 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     with_pr = open_pr_keys(issues, prs)
     started = [e.key for e in events if e.kind in STARTS]
     holders = [k for k in running if k in by_key] + [k for k in started if k not in running]
+    ranks = start_ranks(build_graph(issues, cfg, ()), cfg.max_runs)
     ready = sorted((w for w in waits if w.key in by_key and by_key[w.key].get("state") == cfg.todo and w.reason.startswith(READY_WAITS)),
-                   key=lambda w: _order(by_key[w.key]))
+                   key=lambda w: start_order(by_key[w.key], ranks))
     other = [w for w in waits if w not in ready]
     shown = set(holders) | {w.key for w in waits}
     blocked: list[dict[str, Any]] = []
@@ -2194,11 +2257,12 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
         "no_session": [{"key": k, "reason": f"{cfg.in_progress}, no session works"} for k in sorted(no_session)],
         "yours": yours, "deciding": sorted(deciding), "prs": sorted(states, key=lambda p: p["number"]),
         "slots": [{"key": k, "reason": why} for k, why in slots.items()],
-        "running": runs, "ready": [{"key": w.key, "reason": w.reason} for w in ready], "blocked": blocked,
+        "running": runs, "ready": [{"key": w.key, "reason": w.reason, "chain": rank_of(by_key[w.key], ranks)[0]} for w in ready], "blocked": blocked,
         "other_waits": [{"key": w.key, "reason": w.reason} for w in other],
         "hands_off": hands_off, "graph": build_graph(issues, cfg, [r["key"] for r in runs]),
         "events": [{"event": e.kind, "key": e.key, **({"reason": e.reason} if e.reason else {}),
-                    **({"model": e.model, "effort": e.effort} if e.model else {})} for e in events],
+                    **({"model": e.model, "effort": e.effort} if e.model else {}),
+                    **({"chain": e.chain} if e.chain is not None else {})} for e in events],
         "pause": [dict(row) for row in pause],
         "stacks": [{"key": k, "on": on} for k, on in stacks],
         "close_by_hand": [{"key": d.key, "pr": d.number, "label": d.label} for d in sorted(by_hand, key=lambda d: d.number)],
@@ -2270,12 +2334,16 @@ def running_items(plan: Mapping[str, Any], in_progress: str) -> list[str]:
     return [str(r["key"]) + ("" if r["state"] == in_progress else f" ({str(r['state']).lower()})") for r in plan.get("running") or []]
 
 
-def ready_items(plan: Mapping[str, Any], short: bool = False) -> list[str]:
+def ready_items(plan: Mapping[str, Any], short: bool = False, chain: bool = False) -> list[str]:
     """The `ready` group as items: each key with its wait reason, none for `no free slot` (the round's line has the count).
-    `short`, for the view: the reason up to its first comma (`ABC-21 (related to ABC-14)`)."""
-    def mark(reason: str) -> str:
-        return "" if reason == NO_SLOT else f" ({reason.split(',')[0] if short else reason})"
-    return [str(r["key"]) + mark(str(r.get("reason") or NO_SLOT)) for r in plan.get("ready") or []]
+    `short`, for the view: the reason up to its first comma (`ABC-21 (related to ABC-14)`). `chain`, for a view of `NARROW`
+    columns or more: the chain first (`ABC-21 (chain 4, related to ABC-14)`, `ABC-20 (chain 8)`), when the plan holds it."""
+    def mark(item: Mapping[str, Any]) -> str:
+        reason = str(item.get("reason") or NO_SLOT)
+        parts = [f"chain {item['chain']}"] if chain and item.get("chain") is not None else []
+        parts += [] if reason == NO_SLOT else [reason.split(",")[0] if short else reason]
+        return f" ({', '.join(parts)})" if parts else ""
+    return [str(r["key"]) + mark(r) for r in plan.get("ready") or []]
 
 
 def blocked_items(plan: Mapping[str, Any]) -> list[str]:
@@ -2307,7 +2375,7 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
             lines.append(f"paused ({name}): {pause['cause']} (the newest session, of {pause['key']}, stopped on an API error)"
                          if "profile" in pause else f"paused: {pause['cause']}")
     for kind, verb in (("started", "started"), ("would_start", "would start")):
-        if keys := [f"{e.key} ({e.model}, {e.effort})" if e.model else e.key for e in events if e.kind == kind]:
+        if keys := [f"{e.key} ({e.cell})" if e.model else e.key for e in events if e.kind == kind]:
             lines.append(f"{verb} {', '.join(keys)}")
     lines += [e.text for e in events if e.kind not in STARTS]
     rows: list[tuple[str, str]] = []
@@ -2471,7 +2539,7 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
     (`waits  ABC-9 (In Progress, no session works)`); then the section `bottlenecks` (`bottleneck_lines`: what blocks most and the
     longest chain, from the plan's `graph`); then three groups, each name in bold (OWL-262): `running`, the issues
     that run (`●` building, `◐` in review) on wrapped lines; `ready`, the issues in Todo that start next, in their order
-    after `▸`, wrapped, each with its wait reason up to its first comma (`ready_items`); `blocked`, one line per issue with its
+    after `▸`, wrapped, each with its chain at `NARROW` columns and wider and its wait reason up to its first comma (`ready_items`); `blocked`, one line per issue with its
     mark (`ABC-30 after ABC-21 (Todo)`); then `yours`: what waits on the owner with its reason (bold yellow), `deciding`: the issues in Decide with a
     decider at work, `pull requests`: each other open
     pull request on one line with its age and state (a stale one red), and `other`: the count of the `hands-off` issues, the other waits, the draft stacks,
@@ -2522,7 +2590,7 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
             lines.append(paint("running", BOLD))
             lines += _wrap([f"{mark} {key}" for (mark, _), key in runs], width, "  ", "  ", "  ",
                            lambda n, text: paint(text, runs[n][0][1]))
-        ready, blocked = ready_items(plan, short=True), blocked_items(plan)
+        ready, blocked = ready_items(plan, short=True, chain=width >= NARROW), blocked_items(plan)
         if ready and waits:
             lines.append(paint("ready", BOLD))
             wrapped = [_one_line(ready, width, "  ▸ ", "  ")] if compact else _wrap(ready, width, "  ▸ ", "    ", "  ")
@@ -4187,7 +4255,7 @@ class Runner:
         return not self.cfg.cell_profiles and (bool(self.stops.pause) or self.halt.cause is not None)
 
     def start_run(self, key: str, mode: str, model: str = "", effort: str = "", fix: tuple[int, str] | None = None,
-                  profile: str = "") -> str:
+                  profile: str = "", chain: int | None = None) -> str:
         """Start a session for the key on the cell's profile (empty: the profile in force), and return the start's
         token. The token reaches the session only through `{token}` in the run's command (`uses`): the run line carries it
         only then (`token_line`)."""
@@ -4210,18 +4278,19 @@ class Runner:
                 if session is None:
                     return []
                 remember(session)
-                return self.record_start(key, model, effort, token, fix, profile)
+                return self.record_start(key, model, effort, token, fix, profile, chain)
 
             self.confirm_launch = confirm
             raise
         return token
 
     def record_start(self, key: str, model: str, effort: str, token: str, fix: tuple[int, str] | None = None,
-                     profile: str = "") -> list[Event]:
+                     profile: str = "", chain: int | None = None) -> list[Event]:
         profile = profile or self.cfg.inference_profile
         if fix is None:
             self.tries[key] = self.tries.get(key, 0) + 1
-            event = Event("started", key, f"started {key} ({model}, {effort})", model=model, effort=effort)
+            event = Event("started", key, "", model=model, effort=effort, chain=chain)
+            event = replace(event, text=f"started {key} ({event.cell})")
             line = self.token_line(model, effort, token, profile)
         else:
             self.fix_starts[key] = self.clock()
@@ -4737,7 +4806,8 @@ class Runner:
         unread = {str(i["identifier"]): failed[o] for i in candidates if (o := origin_key(i)) in failed}
         free = self.cfg.max_runs - len(self.used(issues, prs, busy)) - self.elsewhere()
         by_key = {str(i["identifier"]): i for i in candidates}
-        picks = pick_starts(candidates, [*running, *others], free, self.cfg.distinct_areas, area, waiting)
+        ranks = start_ranks(build_graph(issues, self.cfg, ()), self.cfg.max_runs)  # the order of the starts (OWL-266)
+        picks = pick_starts(candidates, [*running, *others], free, self.cfg.distinct_areas, area, waiting, ranks)
         # Only a real start runs the setup preflight, once for the round's starts: it reads the running daemon's
         # profile, and fails the starts here only for a daemon that it cannot read. A daemon on other profiles is the switch of
         # `daemon_step`, which holds the starts before this. A round whose slots are full starts nothing and calls
@@ -4771,16 +4841,17 @@ class Runner:
                 continue
             # The labels as they are now: a label that a run added moves the next start to its cell.
             model, effort, profile = run_settings(by_key[key].get("labels") or [], self.cfg)
-            cell = f"({model}, {effort})"
+            chain = rank_of(by_key[key], ranks)[0]
             if dry:
-                lines.append(Event("would_start", key, f"would start {key} {cell}", model=model, effort=effort))
+                event = Event("would_start", key, "", model=model, effort=effort, chain=chain)
+                lines.append(replace(event, text=f"would start {key} ({event.cell})"))
             else:
                 try:
-                    token = self.start_run(key, "start", model, effort, profile=profile)
+                    token = self.start_run(key, "start", model, effort, profile=profile, chain=chain)
                 except Exception as e:
                     lines.append(self.halt.stop(self.cfg, self.clock(), key, model, e))
                     break
-                lines += self.record_start(key, model, effort, token, profile=profile)
+                lines += self.record_start(key, model, effort, token, profile=profile, chain=chain)
         return StartRound(lines, [str(i["identifier"]) for i in running], frozenset(busy), not no_list, deciders, tuple(stuck))
 
     def decide_events(self, issues: Sequence[Mapping[str, Any]], dry: bool,

@@ -167,7 +167,7 @@ def test_max_runs_is_one_number_for_all_teams(tmp_path: Path) -> None:
     orch.round_all(teams, dry=False)
     assert len(host.starts) == 1 and host.starts[0][0].startswith("ABC-1")
     second = teams[1].runner.last
-    assert second is not None and second["ready"] == [{"key": "XYZ-1", "reason": orch.NO_SLOT}]
+    assert second is not None and second["ready"] == [{"key": "XYZ-1", "reason": orch.NO_SLOT, "chain": 2}]
     # The next round: ABC-1 is In Progress now (a run holds it), so XYZ-1 still waits.
     teams[0].reads = reads([issue("ABC-1", "In Progress")])
     orch.round_all(teams, dry=False)
