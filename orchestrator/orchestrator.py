@@ -2371,9 +2371,16 @@ def graph_focus_lines(graph: Mapping[str, Any], key: str, width: int) -> list[st
         for _ in range(FOCUS_DOWN):
             named.update(level)
             level = [c for k in level for c in tree.children[k]]
+        lined: dict[str, bool] = {}
+
+        def has_line(dep: str) -> bool:
+            """A dependent has its own line unless a level names it: the tree's levels under `of`, or the issues under another such line."""
+            if dep not in lined:
+                lined[dep] = of in index.blockers[dep] and dep not in named and not (FOCUS_DOWN > 1 and has_line(tree.parent[dep]))
+            return lined[dep]
         out: list[str] = []
         for dep in index.keys:
-            if of in index.blockers[dep] and dep not in named:
+            if has_line(dep):
                 waits = f" +{tree.waits[dep]}" if tree.children[dep] else ""
                 out.append(f"  {HAND + ' ' if index.node[dep].get('hands_off') else ''}{dep}{waits} (under {short(tree.parent[dep])})")
                 out += under(dep, 1)
