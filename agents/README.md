@@ -770,10 +770,10 @@ What keeps an agent from merging its own work, or from changing the rules that w
   GitHub's `ubuntu-latest`. A product that wants Namespace sets
   `LOOP_REVIEW_RUNNER` and `LOOP_WATCH_RUNNER` to its profiles (`gh variable set LOOP_REVIEW_RUNNER -R OWNER/REPO --body PROFILE`) and gives
   Namespace's GitHub app access to the repository: with no access, a job on a Namespace profile waits in `queued`
-  until GitHub drops it after 24 hours. The owner's profiles: `namespace-profile-2c4g` (2 vCPU) for `review`, since a
-  review mostly waits for the model (four hand reviews of one pull request took 2 min 8 s and 2 min 38 s on 4 vCPU,
-  2 min 48 s and 2 min 13 s on 2 vCPU), and `namespace-profile-maurolopes` (4 vCPU) for `watch` and the product's own
-  long jobs. The short jobs stay on GitHub's runners: a short job waited minutes behind the gates for a Namespace
+  until GitHub drops it after 24 hours. The suggested profile for `review` and `watch`: 1 vCPU, 2 GB, no cache volume
+  (`nsc github profile create PROFILE --machine_type 1x2 --builder_mode NO_CACHING`), since a review mostly waits for the
+  model and neither job uses a cache (the numbers: DECISIONS.md "The loop's jobs run on Namespace's runners or on
+  GitHub's, each by its length"). The product's own long jobs are not the loop's. The short jobs stay on GitHub's runners: a short job waited minutes behind the gates for a Namespace
   machine. The ten short jobs of the loop (the review's `start`, `report` and `carry`, branch-update's `update`,
   gates-failed's `failed`, verdict-rerun's `rerun`, gates-retry's `retry`, flakes' `file`, `attribution` and
   apply-workflow-patch's `apply`) read `LOOP_SHORT_RUNNER`. A repository that pays for GitHub minutes sets it to
