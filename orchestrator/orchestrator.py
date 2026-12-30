@@ -39,7 +39,7 @@ the line `Decider: MODEL, effort EFFORT (start TOKEN)` first, then the session w
 With `{token}` in the start prompt, a start from Todo
 writes `(start TOKEN)` after it and gives the session the same token: an issue in Todo whose newest run line has another
 starter's token, younger than `started_elsewhere_seconds`, waits (`pending_start`).
-Each round first writes its start beside the last plan (`mark_round_start`: `--watch` and `--check` show `round running for N min` while it is newer than the plan and its process, which started before the mark, lives), then its plan (`build_plan`: the counts, one queue per Area, the other waits, the events) to `state_file`.
+Each round first writes its start beside the last plan (`mark_round_start`: `--watch` and `--check` show `round running for N min` while it is newer than the plan and its process, which started before the mark, lives), then its plan (`build_plan`: the counts, the issues that run, are ready or are blocked, the other waits, the events) to `state_file`.
 The loop prints it as text, each event also as a JSON line, only when it changed or the round has an event, and
 one `no change since` line after `HEARTBEAT_SECONDS` of quiet. `--watch` draws the state file's plan in
 place, for a narrow pane (`render`); it reads only that file.
@@ -1747,12 +1747,13 @@ def drop_comment(key: str) -> str:
 
 # -- The round's plan: what the terminal, the log and the state file show. A GUI reads the state file, never the text.
 
-PLAN_VERSION = 9  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
+PLAN_VERSION = 10  # 2: the skipped issues are `session` and `hands_off`, no longer lines of `other_waits`; 3: `prs`, and
 # `yours` is a list of what waits on the owner, no longer a count; 4: no key `session`; 5: `pause`; 6: `pause` is a list, a row for each profile with a stop
 # 7: the state file's `hosts`, each session's host (`Hosts.record`); 8: `deciding`, the issues in Decide with a decider at work;
-# 9: `no_session`, the issues in In Progress that hold no slot
-AREA_WAIT = "area "  # the first word of `pick_starts`' reason for the Area rule: such an issue waits in its Area's queue
-NO_SLOT = "no free slot"  # an issue with an Area that waits for a slot waits in its Area's queue too: the round's line has the count
+# 9: `no_session`, the issues in In Progress that hold no slot; 10: `running`, `ready` and `blocked` replace `areas` (OWL-262)
+NO_SLOT = "no free slot"  # the view shows no mark for this wait: the round's line has the count
+# The first words of `pick_starts`' reasons: an issue in Todo that waits for one of them is `ready`, and starts when it clears
+READY_WAITS = ("related to ", "area ", "no Area label", NO_SLOT)
 STARTS = ("started", "would_start")
 QUIET = ("would_start", "would_start_fix", "would_escalate", "would_wake", "would_start_decider", "no_wake")  # a dry run's events that repeat each round: the loop prints them when they change
 HEARTBEAT_SECONDS = 900  # a quiet loop prints one `no change since` line after this long
@@ -1821,20 +1822,6 @@ class Wait:
         return f"{self.key} waits: {self.reason}{self.detail}"
 
 
-def _queue_order(items: Sequence[Mapping[str, Any]], ahead: set[str], cfg: Config) -> list[Mapping[str, Any]]:
-    """The issues in the order of `_order`, each blocked one after its blockers that are in the queue (or hold the Area)."""
-    pending, done = sorted(items, key=_order), set(ahead)
-    inside = done | {str(i["identifier"]) for i in items}
-    out: list[Mapping[str, Any]] = []
-    while pending:
-        ready = next((i for i in pending if all(str(b.get("key")) in done or str(b.get("key")) not in inside
-                                               for b in open_blockers(i, cfg))), pending[0])  # pending[0]: a cycle
-        pending.remove(ready)
-        out.append(ready)
-        done.add(str(ready["identifier"]))
-    return out
-
-
 def waits_on_owner(issue: Mapping[str, Any], cfg: Config) -> bool:
     """The issue is in a state that waits on the owner: Owner action or Decide. Only the owner moves it out, so it gets no
     start and holds no Area."""
@@ -1842,7 +1829,7 @@ def waits_on_owner(issue: Mapping[str, Any], cfg: Config) -> bool:
 
 
 def _holder_kind(issue: Mapping[str, Any], cfg: Config) -> str:
-    """How the view marks an issue that holds an Area: building or review. An issue in Owner action or Decide holds no Area."""
+    """How the view marks an issue that runs: building or review. An issue in Owner action or Decide does not run."""
     return "review" if issue.get("state") in cfg.review_states else "building"
 
 
@@ -1925,12 +1912,15 @@ def pr_status(issue: Mapping[str, Any], pr: Mapping[str, Any], cfg: Config, now:
 
 
 def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], cfg: Config, *, stamp: str,
-               slots: Mapping[str, str], running: Sequence[str], areas: Mapping[str, str | None], events: Sequence[Event],
+               slots: Mapping[str, str], running: Sequence[str], events: Sequence[Event],
                waits: Sequence[Wait], stacks: Sequence[tuple[str, str]], by_hand: Sequence[Dropped] = (),
                busy: Collection[str] | None = None, pause: Sequence[Mapping[str, Any]] = (),
                deciding: Collection[str] = (), unclaimed: Collection[str] = (), no_session: Collection[str] = ()) -> dict[str, Any]:
-    """The round as data: the counts, `pause` (a row for each profile with a stop: its retry's wait or its pause, with the key, cause and phase), one queue per Area (the issues that hold it, then its issues in Todo in the order they
-    start: those that wait for the Area or for a slot, and the blocked ones), the slots in use with why each counts
+    """The round as data: the counts, `pause` (a row for each profile with a stop: its retry's wait or its pause, with the key, cause and phase),
+    three groups (OWL-262): `running` (the issues that hold a slot or are in review, and the starts of the round, each with
+    its kind for the view's mark; not an issue of `no_session`), `ready` (the issues in Todo with no open blocker that wait for a reason of `READY_WAITS`,
+    in the order they start, each with that reason) and `blocked` (the issues in Todo with an open blocker, each with its
+    mark: `stacks on KEY`, or its first open blocker and that blocker's state), the slots in use with why each counts
     (`Runner.held`), the other waits, the count of the issues in Todo that a skip label holds back (`hands_off`), the events, the draft stacks, and the open pull requests of canceled issues
     that the owner closes by hand (`close_by_hand`). Each open pull request of an issue with its state (`prs`,
     `pr_status`; `busy` as it takes it), and what waits on the owner (`yours`: each key, its pull request and the reason).
@@ -1938,7 +1928,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     it), and every other issue in Decide is: a `For the owner` comment, a decider that ended with no comment, or no decider.
     `unclaimed`: the issues in Todo that two starts did not get claimed; each is in `yours` too.
     `no_session`: the issues in In Progress that hold no slot because no session of them works (`Runner.silent`), each with its reason.
-    Keys, Area names, states and reasons only: no issue text."""
+    Keys, states and reasons only: no issue text (an Area name only in a reason of the Area rule)."""
     by_key = {str(i["identifier"]): i for i in issues}
     now = _seconds(stamp) or 0.0
     states: list[dict[str, Any]] = []
@@ -1959,36 +1949,21 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     with_pr = open_pr_keys(issues, prs)
     started = [e.key for e in events if e.kind in STARTS]
     holders = [k for k in running if k in by_key] + [k for k in started if k not in running]
-    queued = [w for w in waits if w.reason.startswith(AREA_WAIT) or (w.reason == NO_SLOT and areas.get(w.key))]
-    other = [w for w in waits if w not in queued]
-    in_queue = {w.key for w in queued}
-    blocked = {k for k, i in by_key.items() if i.get("state") == cfg.todo and open_blockers(i, cfg)
-               and not set(i.get("labels") or []) & set(cfg.skip_labels) and i.get("size") != cfg.too_big_size}
-    in_queue |= blocked - {w.key for w in other} - set(holders)
-
-    def blockers(issue: Mapping[str, Any]) -> list[dict[str, Any]]:
-        return [{"key": str(b.get("key")), "state": str(b.get("state")), "area": areas.get(str(b.get("key")))}
-                for b in open_blockers(issue, cfg)]
-
-    queues: list[dict[str, Any]] = []
-    for name in cfg.areas:
-        held = [{"key": k, "state": "starting" if k in started or by_key[k].get("state") == cfg.todo else str(by_key[k].get("state")),
-                 "kind": _holder_kind(by_key[k], cfg)} for k in holders if areas.get(k) == name]
-        line = {h["key"] for h in held}
-        queue: list[dict[str, Any]] = []
-        for issue in _queue_order([by_key[k] for k in in_queue if areas.get(k) == name], line, cfg):
-            key, mark = str(issue["identifier"]), None
-            outside = [b for b in blockers(issue) if b["key"] not in line]
-            if outside and (on := stack_blocker(issue, cfg, with_pr)):
-                mark = f"stacks on {on}"
-            elif outside:
-                first = outside[0]
-                mark = f"after {first['key']} ({first['area'] if first['key'] in by_key and first['area'] else first['state']})"
-            line.add(key)
-            queue.append({"key": key, "mark": mark, "blockers": blockers(issue)})
-        if held or queue:
-            queues.append({"area": name, "holders": held, "queue": queue,
-                           "next": next((q["key"] for q in queue if q["mark"] is None), None)})
+    ready = sorted((w for w in waits if w.key in by_key and by_key[w.key].get("state") == cfg.todo and w.reason.startswith(READY_WAITS)),
+                   key=lambda w: _order(by_key[w.key]))
+    other = [w for w in waits if w not in ready]
+    shown = set(holders) | {w.key for w in waits}
+    blocked: list[dict[str, Any]] = []
+    for issue in sorted(issues, key=_order):
+        key, after = str(issue["identifier"]), open_blockers(issue, cfg)
+        if (key in shown or not after or issue.get("state") != cfg.todo or issue.get("size") == cfg.too_big_size
+                or set(issue.get("labels") or []) & set(cfg.skip_labels)):
+            continue
+        on = stack_blocker(issue, cfg, with_pr)
+        blocked.append({"key": key, "mark": f"stacks on {on}" if on else f"after {after[0].get('key')} ({after[0].get('state')})",
+                        "blockers": [{"key": str(b.get("key")), "state": str(b.get("state"))} for b in after]})
+    runs = [{"key": k, "state": "starting" if k in started or by_key[k].get("state") == cfg.todo else str(by_key[k].get("state")),
+             "kind": _holder_kind(by_key[k], cfg)} for k in holders if k not in no_session]  # those show in `no_session`
     reviewing = [i for i in issues if i.get("state") in cfg.review_states and not waits_on_owner(i, cfg)
                  and str(i["identifier"]) in with_pr]
     hands_off = sum(1 for i in issues if i.get("state") == cfg.todo and set(i.get("labels") or []) & set(cfg.skip_labels))
@@ -1997,7 +1972,8 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
         "reviewing": len(reviewing),
         "no_session": [{"key": k, "reason": f"{cfg.in_progress}, no session works"} for k in sorted(no_session)],
         "yours": yours, "deciding": sorted(deciding), "prs": sorted(states, key=lambda p: p["number"]),
-        "slots": [{"key": k, "reason": why} for k, why in slots.items()], "areas": queues,
+        "slots": [{"key": k, "reason": why} for k, why in slots.items()],
+        "running": runs, "ready": [{"key": w.key, "reason": w.reason} for w in ready], "blocked": blocked,
         "other_waits": [{"key": w.key, "reason": w.reason} for w in other],
         "hands_off": hands_off,
         "events": [{"event": e.kind, "key": e.key, **({"reason": e.reason} if e.reason else {}),
@@ -2010,10 +1986,10 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
 
 def shown_state(plan: Mapping[str, Any]) -> dict[str, Any]:
     """The part of a plan that the loop prints only when it changed: the counts, the slots' keys (a slot's age
-    changes each minute), `pause`, a dry run's repeated events, the queues, the other waits, the hands-off count, the stacks, the closes by hand,
+    changes each minute), `pause`, a dry run's repeated events, the three groups, the other waits, the hands-off count, the stacks, the closes by hand,
     `yours`, and each pull request's state and reason (not its `since`: a reason names its limit, never an age)."""
     return {"counts": counts_text(plan), "slots": [s["key"] for s in plan["slots"]], "pause": plan.get("pause"),
-            "quiet": [e for e in plan["events"] if e["event"] in QUIET], **{k: plan[k] for k in ("areas", "other_waits", "stacks")},
+            "quiet": [e for e in plan["events"] if e["event"] in QUIET], **{k: plan.get(k) or [] for k in ("running", "ready", "blocked", "other_waits", "stacks")},
             "hands_off": plan.get("hands_off") or 0, "close_by_hand": plan.get("close_by_hand") or [],
             "no_session": plan.get("no_session") or [],
             "yours": plan.get("yours"), "deciding": plan.get("deciding") or [], "prs": [{k: p[k] for k in ("key", "number", "state", "reason")} for p in plan.get("prs") or []]}
@@ -2068,14 +2044,32 @@ def hosts_text(plan: Mapping[str, Any]) -> list[str]:
             f"{', '.join(sorted(keys.get(name, ()))) or 'no session'}" for name in names]
 
 
+def running_items(plan: Mapping[str, Any], in_progress: str) -> list[str]:
+    """The `running` group as items of the text: each key, with its state when it is not In Progress (`ABC-9 (in review)`)."""
+    return [str(r["key"]) + ("" if r["state"] == in_progress else f" ({str(r['state']).lower()})") for r in plan.get("running") or []]
+
+
+def ready_items(plan: Mapping[str, Any], short: bool = False) -> list[str]:
+    """The `ready` group as items: each key with its wait reason, none for `no free slot` (the round's line has the count).
+    `short`, for the view: the reason up to its first comma (`ABC-21 (related to ABC-14)`)."""
+    def mark(reason: str) -> str:
+        return "" if reason == NO_SLOT else f" ({reason.split(',')[0] if short else reason})"
+    return [str(r["key"]) + mark(str(r.get("reason") or NO_SLOT)) for r in plan.get("ready") or []]
+
+
+def blocked_items(plan: Mapping[str, Any]) -> list[str]:
+    """The `blocked` group as items: each key with its mark (`ABC-30 after ABC-21 (Todo)`, `ABC-31 stacks on ABC-12`)."""
+    return [f"{b['key']} {b['mark']}" for b in plan.get("blocked") or []]
+
+
 def counts_text(plan: Mapping[str, Any]) -> str:
     return f"build {plan['building']}/{plan['max_runs']} · review {plan['reviewing']} · you {your_count(plan)}"
 
 
 def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str = "In Progress") -> list[str]:
     """The grouped lines: the round's line (the full UTC time, then the counts), the slots in use with why each counts
-    (when a slot is held), `pause`'s retrying or paused line, the events, then one line per Area
-    (`docs  ABC-602 ▸ ABC-636, ABC-639`), the other waits, the draft stacks, one row
+    (when a slot is held), `pause`'s retrying or paused line, the events, then the rows `running` (`ABC-12, ABC-14 (in
+    review)`), `ready` (`ABC-20, ABC-21 (related to ABC-14, which runs)`) and `blocked` (`ABC-30 after ABC-21 (Todo)`), the other waits, the draft stacks, one row
     per open pull request with its state (`#897  ABC-943 in review`; the ones that wait on the owner are in `yours` only), the
     row `deciding` (the issues in Decide with a decider at work), and the row `yours`: what waits on the owner with its
     reason, the count of the `hands-off` issues and the pull requests of canceled issues that the owner closes by hand."""
@@ -2095,10 +2089,9 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
             lines.append(f"{verb} {', '.join(keys)}")
     lines += [e.text for e in events if e.kind not in STARTS]
     rows: list[tuple[str, str]] = []
-    for q in plan["areas"]:
-        held = ", ".join(h["key"] + ("" if h["state"] == in_progress else f" ({h['state'].lower()})") for h in q["holders"])
-        queue = ", ".join(i["key"] + (f" {i['mark']}" if i["mark"] else "") for i in q["queue"])
-        rows.append((q["area"], " ▸ ".join(p for p in (held, queue) if p) if held else f"▸ {queue}"))
+    for name, items in (("running", running_items(plan, in_progress)), ("ready", ready_items(plan)), ("blocked", blocked_items(plan))):
+        if items:
+            rows.append((name, ", ".join(items)))
     if plan["other_waits"]:
         rows.append(("other waits", " · ".join(f"{w['key']} {w['reason']}" for w in plan["other_waits"])))
     if plan.get("no_session"):
@@ -2214,25 +2207,31 @@ def _ago(seconds: float) -> str:
     return f"{seconds} s" if seconds < 60 else f"{seconds // 60} min" if seconds < HOUR else f"{seconds // HOUR} h"
 
 
-def _wrap(items: Sequence[str], width: int, first: str, rest: str) -> list[str]:
-    """The items joined by commas after `first`, wrapped under `rest`'s indent; never inside an item."""
+def _wrap(items: Sequence[str], width: int, first: str, rest: str, sep: str = ", ",
+          show: Callable[[int, str], str] | None = None) -> list[str]:
+    """The items joined by `sep` after `first`, wrapped under `rest`'s indent; never inside an item. A line ends with
+    `sep`'s mark (the comma of `, `). `show` gives the drawn text of item N (a color); the width counts the plain text."""
     lines: list[str] = []
-    line, empty = first, True
+    mark = sep.rstrip()
+    gap = sep[len(mark):]
+    line, drawn, empty = first, first, True
     for n, item in enumerate(items):
-        piece = item + ("," if n < len(items) - 1 else "")
-        if not empty and len(line) + 1 + len(piece) > width:
-            lines.append(line)
-            line, empty = rest + piece, False
+        piece = item + (mark if n < len(items) - 1 else "")
+        text = (show(n, item) if show else item) + (mark if n < len(items) - 1 else "")
+        if not empty and len(line) + len(gap) + len(piece) > width:
+            lines.append(drawn)
+            line, drawn = rest + piece, rest + text
         else:
-            line, empty = line + ("" if empty else " ") + piece, False
-    return [*lines, line]
+            line, drawn = line + ("" if empty else gap) + piece, drawn + ("" if empty else gap) + text
+        empty = False
+    return [*lines, drawn]
 
 
-def _one_line(items: Sequence[str], width: int, first: str) -> str:
+def _one_line(items: Sequence[str], width: int, first: str, sep: str = ", ") -> str:
     """As many items as fit on one line after `first`, then `+N more` for the rest."""
     for shown in range(len(items), -1, -1):
         more = f" +{len(items) - shown} more" if shown < len(items) else ""
-        line = first + ", ".join(items[:shown]) + more
+        line = first + sep.join(items[:shown]) + more
         if len(line) <= width or shown == 0:
             return line.replace(first + " +", first + "+")
     return first  # not reached: shown == 0 returns
@@ -2246,13 +2245,15 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
     """The plan as the lines of a screen `width` wide and `height` tall: the round's local time, the counts and the plan's
     age (in a narrow pane `updated` goes first, then the counts' names `b` and `r`, then the age); then the slots with the session of each
     (`slots  2 of 4: ABC-12 (busy), XYZ-7 (idle 3 min)`) and the issues in In Progress that no session works on
-    (`waits  ABC-9 (In Progress, no session works)`); each Area in bold with the issues that hold it (`●` building, `◐` in review) and its Todo queue after
-    `▸`, wrapped; then `yours`: what waits on the owner with its reason (bold yellow), `deciding`: the issues in Decide with a
+    (`waits  ABC-9 (In Progress, no session works)`); then three groups, each name in bold (OWL-262): `running`, the issues
+    that run (`●` building, `◐` in review) on wrapped lines; `ready`, the issues in Todo that start next, in their order
+    after `▸`, wrapped, each with its wait reason up to its first comma (`ready_items`); `blocked`, one line per issue with its
+    mark (`ABC-30 after ABC-21 (Todo)`); then `yours`: what waits on the owner with its reason (bold yellow), `deciding`: the issues in Decide with a
     decider at work, `pull requests`: each other open
     pull request on one line with its age and state (a stale one red), and `other`: the count of the `hands-off` issues, the other waits, the draft stacks,
     the closes by hand and, while two hosts are in use, the keys of each host's sessions (`hosts_text`).
-    When the plan is taller than the screen, each queue takes one line ending in `+N more`; when it is still taller, the
-    queues go, and then the lines past the screen's last (`+N more`), so the top line always shows. The marks carry the meaning, so the lines read with no color. A pure function: the
+    When the plan is taller than the screen, `ready` and `blocked` take one line each, ending in `+N more`; when it is still
+    taller, the two go and `running` stays, and then the lines past the screen's last (`+N more`), so the top line always shows. The marks carry the meaning, so the lines read with no color. A pure function: the
     tests need no terminal. While the state file's round start is newer than its plan and its process still runs, the first line is `round running for N min
     (since HH:MM)`. With a `commit` (the installed copy's), the top line ends with `· owlcode COMMIT`; a narrow pane drops it
     before the counts' words and the age's."""
@@ -2288,17 +2289,23 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
     if silent := plan.get("no_session") or []:
         top.append(_clip("waits  " + ", ".join(f"{w['key']} ({w['reason']})" for w in silent), width))
 
-    def areas(compact: bool, queues: bool = True) -> list[str]:
+    def groups(compact: bool, waits: bool = True) -> list[str]:
+        """The groups `running`, `ready` and `blocked`; `waits` False: `running` only."""
         lines: list[str] = []
-        for q in plan.get("areas") or []:
-            lines.append(paint(str(q["area"]), BOLD))
-            for h in q["holders"]:
-                mark, code = MARKS.get(str(h.get("kind")), MARKS["building"])
-                lines.append(paint(f"{mark} {h['key']}", code))
-            items = [str(i["key"]) + (f" {i['mark']}" if i.get("mark") else "") for i in q["queue"]]
-            if items and queues:
-                wrapped = [_one_line(items, width, "  ▸ ")] if compact else _wrap(items, width, "  ▸ ", "    ")
-                lines += [paint(line, GRAY) for line in wrapped]
+        runs = [(MARKS.get(str(r.get("kind")), MARKS["building"]), str(r["key"])) for r in plan.get("running") or []]
+        if runs:
+            lines.append(paint("running", BOLD))
+            lines += _wrap([f"{mark} {key}" for (mark, _), key in runs], width, "  ", "  ", "  ",
+                           lambda n, text: paint(text, runs[n][0][1]))
+        ready, blocked = ready_items(plan, short=True), blocked_items(plan)
+        if ready and waits:
+            lines.append(paint("ready", BOLD))
+            wrapped = [_one_line(ready, width, "  ▸ ", "  ")] if compact else _wrap(ready, width, "  ▸ ", "    ", "  ")
+            lines += [paint(line, GRAY) for line in wrapped]
+        if blocked and waits:
+            lines.append(paint("blocked", BOLD))
+            shown = [_one_line(blocked, width, "  ", "  ")] if compact else [_clip(f"  {b}", width) for b in blocked]
+            lines += [paint(line, GRAY) for line in shown]
         return lines
 
     other = [f"  yours  {hands_off_text(plan)}"] * bool(plan.get("hands_off"))
@@ -2318,13 +2325,13 @@ def render(plan: Mapping[str, Any], now: float, width: int, height: int, color: 
     sections = [(name, lines) for name, lines in (("yours", yours), ("deciding", deciding), ("pull requests", prs),
                                                   ("other", [(cut(x), "") for x in other])) if lines]
     rest = [line for name, lines in sections for line in [(name, BOLD, True), *((text, code, False) for text, code in lines)]]
-    body = areas(compact=False)
+    body = groups(compact=False)
     if len(top) + len(body) + len(rest) > height:
-        body = areas(compact=True)
-    if len(top) + len(body) > height:  # still too tall: the holders keep their lines, the queues go
-        body = areas(compact=True, queues=False)
+        body = groups(compact=True)
+    if len(top) + len(body) > height:  # still too tall: `running` keeps its lines, `ready` and `blocked` go
+        body = groups(compact=True, waits=False)
     room = height - len(top) - len(body)  # the lines left for the sections, their names included
-    if len(rest) > room:  # the holders always show; the sections take the lines left, or none
+    if len(rest) > room:  # `running` always shows; the sections take the lines left, or none
         keep = rest[:max(0, room - 1)]
         while keep and keep[-1][2]:  # never a section's name with no line under it
             keep.pop()
@@ -2391,11 +2398,11 @@ QUEUE_MARK = "Orchestrator queue"  # the first words of the queue's comment: the
 
 
 def queue_lines(plan: Mapping[str, Any], in_progress: str = "In Progress") -> list[str]:
-    """The plan's grouped lines for the pinned issue: the counts, one line per Area, the other waits, the draft stacks, the
+    """The plan's grouped lines for the pinned issue: the counts, the rows `running`, `ready` and `blocked`, the other waits, the draft stacks, the
     open pull requests and the row `yours`.
     No events (they belong to one round), no round stamp and no slots line (a fresh start's age changes each minute), so
     two rounds with the same queue give the same lines. Keys,
-    Area names, states and reasons only, as the plan holds them."""
+    states and reasons only, as the plan holds them."""
     lines = plan_text(dict(plan, slots=[]), [], in_progress=in_progress)
     return [counts_text(plan), *lines[1:]]
 
@@ -3697,11 +3704,10 @@ class Started:
 
 @dataclass(frozen=True)
 class StartRound:
-    """What `start_decide` found: the starts and the waits in order, the keys that run, and each issue's Area."""
+    """What `start_decide` found: the starts and the waits in order, and the keys that run."""
 
     items: list[Event | Wait]
     running: list[str]
-    areas: dict[str, str | None]
     busy: frozenset[str] = frozenset()  # the keys of the busy sessions of the one list read
     listed: bool = True  # False: the list read failed, so `busy` knows nothing (then no pull request is stale for want of a session)
     deciders: Mapping[str, bool] = field(default_factory=dict)  # key -> True when a decider's session of the key is busy in the list
@@ -4547,8 +4553,7 @@ class Runner:
                     lines.append(self.halt.stop(self.cfg, self.clock(), key, model, e))
                     break
                 lines += self.record_start(key, model, effort, token, profile=profile)
-        return StartRound(lines, [str(i["identifier"]) for i in running], {str(i["identifier"]): area(i) for i in issues},
-                          frozenset(busy), not no_list, deciders, tuple(stuck))
+        return StartRound(lines, [str(i["identifier"]) for i in running], frozenset(busy), not no_list, deciders, tuple(stuck))
 
     def decide_events(self, issues: Sequence[Mapping[str, Any]], dry: bool,
                       entered: Callable[[str, str], float | None] | None) -> list[Event]:
@@ -5034,7 +5039,7 @@ class Runner:
         self.states = {str(i["identifier"]): str(i.get("state")) for i in issues}
         slots = self.held(issues, prs, decided.busy)
         plan = build_plan(issues, prs, self.cfg, stamp=stamp, slots=slots, running=decided.running, no_session=self.silent(issues, slots),
-                          areas=decided.areas, events=events, waits=[*(w for w in decided.items if isinstance(w, Wait)), *(Wait(k, r) for k, r in self.fix_waits.items())],
+                          events=events, waits=[*(w for w in decided.items if isinstance(w, Wait)), *(Wait(k, r) for k, r in self.fix_waits.items())],
                           stacks=stack_pairs(issues, prs, self.cfg), by_hand=self.by_hand, busy=busy, pause=self.pause_plan(),
                           deciding=self.deciding(issues, decided.deciders if decided.listed else None), unclaimed=decided.unclaimed)
         return plan, events
