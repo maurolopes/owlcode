@@ -4213,6 +4213,7 @@ def test_paseo_late_confirmation_checks_the_launch_before_retrying(tmp_path: Pat
     assert not runner.halt.cause and "halted" not in json.loads(state.read_text())
     assert len(notices) == 3 and notices[-1] is None
     assert any(line.endswith("host confirmed the session") for line in log)
+    assert any(line.startswith("started ABC-7 (") and line.endswith(", chain 2)") for line in log)  # the confirmed start keeps its chain
     assert [row[:2] for row in writes.done] == [("comment", "ABC-7")]
     assert len([call for call in fake.calls if call[:2] == ["paseo", "run"]]) == 1
     assert all(call[:3] != ["paseo", "workspace", "archive"] for call in fake.calls)
