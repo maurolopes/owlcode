@@ -68,7 +68,7 @@ lines).
   the store and the pure functions first, with their tests; the API route and its shape apart from the
   page; one issue for the page, which uses what the others made. Each issue names the files it expects to change. Two
   issues that name the same file get a related link: the links follow from the text. The orchestrator runs two issues
-  apart only by a blocked-by or related link and by the Area: it reads no path in a text, so the link is what keeps
+  apart only by a blocked-by or related link: it reads no path in a text, so the link is what keeps
   two issues of one file apart, and the triage checks it (below). **How a text names a file and a key.** A text gives as a path
   only a file that the issue expects to change: the triage reads each path in a title and a description, a path that
   the issue cites only as evidence counts, and so asks for a link. Other code is cited with no path that the check
@@ -84,7 +84,7 @@ lines).
   Example: a feature of four issues formed one chain (the first blocked the second and the third, and the fourth
   waited for all three), so one implementer ran at a time. A split by files: the first issue's page (`frontend`) needs
   no code of the second or the fourth, so each of those two (`backend`) runs beside it. The second and the fourth both
-  change one schema file, so they are related and, as two `backend` issues, run one after the other. The route and the
+  change one schema file, so they are related and run one after the other. The route and the
   page that show the result come last.
 
 ## The issue
@@ -243,7 +243,7 @@ harness's own Linear connection: the steps below name the action, not the tool. 
      missing related link reads the texts;
    - two issues that can run and name a code or test file in common, with no blocked-by or related link between them
      (`triage-checks`: a document does not count): propose the related link. The orchestrator runs two issues apart only
-     by such a link and by the Area: it reads no path in a text ("One issue or several");
+     by such a link: it reads no path in a text ("One issue or several");
    - a related link between two issues that can run, neither `hands-off`, whose texts name no code or test file in
      common (`triage-checks`: a document does not count; an issue that names no path is no case): propose to name the
      common file in both texts, or to remove the link. A key in a text may have made the link ("One issue or several");

@@ -888,7 +888,7 @@ issue in Approved, Owner action or Decide keeps its pull request open while it w
 for the branch update, a code owner's file, a question in a fix round).
 The orchestrator's rule differs on purpose: there an issue in Owner action or Decide holds no Area ("Until an orchestrator exists"), because no person starts the next issue of that Area in the night; this table is read by the owner, who
 sees the waiting pull request and decides. The orchestrator also reads no path in a text: it keeps two issues apart
-only by a link and by the Area, so two issues that name one file need a related link (the triage checks it: planner.md
+only by a link (the Area only while `distinct_areas` is on), so two issues that name one file need a related link (the triage checks it: planner.md
 "The triage"). The orchestrator starts the issues in Todo, so nobody pastes a list of keys into a session (the owner's
 call, 2026-12-04: before it, one line of keys for each Area and pair of difficulty labels stood under the table).
 Under the table, one line each: the issues that can resume, and the issues in Todo that cannot start, with the reason
