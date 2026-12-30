@@ -4891,7 +4891,8 @@ def test_the_tree_puts_each_issue_under_the_blocker_whose_merge_unblocks_it(tmp_
     plan = {"graph": graph}
     assert orch.render_graph(plan, 100, 40) == GRAPH_WIDE
     assert orch.render_graph({}, 100, 40) == ["no graph in the plan: the service is older"]
-    assert orch.render_graph({"graph": {"nodes": [{"key": "ABC-1"}], "blocks": [], "related": []}}, 100, 40) == ["no blocked-by link in the plan"]
+    assert orch.render_graph({"graph": {"nodes": [{"key": "ABC-1"}], "blocks": [], "related": []}}, 100, 40) == ["no blocked-by link  ABC-1"]
+    assert orch.render_graph({"graph": {"nodes": [], "blocks": [], "related": []}}, 100, 40) == ["no issue in the plan"]
 
 
 def test_the_tree_keeps_the_screen_s_height_for_a_graph_of_60_issues(tmp_path: Path) -> None:
@@ -4908,6 +4909,33 @@ def test_the_tree_keeps_the_screen_s_height_for_a_graph_of_60_issues(tmp_path: P
         assert len(lines) <= height and lines[-1] == f"+{3 if height < 8 else 1} more roots"
     assert orch.graph_tree_lines(graph, 80, 7)[-2:] == ["         └─ … 48 more", "+3 more roots"]
     assert len(orch.render_graph({"graph": graph}, 80, 7)) <= 7
+
+
+def test_the_tree_names_the_issues_that_no_blocked_by_link_puts_in_it(tmp_path: Path) -> None:
+    # OWL-270: an issue with no link and one with only a related link are named; `◆` for hands-off; the order is the issue number
+    issues = owl_graph() + [chain_issue(268), chain_issue(88, hands_off=True), chain_issue(143, related=(268,), hands_off=True)]
+    graph = plan_of(tmp_path, issues, [])[0]["graph"]
+    last = "no blocked-by link  ◆ ABC-88  ◆ ABC-143  ABC-268"
+    assert orch.graph_tree_lines(graph, 100, 40) == [*GRAPH_WIDE, last]
+    assert orch.graph_tree_lines(graph, 44, 40) == [*GRAPH_NARROW, "no blocked-by link  ◆ 88  ◆ 143  268"]
+    assert orch.render_graph({"graph": graph}, 100, 40)[-1] == last
+    # too wide: the keys that fit, then `+N more`
+    assert orch.graph_tree_lines(graph, 44, 40)[-1] == "no blocked-by link  ◆ 88  ◆ 143  268"
+    wide = plan_of(tmp_path, owl_graph() + [chain_issue(300 + n) for n in range(6)], [])[0]["graph"]
+    line = orch.graph_tree_lines(wide, 44, 40)[-1]
+    assert line == "no blocked-by link  300  301  302  +3 more" and len(line) <= 44
+    # the height: the roots lose one line for it, and `+N more roots` stays last of the tree
+    many = [chain_issue(1)] + [chain_issue(n, (n - 1,)) for n in range(2, 13)] + [chain_issue(100 + n, (12,)) for n in range(40)]
+    many += [chain_issue(300 + n) for n in range(3)] + [chain_issue(400 + n, (300 + n,)) for n in range(3)] + [chain_issue(900)]
+    big = plan_of(tmp_path, many, [])[0]["graph"]
+    for height in (4, 7, 10):
+        lines = orch.graph_tree_lines(big, 80, height)
+        assert len(lines) <= height and lines[-2].endswith("more roots") and lines[-1] == "no blocked-by link  ABC-900"
+    assert len(orch.render_graph({"graph": big}, 80, 7)) <= 7
+    # no blocked-by link at all: only the line
+    alone = plan_of(tmp_path, [chain_issue(1), chain_issue(2, related=(1,))], [])[0]["graph"]
+    assert orch.graph_tree_lines(alone, 100, 40) == ["no blocked-by link  ABC-1  ABC-2"]
+    assert orch.render_graph({"graph": alone}, 100, 40) == ["no blocked-by link  ABC-1  ABC-2"]
 
 
 def test_the_tree_shows_a_cycle_as_one_line(tmp_path: Path) -> None:

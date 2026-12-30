@@ -2247,7 +2247,9 @@ def graph_tree_lines(graph: Mapping[str, Any], width: int, height: int) -> list[
     a `hands-off` issue; `+N`: the issues that wait on it, directly or not; `(and 199 202)`: its other blockers that are not done before its
     parent, or `*` under `NARROW` columns (where the keys drop the team prefix). The issues with no issue under them share the lines at the end
     of their parent's. A branch below depth `TREE_DEPTH` shows one line `… N more`. When the roots do not fit `height`, the last line is `+N more
-    roots`. A blocked-by cycle is one line `cycle: A ▸ B ▸ A`. No line for a graph with no link."""
+    roots`. A blocked-by cycle is one line `cycle: A ▸ B ▸ A`. The last line names each issue that the tree does not show, the issues with no
+    blocked-by link (OWL-270), in the order of the issue number: `no blocked-by link  OWL-268  ◆ OWL-143`; one that is too wide ends with `+N more`.
+    It takes one line of `height`, so the roots get the rest. A graph with no blocked-by link gives only that line; an empty graph, no line."""
     tree = GraphTree(graph)
     index = tree.index
     narrow = width < NARROW
@@ -2293,6 +2295,21 @@ def graph_tree_lines(graph: Mapping[str, Any], width: int, height: int) -> list[
                 lines += block(child, depth + 1, join, n == len(entries) - 1, False)
         return lines
 
+    def number(key: str) -> tuple[int, str]:
+        tail = key.rsplit("-", 1)[-1]
+        return (int(tail) if tail.isdigit() else 0, key)
+
+    free = [f"{HAND + ' ' if index.node[k].get('hands_off') else ''}{short(k) if narrow else k}"
+            for k in sorted((k for k in index.keys if not index.blockers[k] and not tree.children[k]), key=number)]
+    unlinked: list[str] = []
+    if free:
+        head = "no blocked-by link"
+        for shown in range(len(free), -1, -1):
+            more = f"  +{len(free) - shown} more" if shown < len(free) else ""
+            unlinked = [head + "".join(f"  {f}" for f in free[:shown]) + more]
+            if len(unlinked[0]) <= width:
+                break
+    height = max(height - len(unlinked), 1)
     roots = sorted((k for k in index.keys if not index.blockers[k] and tree.children[k]), key=lambda k: -tree.waits[k])
     drawn: list[str] = []
     for n, root in enumerate(roots):
@@ -2305,7 +2322,7 @@ def graph_tree_lines(graph: Mapping[str, Any], width: int, height: int) -> list[
                 drawn.append(f"+{len(roots) - n} more roots")
             break
         drawn += lines
-    return [_clip(line, width) for line in drawn]
+    return [_clip(line, width) for line in [*drawn, *unlinked]]
 
 
 def graph_focus_lines(graph: Mapping[str, Any], key: str, width: int) -> list[str] | None:
@@ -2851,7 +2868,7 @@ def render_all(plan: Mapping[str, Any], now: float, width: int, height: int, col
 
 def render_graph(plan: Mapping[str, Any], width: int, height: int) -> list[str]:
     """The state file's content as the screen of `owlcode watch --graph` (OWL-263): the tree of the plan's `graph` (`graph_tree_lines`). With
-    `others`, each team apart under its key, the height shared between them. A plan with no `graph` (an older service) or no link says so."""
+    `others`, each team apart under its key, the height shared between them. A plan with no `graph` (an older service) or no issue says so; one with no blocked-by link shows only the line of the issues with no link."""
     plans = [plan, *[o for o in plan.get("others") or [] if isinstance(o, dict)]]
     each = max(height // len(plans) - 1, 3) if len(plans) > 1 else height
     lines: list[str] = []
@@ -2860,7 +2877,7 @@ def render_graph(plan: Mapping[str, Any], width: int, height: int) -> list[str]:
         found = graph_tree_lines(graph, width, each) if isinstance(graph, dict) else []
         if len(plans) > 1:
             lines.append(str(p.get("team") or ""))
-        lines += found or ["no blocked-by link in the plan" if isinstance(graph, dict) else "no graph in the plan: the service is older"]
+        lines += found or ["no issue in the plan" if isinstance(graph, dict) else "no graph in the plan: the service is older"]
     return lines[:max(height, 1)]
 
 
