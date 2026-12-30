@@ -4930,6 +4930,15 @@ def test_the_focus_shows_what_one_issue_waits_on_and_unblocks(tmp_path: Path) ->
     assert orch.graph_focus_lines(graph, "ABC-999", 100) is None
 
 
+def test_the_focus_names_a_dependent_under_another_parent_once_and_with_its_own_issues(tmp_path: Path) -> None:
+    # OWL-267: 1 blocks 2, 3 and 4; 2 blocks 3; 3 blocks 4; 4 blocks 5 and 6. In the tree 3 is under 2 and 4 under 3.
+    issues = [chain_issue(1), chain_issue(2, (1,)), chain_issue(3, (1, 2)), chain_issue(4, (1, 3)), chain_issue(5, (4,)), chain_issue(6, (4,))]
+    graph = plan_of(tmp_path, issues, [])[0]["graph"]
+    assert orch.graph_focus_lines(graph, "ABC-1", 100) == [
+        "ABC-1  waits on 0, 5 wait on it", "unblocks", "  ABC-2 +4", "    ABC-3 +3", "      … 3 more",
+        "  ABC-4 +2 (under 3)", "    ABC-5", "    ABC-6"]  # ABC-3 has a line in the tree, so it has none of its own; ABC-4 is below the last level
+
+
 def test_graph_of_prints_the_focus_or_exits_1_for_a_key_the_plan_does_not_hold(tmp_path: Path) -> None:
     path = tmp_path / "state.json"
     orch.write_state(path, plan_of(tmp_path, owl_graph(), [])[0])

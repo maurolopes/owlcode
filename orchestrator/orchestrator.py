@@ -2366,9 +2366,14 @@ def graph_focus_lines(graph: Mapping[str, Any], key: str, width: int) -> list[st
 
     def elsewhere(of: str) -> list[str]:
         """The issues that wait on `of` directly but sit under another blocker in the tree, in start order: `◆ OWL-205 (under 201)`."""
+        named: set[str] = set()  # the issues that `below(of, 1)` names already: its levels under `of`
+        level = list(tree.children[of])
+        for _ in range(FOCUS_DOWN):
+            named.update(level)
+            level = [c for k in level for c in tree.children[k]]
         out: list[str] = []
         for dep in index.keys:
-            if of in index.blockers[dep] and tree.parent.get(dep) != of:
+            if of in index.blockers[dep] and dep not in named:
                 waits = f" +{tree.waits[dep]}" if tree.children[dep] else ""
                 out.append(f"  {HAND + ' ' if index.node[dep].get('hands_off') else ''}{dep}{waits} (under {short(tree.parent[dep])})")
                 out += under(dep, 1)
