@@ -2312,7 +2312,8 @@ def graph_focus_lines(graph: Mapping[str, Any], key: str, width: int) -> list[st
     """`owlcode graph KEY` as lines (one time, no screen height): the issue with how many issues it waits on and how many wait on it; `waits
     on`: its first blocker (the deepest, with `(and 199 202)` for its others that are not done before it) and the chain above it, `FOCUS_UP`
     levels (`OWL-200 ◂ OWL-198 ◂ ◆ OWL-196`, `◂ …` when the chain goes on); `unblocks`: the issues under it in the tree, `FOCUS_DOWN`
-    levels, each branch with the `+N` of its own and `… N more` below the last level. None when the plan's graph does not hold `key`.
+    levels, each branch with the `+N` of its own and `… N more` below the last level; then each issue that waits on it directly but sits under
+    another blocker in the tree (OWL-267), as `◆ OWL-205 (under 201)` with its own issues under it. None when the plan's graph does not hold `key`.
     A blocked-by cycle gives the line `cycle: A ▸ B ▸ A`."""
     tree = GraphTree(graph)
     index = tree.index
@@ -2350,17 +2351,31 @@ def graph_focus_lines(graph: Mapping[str, Any], key: str, width: int) -> list[st
         rest = [f"{HAND + ' ' if index.node[c].get('hands_off') else ''}{c}" for c in chain[1:]]
         lines += ["waits on", "  " + " ◂ ".join([first, *rest]) + (" ◂ …" if at else "")]
 
+    def under(child: str, level: int) -> list[str]:
+        """What is under `child` in the tree, one level below `level`; `… N more` past `FOCUS_DOWN`."""
+        if level < FOCUS_DOWN:
+            return below(child, level + 1)
+        return [f"{'  ' * (level + 1)}… {tree.below(child)} more"] if tree.children[child] else []
+
     def below(of: str, level: int) -> list[str]:
         out: list[str] = []
         for child in sorted(tree.children[of], key=lambda c: -tree.waits[c]):  # as the tree: the larger branch first
             out.append(f"{'  ' * level}{text(child)}")
-            if level < FOCUS_DOWN:
-                out += below(child, level + 1)
-            elif tree.children[child]:
-                out.append(f"{'  ' * (level + 1)}… {tree.below(child)} more")
+            out += under(child, level)
         return out
-    if tree.children[key]:
-        lines += ["unblocks", *below(key, 1)]
+
+    def elsewhere(of: str) -> list[str]:
+        """The issues that wait on `of` directly but sit under another blocker in the tree, in start order: `◆ OWL-205 (under 201)`."""
+        out: list[str] = []
+        for dep in index.keys:
+            if of in index.blockers[dep] and tree.parent.get(dep) != of:
+                waits = f" +{tree.waits[dep]}" if tree.children[dep] else ""
+                out.append(f"  {HAND + ' ' if index.node[dep].get('hands_off') else ''}{dep}{waits} (under {short(tree.parent[dep])})")
+                out += under(dep, 1)
+        return out
+    down = [*below(key, 1), *elsewhere(key)]
+    if down:
+        lines += ["unblocks", *down]
     return [_clip(line, width) for line in lines]
 
 

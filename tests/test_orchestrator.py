@@ -4923,6 +4923,9 @@ def test_the_focus_shows_what_one_issue_waits_on_and_unblocks(tmp_path: Path) ->
         "ABC-201  waits on 3, 2 wait on it", "waits on", "  ABC-200 ◂ ABC-198 ◂ ◆ ABC-196", "unblocks", "  ABC-204", "  ◆ ABC-205 (and 199 202 203)"]
     assert orch.graph_focus_lines(graph, "ABC-196", 100) == [
         "ABC-196  waits on 0, 8 wait on it", "unblocks", "  ABC-198 +7", "    ABC-200 +3", "      … 3 more", "    ABC-199", "    ABC-202", "    ABC-203"]
+    assert orch.graph_focus_lines(graph, "ABC-199", 100) == [
+        "ABC-199  waits on 2, 1 wait on it", "waits on", "  ABC-198 ◂ ◆ ABC-196", "unblocks", "  ◆ ABC-205 (under 201)"]  # OWL-267
+    assert orch.graph_focus_lines(graph, "ABC-199", 44)[-1] == "  ◆ ABC-205 (under 201)"
     assert orch.graph_focus_lines(graph, "ABC-204", 100)[:3] == ["ABC-204  waits on 4, 0 wait on it", "waits on", "  ABC-201 ◂ ABC-200 ◂ ABC-198 ◂ …"]
     assert orch.graph_focus_lines(graph, "ABC-999", 100) is None
 
