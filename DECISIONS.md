@@ -446,15 +446,22 @@ say so and ask the owner first.
   levels, since pi gives a model that its entry does not list no thinking level at all.
 - **The loop's jobs run on Namespace's runners or on GitHub's, each by its length** (2026-10-23, the owner's call, in
   place of Blacksmith's): GitHub's included Actions minutes ran out (1,801 of 2,000 used by 2026-10-19). A product's
-  long jobs (its gates, its caches' builds) name `namespace-profile-maurolopes` (4 vCPU, 8 GB). The review's `review`
+  long jobs (its gates, its caches' builds) name a profile of the product's own choice. The review's `review`
   and the watchdog's `watch` read the repository variables `LOOP_REVIEW_RUNNER` and `LOOP_WATCH_RUNNER`, with
   `ubuntu-latest` as the default: the runner is the repository's choice (OWL-20, the owner's call, 2026-11-25: the
   first review on this repository waited in `queued` for a Namespace runner that the repository could not use, and a
-  public repository does not name the owner's profile). The owner sets `LOOP_REVIEW_RUNNER` to `namespace-profile-2c4g`
-  (2 vCPU, 4 GB, since 2026-11-12, the owner's call) in each repository that uses Namespace: a review mostly waits for the
-  model, and it was 25% of the Namespace unit minutes of one day. Four hand reviews of one pull request measured it:
-  2 min 8 s and 2 min 38 s on 4 vCPU, 2 min 48 s and 2 min 13 s on 2 vCPU (5% longer on average, all but 17 to 20 s in
-  the model's step), so a review costs about half the unit minutes. The short jobs (seconds of `gh`, `git` and the
+  public repository does not name the owner's profile). A repository that uses Namespace sets both variables to a
+  profile of 1 vCPU, 2 GB and no cache volume (`nsc github profile create PROFILE --machine_type 1x2 --builder_mode
+  NO_CACHING`; the owner's call, 2026-12-31, OWL-268). The reason: a review mostly waits for the model, Namespace bills
+  each job's time rounded up to whole minutes times the vCPUs, and a new profile gets a cache volume of 50 GB that
+  Namespace bills for each job's billed minutes times its size, while neither job uses a cache. First step: four hand
+  reviews of one pull request, 2 min 8 s and 2 min 38 s on 4 vCPU, 2 min 48 s and 2 min 13 s on 2 vCPU (5% longer on
+  average, all but 17 to 20 s in the model's step), so a review on 2 vCPU costs about half the unit minutes. Second
+  step, measured on one private repository that runs the loop (Namespace's job report, `nsc instance report --jobname
+  review`; the job's time from GitHub's start to its end): `review` on 2 vCPU, 4 GB, 2026-12-20 to 2026-12-24, 111
+  jobs, median 139 s, 7.24 compute unit minutes a job; on 1 vCPU, 2 GB, 2026-12-24 to 2026-12-30, 182 jobs, median
+  146 s, 3.53 compute unit minutes a job; all 293 jobs ended with success. `watch` on 1 vCPU, 2 GB, 2026-12-23 to
+  2026-12-30: 1,345 jobs, all success. The short jobs (seconds of `gh`, `git` and the
   standard-library scripts under `.github/`) run on `ubuntu-latest` since 2026-11-05: on Namespace they waited in the
   queue behind the gates, a review run three times (5 min 48 s for 30 s of work), and GitHub's runner starts in
   seconds. They cost GitHub-hosted minutes, at least 1 minute a job. Their runner is the repository's choice too: the
@@ -463,8 +470,8 @@ say so and ask the owner first.
   estimate from 45 sampled runs of each workflow), and the 3,000 included minutes ended on 2026-12-23. GitHub's 1 vCPU
   `ubuntu-slim` costs $0.002 a minute, a third of `ubuntu-latest`, and ends a job after 15 minutes, so each short job
   keeps a `timeout-minutes` of 10 or less. tests/test_ci.py lists each job's runner, so a new job chooses one on
-  purpose. The review watchdog's `watch` is short, and the owner sets `LOOP_WATCH_RUNNER` to Namespace (the owner's call,
-  2026-11-05): it runs 96 times a day, about 2,880 billed GitHub minutes a month, and a slow start does not matter to
+  purpose. The review watchdog's `watch` is short, and a repository sets `LOOP_WATCH_RUNNER` to Namespace's 1 vCPU
+  shape above (the owner's call, 2026-11-05; the shape, 2026-12-31, OWL-268): it runs 96 times a day, about 2,880 billed GitHub minutes a month, and a slow start does not matter to
   it. A pass on a run end holds its runner up to about 35 minutes in the rare case of a head that waits (OWL-148, the owner's call, 2026-12-06; 35 for the next try of a failed review, OWL-155, the owner's call, 2026-12-07). The runner is a third party that sees the code and the secret the Claude workflows use
   (`CLAUDE_CODE_OAUTH_TOKEN`).
 - **The workflow block in AGENTS.md** (2026-10-16/17): pull requests only, a worktree per change started by
