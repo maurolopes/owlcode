@@ -3222,7 +3222,7 @@ def test_the_plan_groups_the_issues_as_running_ready_and_blocked(tmp_path: Path)
         {"key": "ABC-30", "mark": "after ABC-388 (Todo)", "blockers": [{"key": "ABC-388", "state": "Todo"}, {"key": "ABC-40", "state": "Backlog"}]},
         {"key": "ABC-31", "mark": "stacks on ABC-386", "blockers": [{"key": "ABC-386", "state": "In Review"}]}]
     assert plan["other_waits"] == [] and "areas" not in plan
-    assert plan["version"] == orch.PLAN_VERSION == 10 and plan["events"] == [{"event": "would_start", "key": "ABC-602",
+    assert plan["version"] == orch.PLAN_VERSION == 11 and plan["events"] == [{"event": "would_start", "key": "ABC-602",
                                                                                        "model": "claude-sonnet-5-5", "effort": "medium"}]
     text = orch.plan_text(plan, events)
     assert text[1:] == [
@@ -3234,9 +3234,15 @@ def test_the_plan_groups_the_issues_as_running_ready_and_blocked(tmp_path: Path)
         "blocked       ABC-30 after ABC-388 (Todo), ABC-31 stacks on ABC-386",
         "draft stacks  ABC-31 on ABC-386 (by hand: /implement)",
         "#386          ABC-386 stale: no review run 20 min after the last commit",  # its last commit is a day old
-        "yours         ABC-9 #9 not clear: read the issue"]
+        "yours         ABC-9 #9 not clear: read the issue",
+        "bottlenecks",  # the links of ABC-30 and ABC-31, with ABC-40 (Backlog) as an end node
+        "    ABC-386  unblocks 1, 1 wait on it", "    ABC-388  unblocks 0, 1 wait on it", "    ABC-40  unblocks 0, 1 wait on it",
+        "  chain (2) ▸ 30"]
     assert orch.queue_lines(plan) == ["build 1/3 · review 1 · you 1", *text[3:]]  # the pinned comment: no slots, no events
-    assert orch.render(plan, T0, 54, 40, False, tz=orch.UTC)[2:12] == [
+    lines = orch.render(plan, T0, 54, 40, False, tz=orch.UTC)
+    assert lines[2:7] == ["bottlenecks", "    386  unblocks 1, 1 wait", "    388  unblocks 0, 1 wait", "    40  unblocks 0, 1 wait",
+                          "  chain (2) ▸ 30"]  # after the `slots` line; ABC-40 is an end node from Backlog
+    assert lines[7:17] == [
         "running", "  ◐ ABC-386  ● ABC-5  ● ABC-602",
         "ready", "  ▸ ABC-388 (area orchestrator: ABC-386 runs)", "    ABC-636 (area docs: ABC-602 runs)",
         "    ABC-700 (related to ABC-602)", "    ABC-701 (no Area label: add one)", "    ABC-658 (area orchestrator: ABC-386 runs)",
@@ -4765,6 +4771,141 @@ def test_the_view_shortens_ready_and_blocked_to_one_line_each_when_the_plan_is_t
     assert view(54, height=6, plan=many)[:3] == ["18:30 · build 1/3 · review 1 · you 3 · 12 s ago", "running", "  ◐ ABC-677  ● ABC-647"]
     assert "ready" not in view(54, height=6, plan=many) and "blocked" not in view(54, height=6, plan=many)
     assert view(54, height=2) == ["18:30 · build 1/3 · review 1 · you 3 · 12 s ago", "running"]  # never taller
+
+
+def chain_issue(number: int, blocked: tuple[int, ...] = (), related: tuple[int, ...] = (), hands_off: bool = False,
+                state: str = "Todo") -> dict[str, Any]:
+    """An issue of the graph tests: ABC-NUMBER, blocked by the given numbers (all in Todo), related to the given numbers."""
+    return issue(f"ABC-{number}", state=state, blocked=tuple((f"ABC-{b}", "Todo") for b in blocked),
+                 related=tuple(f"ABC-{r}" for r in related), labels=("hands-off",) if hands_off else ())
+
+
+def owl_graph() -> list[dict[str, Any]]:
+    """The graph of 2026-12-29 (OWL-261): 196 blocks 198; 198 blocks 199, 200, 201, 202, 203; 200 blocks 201 and 204; 201 blocks 204 and
+    205; 199, 202 and 203 block 205; 196 and 205 are `hands-off`; 199 and 202 are related to 200 and to each other, 199 to 203, 202 to 203."""
+    return [chain_issue(196, hands_off=True), chain_issue(198, (196,)), chain_issue(199, (198,), (200, 202, 203)),
+            chain_issue(200, (198,), (202,)), chain_issue(201, (198, 200)), chain_issue(202, (198,), (203,)), chain_issue(203, (198,)),
+            chain_issue(204, (200, 201)), chain_issue(205, (199, 201, 202, 203), hands_off=True)]
+
+
+def screen(plan: dict[str, Any], width: int, height: int = 40) -> list[str]:
+    return orch.render(plan, T0, width, height, False, tz=orch.UTC)
+
+
+def test_the_plan_graph_holds_each_open_issue_and_each_open_link_and_the_screen_shows_the_bottlenecks(tmp_path: Path) -> None:
+    # OWL-261: the issue's graph gives the issue's lines at both widths
+    plan, _ = plan_of(tmp_path, owl_graph(), [])
+    graph = plan["graph"]
+    assert plan["version"] == orch.PLAN_VERSION == 11
+    assert [(n["key"], n["hands_off"], n["runs"], n["end"]) for n in graph["nodes"]] == [
+        (f"ABC-{n}", n in (196, 205), False, False) for n in (196, 198, 199, 200, 201, 202, 203, 204, 205)]
+    assert graph["blocks"][:3] == [["ABC-196", "ABC-198"], ["ABC-198", "ABC-199"], ["ABC-198", "ABC-200"]] and len(graph["blocks"]) == 13
+    assert graph["related"] == [["ABC-199", "ABC-200"], ["ABC-199", "ABC-202"], ["ABC-199", "ABC-203"],
+                                ["ABC-200", "ABC-202"], ["ABC-202", "ABC-203"]]
+    wide = ["bottlenecks", "  ◆ ABC-196  unblocks 1, 8 wait on it", "    ABC-198  unblocks 4 (2 at once), 7 wait on it",
+            "    ABC-200  unblocks 1, 3 wait on it", "  chain 196 ▸ 198 ▸ (4) ▸ 201 ▸ (2)"]
+    narrow = ["bottlenecks", "  ◆ 196  unblocks 1, 8 wait", "    198  unblocks 4 (2 at once), 7 wait", "    200  unblocks 1, 3 wait",
+              "  chain 196 ▸ 198 ▸ (4) ▸ 201 ▸ (2)"]
+    assert screen(plan, 100)[1:6] == wide  # right after the top line: this plan has no slots
+    assert screen(plan, 44)[1:6] == narrow and all(len(line) <= 44 for line in screen(plan, 44))
+    assert screen(plan, 59)[1:6] == narrow and screen(plan, 60)[1:6] == wide[:4] + ["  chain 196 ▸ 198 ▸ (4) ▸ 201 ▸ (2)"]
+    assert orch.plan_text(plan, [])[-5:] == wide  # the log, and the pinned comment, get the same lines
+    assert orch.queue_lines(plan)[-5:] == wide
+    assert orch.shown_state(plan)["bottlenecks"] == wide
+    assert "bottlenecks" not in view(100) and "bottlenecks" not in orch.plan_text(VIEW_PLAN, [])  # a plan from before the graph shows none
+    assert orch.graph_waits(graph)["ABC-201"] == 2 and orch.graph_unblocks(graph)["ABC-205"] == (0, None)
+
+
+def test_the_graph_marks_what_runs_reads_both_directions_and_keeps_an_unread_issue_as_an_end_node(tmp_path: Path) -> None:
+    issues = [chain_issue(1, state="In Progress"), chain_issue(2, (1,)), chain_issue(3, (8,), (60,)),
+              dict(chain_issue(5), blocks=[{"key": "ABC-6", "state": "Todo"}, {"key": "ABC-70", "state": "Triage"}]), chain_issue(6)]
+    issues[1]["blocked_by"].append({"key": "ABC-9", "state": "Backlog"})  # an end node: the round did not read it
+    issues[2]["blocked_by"] = [{"key": "ABC-8", "state": "Done"}]  # closed: no link
+    issues[2]["related"] = [{"key": "ABC-60", "state": "Done"}, {"key": "ABC-61", "state": "Backlog"}]  # Done: no link; Backlog: an end node
+    plan, _ = plan_of(tmp_path, issues, [], busy=("ABC-1",))
+    graph = plan["graph"]
+    assert [(n["key"], n["state"], n["runs"], n["end"]) for n in graph["nodes"]] == [
+        ("ABC-1", "In Progress", True, False), ("ABC-2", "Todo", False, False), ("ABC-3", "Todo", False, False),
+        ("ABC-5", "Todo", False, False), ("ABC-6", "Todo", False, False),
+        ("ABC-61", "Backlog", False, True), ("ABC-70", "Triage", False, True), ("ABC-9", "Backlog", False, True)]
+    # ABC-6 names no blocker, and ABC-5's `blocks` gives the link: each direction of the read counts
+    assert graph["blocks"] == [["ABC-1", "ABC-2"], ["ABC-5", "ABC-6"], ["ABC-5", "ABC-70"], ["ABC-9", "ABC-2"]]
+    assert graph["related"] == [["ABC-3", "ABC-61"]]
+    assert orch.graph_waits(graph) == {"ABC-1": 1, "ABC-2": 0, "ABC-3": 0, "ABC-5": 2, "ABC-6": 0, "ABC-61": 0, "ABC-70": 0, "ABC-9": 1}
+    assert orch.graph_unblocks(graph)["ABC-5"] == (1, None)  # ABC-70 is an end node: it cannot start, so it is not freed
+    assert orch.graph_unblocks(graph)["ABC-9"] == (0, None)  # ABC-2 waits on ABC-1 too
+    lines = screen(plan, 100)
+    assert lines[lines.index("bottlenecks"):][:3] == ["bottlenecks", "    ABC-5  unblocks 1, 2 wait on it", "    ABC-1  unblocks 0, 1 wait on it"]  # ABC-2 waits on ABC-9 too
+    assert lines[1].startswith("slots") and lines[2] == "bottlenecks"  # the section follows the `slots` line
+
+
+def test_an_issue_from_backlog_that_blocks_shows_as_a_bottleneck_and_starts_the_chain(tmp_path: Path) -> None:
+    issues = [chain_issue(1, (9,)), chain_issue(2, (1,)), chain_issue(3, (8,))]
+    issues[0]["blocked_by"] = [{"key": "ABC-9", "state": "Backlog"}]
+    issues[2]["blocked_by"] = [{"key": "ABC-8", "state": "Done"}]  # a closed blocker is no link
+    plan, _ = plan_of(tmp_path, issues, [])
+    assert [(n["key"], n["end"]) for n in plan["graph"]["nodes"]] == [("ABC-1", False), ("ABC-2", False), ("ABC-3", False), ("ABC-9", True)]
+    assert screen(plan, 100)[1:5] == ["bottlenecks", "    ABC-9  unblocks 1, 2 wait on it", "    ABC-1  unblocks 1, 1 wait on it",
+                                      "  chain 9 ▸ 1 ▸ 2"]
+
+
+def test_a_blocked_by_cycle_never_loops_and_the_screen_shows_one_cycle_line(tmp_path: Path) -> None:
+    issues = [chain_issue(1, (2,)), chain_issue(2, (1,)), chain_issue(3, (2,))]
+    plan, _ = plan_of(tmp_path, issues, [])
+    graph = plan["graph"]
+    assert orch.graph_waits(graph) == {"ABC-1": 2, "ABC-2": 2, "ABC-3": 0}
+    assert orch.graph_unblocks(graph)["ABC-2"] == (2, None) and orch.graph_chain(graph) == ([], ["ABC-1", "ABC-2", "ABC-1"])
+    assert screen(plan, 100)[1:5] == ["bottlenecks", "    ABC-1  unblocks 1, 2 wait on it", "    ABC-2  unblocks 2, 2 wait on it",
+                                      "  cycle: ABC-1 ▸ ABC-2 ▸ ABC-1"]  # the cycle's line takes the chain's place
+    assert screen(plan, 44)[4] == "  cycle: 1 ▸ 2 ▸ 1"
+    assert orch.graph_chain({"nodes": [{"key": "A"}], "blocks": [["A", "A"]]}) == ([], ["A", "A"])  # a link to itself is a cycle too
+    longer = {"nodes": [{"key": k} for k in "ABCD"], "blocks": [["A", "B"], ["B", "C"], ["C", "D"], ["D", "B"]]}
+    assert orch.graph_chain(longer)[1] == ["B", "C", "D", "B"]  # the cycle only, with no key that leads into it
+
+
+def test_the_chain_counts_the_issues_at_each_depth_of_the_linked_issues_only_and_cuts_a_long_one() -> None:
+    graph = {"nodes": [{"key": f"ABC-{n}"} for n in (1, 2, 3, 4, 5, 6)],
+             "blocks": [["ABC-1", "ABC-3"], ["ABC-2", "ABC-3"], ["ABC-3", "ABC-4"]], "related": []}  # ABC-5 and ABC-6 link to nothing
+    assert orch.graph_chain(graph) == ([["ABC-1", "ABC-2"], ["ABC-3"], ["ABC-4"]], None)
+    assert orch.graph_chain({"nodes": [{"key": "ABC-1"}], "blocks": []}) == ([], None)  # no link: no chain, no section
+    assert orch.bottleneck_lines({"graph": {"nodes": [{"key": "ABC-1"}], "blocks": []}}, 100) == []
+    assert orch.bottleneck_lines({"graph": {"nodes": [{"key": "ABC-1"}, {"key": "XYZ-2"}], "blocks": [["ABC-1", "XYZ-2"]]}}, 44) == [
+        "bottlenecks", "    ABC-1  unblocks 1, 1 wait", "  chain ABC-1 ▸ XYZ-2"]  # keys of two teams keep their prefix
+    # a chain of 12 is 12 depths: too wide for 44 columns, so it keeps its first two parts and its last two, and ends with the depth
+    many = {"nodes": [{"key": f"ABC-{n}"} for n in range(1, 13)], "blocks": [[f"ABC-{n}", f"ABC-{n + 1}"] for n in range(1, 12)]}
+    cut = orch.bottleneck_lines({"graph": many}, 44)
+    assert cut[-1] == "  chain 1 ▸ 2 ▸ … ▸ 11 ▸ 12 · 12 deep" and len(cut[-1]) <= 44
+    assert orch.bottleneck_lines({"graph": many}, 100)[-1] == "  chain " + " ▸ ".join(str(n) for n in range(1, 13))
+    assert len(orch.bottleneck_lines({"graph": many}, 12)[-1]) == 12  # nothing to cut: the line is clipped at the width
+
+
+def test_what_can_start_at_once_is_exact_up_to_12_issues_and_greedy_in_start_order_past_that() -> None:
+    def star(count: int) -> dict[str, Any]:
+        """ABC-0 blocks `count` issues; the first of them is related to each of the others."""
+        keys = [f"ABC-{n}" for n in range(1, count + 1)]
+        return {"nodes": [{"key": "ABC-0"}, *({"key": k} for k in keys)], "blocks": [["ABC-0", k] for k in keys],
+                "related": [[keys[0], k] for k in keys[1:]]}
+    assert orch.graph_unblocks(star(12))["ABC-0"] == (12, 11)  # exact: all but the first
+    assert orch.graph_unblocks(star(13))["ABC-0"] == (13, 1)  # greedy takes the first, which is related to all the others
+    assert orch.graph_unblocks(star(3))["ABC-0"] == (3, 2)
+    free = {"nodes": [{"key": "ABC-0"}, {"key": "ABC-1"}, {"key": "ABC-2"}], "related": [], "blocks": [["ABC-0", "ABC-1"], ["ABC-0", "ABC-2"]]}
+    assert orch.graph_unblocks(free)["ABC-0"] == (2, None)  # no related link inside: all start at once, no words for it
+
+
+def test_a_graph_of_60_issues_keeps_the_screens_height_and_the_section_shrinks_before_running_goes(tmp_path: Path) -> None:
+    issues = [chain_issue(n, (n - 1,) if n > 1 else ()) for n in range(1, 61)]
+    issues[0]["labels"].append("docs")  # the Area rule is on: ABC-1 starts, so `running` has a line
+    plan, _ = plan_of(tmp_path, issues, [], max_runs=3)
+    assert plan["graph"]["blocks"][-1] == ["ABC-59", "ABC-60"] and len(plan["graph"]["nodes"]) == 60
+    assert screen(plan, 44, 200)[1:6] == ["bottlenecks", "    1  unblocks 1, 59 wait", "    2  unblocks 1, 58 wait", "    3  unblocks 1, 57 wait",
+                                          "  chain 1 ▸ 2 ▸ … ▸ 59 ▸ 60 · 60 deep"]
+    for height in (40, 30, 12, 9, 7, 5, 3, 2, 1):
+        assert len(screen(plan, 44, height)) <= height, height
+    assert screen(plan, 44, 12)[1:4] == ["bottlenecks", "    1  unblocks 1, 59 wait", "  chain 1 ▸ 2 ▸ … ▸ 59 ▸ 60 · 60 deep"]
+    assert "running" in screen(plan, 44, 5) and "bottlenecks" not in screen(plan, 44, 5)  # `running` stays; the section goes first
+    others = dict(plan, team="ABC", others=[dict(plan, team="DEF")])
+    for height in (30, 14, 8):
+        assert len(orch.render_all(others, T0, 44, height, False, orch.UTC)) <= height, height
 
 
 def test_the_view_of_a_plan_with_no_round_yet_shows_the_failure_or_says_so() -> None:

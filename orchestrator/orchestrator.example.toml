@@ -47,7 +47,7 @@ claim_wait_seconds = 300    # an issue that waits for a fix (a request for chang
                             # counts from the last time the pull request left draft when that is later than the event, and no
                             # escalation comes while a session of the key is busy or a free slot is all that is missing
 queue_issue = ""            # an issue key (a hands-off issue that the owner pins): the orchestrator keeps the queue (the plan's lines
-                            # running, ready and blocked) in one comment on it, edited in place, for Linear's app on the phone. Empty: no
+                            # running, ready and blocked, then bottlenecks) in one comment on it, edited in place, for Linear's app on the phone. Empty: no
                             # queue is written. A dry run prints what it would write
 queue_write_minutes = 5     # the queue's comment changes only when the queue changed, and at most once in this time
 close_after_hours = 12      # a run's herdr workspace (or Paseo agent: archived) closes this many hours after its issue entered a state of [linear]
