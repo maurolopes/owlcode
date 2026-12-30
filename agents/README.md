@@ -868,9 +868,16 @@ issue in In Progress resumes when its blocker is Done, when its blocker is in De
 Todo), or when its blocker's branch has commits that the stacked branch does not have.
 
 The list for the owner is one table, a row for each issue that can start, sorted by priority (Urgent first, no priority
-last), then by the owner's order in Linear (drag the issues in a view ordered by priority; `.github/linear.py` reads it
-as `manual_order`, the lower first), then by the issue's number. The orchestrator starts issues in the same order.
-The size does not count: the owner puts a small issue first by a drag.
+last), then by the longest chain of work that starts with the issue (larger first), then by how many issues it unblocks
+that can start at once (larger first, at most `max_runs`), then by the owner's order in Linear (drag the issues in a
+view ordered by priority; `.github/linear.py` reads it as `manual_order`, the lower first), then by the issue's number.
+The orchestrator starts issues in the same order. The chain is the issue's own weight plus the largest chain among the
+open issues that it blocks, with the weights XS 1, S 2, M 4, L 8, and 2 for an issue with no size (a `hands-off` issue
+too: the owner's step takes time). The owner's call, 2026-12-30 (OWL-266): no schedule ends before its longest chain of
+blocked-by links, so with enough slots the chain sets the finish time; the fan-out only helps when slots would sit idle,
+so it breaks ties. The count of all the issues that wait on an issue does not count: it favours wide, shallow trees. So
+the size counts through the chain, and at one priority a drag no longer decides a start: to start an issue first, the
+owner raises its priority.
 
 | Key | Title | Priority | Size | Needs | Area | Project | Runs with |
 |---|---|---|---|---|---|---|---|
