@@ -4923,8 +4923,25 @@ def test_the_focus_shows_what_one_issue_waits_on_and_unblocks(tmp_path: Path) ->
         "ABC-201  waits on 3, 2 wait on it", "waits on", "  ABC-200 ◂ ABC-198 ◂ ◆ ABC-196", "unblocks", "  ABC-204", "  ◆ ABC-205 (and 199 202 203)"]
     assert orch.graph_focus_lines(graph, "ABC-196", 100) == [
         "ABC-196  waits on 0, 8 wait on it", "unblocks", "  ABC-198 +7", "    ABC-200 +3", "      … 3 more", "    ABC-199", "    ABC-202", "    ABC-203"]
+    assert orch.graph_focus_lines(graph, "ABC-199", 100) == [
+        "ABC-199  waits on 2, 1 wait on it", "waits on", "  ABC-198 ◂ ◆ ABC-196", "unblocks", "  ◆ ABC-205 (under 201)"]  # OWL-267
+    assert orch.graph_focus_lines(graph, "ABC-199", 44)[-1] == "  ◆ ABC-205 (under 201)"
     assert orch.graph_focus_lines(graph, "ABC-204", 100)[:3] == ["ABC-204  waits on 4, 0 wait on it", "waits on", "  ABC-201 ◂ ABC-200 ◂ ABC-198 ◂ …"]
     assert orch.graph_focus_lines(graph, "ABC-999", 100) is None
+
+
+def test_the_focus_names_a_dependent_under_another_parent_once_and_with_its_own_issues(tmp_path: Path) -> None:
+    # OWL-267: 1 blocks 2, 3 and 4; 2 blocks 3; 3 blocks 4; 4 blocks 5 and 6. In the tree 3 is under 2 and 4 under 3.
+    issues = [chain_issue(1), chain_issue(2, (1,)), chain_issue(3, (1, 2)), chain_issue(4, (1, 3)), chain_issue(5, (4,)), chain_issue(6, (4,))]
+    graph = plan_of(tmp_path, issues, [])[0]["graph"]
+    assert orch.graph_focus_lines(graph, "ABC-1", 100) == [
+        "ABC-1  waits on 0, 5 wait on it", "unblocks", "  ABC-2 +4", "    ABC-3 +3", "      … 3 more",
+        "  ABC-4 +2 (under 3)", "    ABC-5", "    ABC-6"]  # ABC-3 has a line in the tree, so it has none of its own; ABC-4 is below the last level
+    # R1-1: 5 is under 4 and 6 under 5 in the tree; 6 shows once, under the line of 5, and not as a line of its own
+    issues = [chain_issue(1), chain_issue(2, (1,)), chain_issue(3, (2,)), chain_issue(4, (3,)), chain_issue(5, (1, 4)), chain_issue(6, (1, 5))]
+    graph = plan_of(tmp_path, issues, [])[0]["graph"]
+    lines = orch.graph_focus_lines(graph, "ABC-1", 100) or []
+    assert lines[-2:] == ["  ABC-5 +1 (under 4)", "    ABC-6"] and sum(line.strip().startswith("ABC-6") for line in lines) == 1
 
 
 def test_graph_of_prints_the_focus_or_exits_1_for_a_key_the_plan_does_not_hold(tmp_path: Path) -> None:
