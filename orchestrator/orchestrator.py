@@ -2143,7 +2143,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     in the order they start, each with that reason) and `blocked` (the issues in Todo with an open blocker, each with its
     mark: `stacks on KEY`, or its first open blocker and that blocker's state), the slots in use with why each counts
     (`Runner.held`), the other waits, the count of the issues in Todo that a skip label holds back (`hands_off`), the events, the draft stacks, and the open pull requests of canceled issues
-    that the owner closes by hand (`close_by_hand`). Each open pull request of an issue with its state (`prs`,
+    that the owner closes by hand (`close_by_hand`), and `graph` (`build_graph`: the blocked-by links of the open issues). Each open pull request of an issue with its state (`prs`,
     `pr_status`; `busy` as it takes it), and what waits on the owner (`yours`: each key, its pull request and the reason).
     `deciding`: the issues in Decide whose decider session is at work; such an issue is not in `yours` (the decider may answer
     it), and every other issue in Decide is: a `For the owner` comment, a decider that ended with no comment, or no decider.
@@ -2293,7 +2293,8 @@ def plan_text(plan: Mapping[str, Any], events: Sequence[Event], in_progress: str
     review)`), `ready` (`ABC-20, ABC-21 (related to ABC-14, which runs)`) and `blocked` (`ABC-30 after ABC-21 (Todo)`), the other waits, the draft stacks, one row
     per open pull request with its state (`#897  ABC-943 in review`; the ones that wait on the owner are in `yours` only), the
     row `deciding` (the issues in Decide with a decider at work), and the row `yours`: what waits on the owner with its
-    reason, the count of the `hands-off` issues and the pull requests of canceled issues that the owner closes by hand."""
+    reason, the count of the `hands-off` issues and the pull requests of canceled issues that the owner closes by hand; last, the section
+    `bottlenecks` (`bottleneck_lines` in its wide form)."""
     lines = [f"{plan['time']} {counts_text(plan)}"]
     if plan["slots"]:
         lines.append("slots: " + " · ".join(f"{s['key']} ({s['reason']})" for s in plan["slots"]))
@@ -2626,7 +2627,7 @@ QUEUE_MARK = "Orchestrator queue"  # the first words of the queue's comment: the
 
 def queue_lines(plan: Mapping[str, Any], in_progress: str = "In Progress") -> list[str]:
     """The plan's grouped lines for the pinned issue: the counts, the rows `running`, `ready` and `blocked`, the other waits, the draft stacks, the
-    open pull requests and the row `yours`.
+    open pull requests, the row `yours` and the section `bottlenecks`.
     No events (they belong to one round), no round stamp and no slots line (a fresh start's age changes each minute), so
     two rounds with the same queue give the same lines. Keys,
     states and reasons only, as the plan holds them."""
