@@ -2122,13 +2122,8 @@ def graph_cycle(index: GraphIndex) -> list[str] | None:
     return None
 
 
-def graph_chain(graph: Mapping[str, Any]) -> tuple[list[list[str]], list[str] | None]:
-    """(the levels of the longest chain, the cycle). A level holds the keys at one depth: the length of the longest path of blockers
-    above them. The levels are those of the issues linked, directly or not, to the deepest issue (the first in the order of `_order`), so an
-    issue with no link to the chain never counts. No level when no issue has a blocker. With a cycle, no level and the cycle (`graph_cycle`)."""
-    index = GraphIndex(graph)
-    if cycle := graph_cycle(index):
-        return [], cycle
+def graph_depths(index: GraphIndex) -> dict[str, int]:
+    """For each issue of a graph with no cycle, the length of the longest path of blockers above it (0: no open blocker)."""
     waiting = {k: len(index.blockers[k]) for k in index.keys}
     ready = [k for k in index.keys if not waiting[k]]
     depth = dict.fromkeys(ready, 0)
@@ -2139,6 +2134,17 @@ def graph_chain(graph: Mapping[str, Any]) -> tuple[list[list[str]], list[str] | 
             waiting[d] -= 1
             if not waiting[d]:
                 ready.append(d)
+    return depth
+
+
+def graph_chain(graph: Mapping[str, Any]) -> tuple[list[list[str]], list[str] | None]:
+    """(the levels of the longest chain, the cycle). A level holds the keys at one depth: the length of the longest path of blockers
+    above them. The levels are those of the issues linked, directly or not, to the deepest issue (the first in the order of `_order`), so an
+    issue with no link to the chain never counts. No level when no issue has a blocker. With a cycle, no level and the cycle (`graph_cycle`)."""
+    index = GraphIndex(graph)
+    if cycle := graph_cycle(index):
+        return [], cycle
+    depth = graph_depths(index)
     top = max(depth.values(), default=0)
     if top == 0:
         return [], None
@@ -2192,6 +2198,170 @@ def bottleneck_lines(plan: Mapping[str, Any], width: int, compact: bool = False)
         tail = [line]
     lines = ["bottlenecks", *rows[:1 if compact else BOTTLENECKS], *tail]
     return [line if len(line) <= width else line[:max(1, width - 1)] + "…" for line in lines]
+
+
+TREE_DEPTH = 3  # a branch that has issues under it shows them only down to this depth (a root is depth 0); a deeper one is `… N more`
+FOCUS_UP = 2  # `owlcode graph KEY`: the chain of what the issue waits on shows its first blocker and this many levels above it
+FOCUS_DOWN = 2  # and what waits on it shows this many levels
+
+
+class GraphTree:
+    """The blocked-by graph as a tree (OWL-263). Each blocked issue sits under one blocker: its open blocker that is deepest in the
+    chain (the first in start order on a tie), so the tree shows which merge unblocks it. `others[key]` holds its other open blockers
+    that are not done before that one (not a blocker of it, directly or not), in start order. `cycle`: a blocked-by cycle, and then no tree."""
+
+    def __init__(self, graph: Mapping[str, Any]) -> None:
+        self.index = index = GraphIndex(graph)
+        self.cycle = graph_cycle(index)
+        self.parent: dict[str, str] = {}
+        self.others: dict[str, list[str]] = {}
+        self.children: dict[str, list[str]] = {k: [] for k in index.keys}
+        self.waits = graph_waits(graph)
+        if self.cycle:
+            return
+        depth, at = graph_depths(index), {k: n for n, k in enumerate(index.keys)}
+        for key in index.keys:
+            if index.blockers[key]:
+                top = min(index.blockers[key], key=lambda b: (-depth[b], at[b]))
+                before = index.reach(top, index.blockers)
+                self.parent[key] = top
+                self.others[key] = [b for b in index.keys if b in index.blockers[key] and b != top and b not in before]
+                self.children[top].append(key)
+
+    def below(self, key: str) -> int:
+        """The issues under `key` in the tree, `key` itself not counted."""
+        return sum(1 + self.below(c) for c in self.children[key])
+
+
+def graph_tree_lines(graph: Mapping[str, Any], width: int, height: int) -> list[str]:
+    """The tree of `GraphTree` as lines for a screen `width` wide and `height` tall (`owlcode watch --graph`):
+
+        ◆ OWL-196 +8
+        └─ OWL-198 +7
+           ├─ OWL-200 +3
+           │  └─ OWL-201 +2
+           │     └─ OWL-204  ◆ OWL-205 (and 199 202 203)
+           └─ OWL-199  OWL-202  OWL-203
+
+    A root is an issue with no open blocker that has issues waiting on it; the roots go in the order of the most issues waiting on them. `◆`:
+    a `hands-off` issue; `+N`: the issues that wait on it, directly or not; `(and 199 202)`: its other blockers that are not done before its
+    parent, or `*` under `NARROW` columns (where the keys drop the team prefix). The issues with no issue under them share the lines at the end
+    of their parent's. A branch below depth `TREE_DEPTH` shows one line `… N more`. When the roots do not fit `height`, the last line is `+N more
+    roots`. A blocked-by cycle is one line `cycle: A ▸ B ▸ A`. No line for a graph with no link."""
+    tree = GraphTree(graph)
+    index = tree.index
+    narrow = width < NARROW
+    teams = {k.rsplit("-", 1)[0] for k in index.keys}
+    prefix = next(iter(teams)) if len(teams) == 1 else None
+
+    def short(key: str) -> str:
+        return key[len(prefix) + 1:] if prefix and key.startswith(prefix + "-") else key
+
+    def text(key: str) -> str:
+        more = tree.others.get(key) or []
+        extra = (" *" if narrow else f" (and {' '.join(short(k) for k in more)})") if more else ""
+        waits = f" +{tree.waits[key]}" if tree.children[key] else ""
+        return f"{HAND + ' ' if index.node[key].get('hands_off') else ''}{short(key) if narrow else key}{waits}{extra}"
+
+    if tree.cycle:
+        return [_clip(f"cycle: {ARROW.join(short(k) if narrow else k for k in tree.cycle)}", width)]
+
+    def block(key: str, depth: int, lead: str, last: bool, root: bool) -> list[str]:
+        """The lines of `key` and what is under it; `lead` is the indent of its connector."""
+        lines = [text(key) if root else f"{lead}{'└─' if last else '├─'} {text(key)}"]
+        kids = tree.children[key]
+        deep = [c for c in kids if tree.children[c]]
+        shown = sorted(deep if depth < TREE_DEPTH else [], key=lambda c: -tree.waits[c])  # sorted() is stable: ties stay in start order
+        entries: list[tuple[str, str | None]] = [(text(c), c) for c in shown]
+        if hidden := sum(1 + tree.below(c) for c in deep if c not in shown):
+            entries.append((f"… {hidden} more", None))
+        join = lead + ("" if root else "   " if last else "│  ")
+        room = max(width - len(join) - 3, 8)
+        row = ""
+        for leaf in (text(c) for c in kids if not tree.children[c]):  # the issues with no issue under them share the lines
+            if row and len(row) + 2 + len(leaf) > room:
+                entries.append((row, None))
+                row = leaf
+            else:
+                row = f"{row}  {leaf}" if row else leaf
+        if row:
+            entries.append((row, None))
+        for n, (entry, child) in enumerate(entries):
+            if child is None:
+                lines.append(f"{join}{'└─' if n == len(entries) - 1 else '├─'} {entry}")
+            else:
+                lines += block(child, depth + 1, join, n == len(entries) - 1, False)
+        return lines
+
+    roots = sorted((k for k in index.keys if not index.blockers[k] and tree.children[k]), key=lambda k: -tree.waits[k])
+    drawn: list[str] = []
+    for n, root in enumerate(roots):
+        lines = block(root, 0, "", True, True)
+        left = len(roots) - n - 1
+        if len(drawn) + len(lines) + (1 if left else 0) > height:
+            if n == 0:  # the first root alone is taller than the screen: its first lines show
+                drawn, n = lines[:max(height - (1 if left else 0), 1)], 1
+            if len(roots) > n:
+                drawn.append(f"+{len(roots) - n} more roots")
+            break
+        drawn += lines
+    return [_clip(line, width) for line in drawn]
+
+
+def graph_focus_lines(graph: Mapping[str, Any], key: str, width: int) -> list[str] | None:
+    """`owlcode graph KEY` as lines (one time, no screen height): the issue with how many issues it waits on and how many wait on it; `waits
+    on`: its first blocker (the deepest, with `(and 199 202)` for its others that are not done before it) and the chain above it, `FOCUS_UP`
+    levels (`OWL-200 ◂ OWL-198 ◂ ◆ OWL-196`, `◂ …` when the chain goes on); `unblocks`: the issues under it in the tree, `FOCUS_DOWN`
+    levels, each branch with the `+N` of its own and `… N more` below the last level. None when the plan's graph does not hold `key`.
+    A blocked-by cycle gives the line `cycle: A ▸ B ▸ A`."""
+    tree = GraphTree(graph)
+    index = tree.index
+    if key not in index.node:
+        return None
+    if tree.cycle:
+        return [_clip(f"cycle: {ARROW.join(tree.cycle)}", width)]
+    teams = {k.rsplit("-", 1)[0] for k in index.keys}
+    prefix = next(iter(teams)) if len(teams) == 1 else None
+
+    def short(other: str) -> str:
+        return other[len(prefix) + 1:] if prefix and other.startswith(prefix + "-") else other
+
+    narrow = width < NARROW
+
+    def more(of: str) -> str:
+        """The other blockers of `of` that are not done before its parent: `(and 199 202)`, or `*` under `NARROW` columns."""
+        return (" *" if narrow else f" (and {' '.join(short(k) for k in tree.others[of])})") if tree.others.get(of) else ""
+
+    def text(other: str) -> str:
+        extra = more(other)
+        waits = f" +{tree.waits[other]}" if tree.children[other] else ""
+        return f"{HAND + ' ' if index.node[other].get('hands_off') else ''}{other}{waits}{extra}"
+
+    above = len(index.reach(key, index.blockers))
+    lines = [f"{key}  waits on {above}, {tree.waits[key]} wait on it"]
+    if key in tree.parent:
+        chain: list[str] = []
+        at = tree.parent[key]
+        while len(chain) <= FOCUS_UP and at:
+            chain.append(at)
+            at = tree.parent.get(at, "")
+        first = f"{HAND + ' ' if index.node[chain[0]].get('hands_off') else ''}{chain[0]}"
+        first += more(key)
+        rest = [f"{HAND + ' ' if index.node[c].get('hands_off') else ''}{c}" for c in chain[1:]]
+        lines += ["waits on", "  " + " ◂ ".join([first, *rest]) + (" ◂ …" if at else "")]
+
+    def below(of: str, level: int) -> list[str]:
+        out: list[str] = []
+        for child in sorted(tree.children[of], key=lambda c: -tree.waits[c]):  # as the tree: the larger branch first
+            out.append(f"{'  ' * level}{text(child)}")
+            if level < FOCUS_DOWN:
+                out += below(child, level + 1)
+            elif tree.children[child]:
+                out.append(f"{'  ' * (level + 1)}… {tree.below(child)} more")
+        return out
+    if tree.children[key]:
+        lines += ["unblocks", *below(key, 1)]
+    return [_clip(line, width) for line in lines]
 
 
 def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, Any]], cfg: Config, *, stamp: str,
@@ -2652,12 +2822,45 @@ def render_all(plan: Mapping[str, Any], now: float, width: int, height: int, col
     return lines[:max(height, 1)]
 
 
+def render_graph(plan: Mapping[str, Any], width: int, height: int) -> list[str]:
+    """The state file's content as the screen of `owlcode watch --graph` (OWL-263): the tree of the plan's `graph` (`graph_tree_lines`). With
+    `others`, each team apart under its key, the height shared between them. A plan with no `graph` (an older service) or no link says so."""
+    plans = [plan, *[o for o in plan.get("others") or [] if isinstance(o, dict)]]
+    each = max(height // len(plans) - 1, 3) if len(plans) > 1 else height
+    lines: list[str] = []
+    for p in plans:
+        graph = p.get("graph")
+        found = graph_tree_lines(graph, width, each) if isinstance(graph, dict) else []
+        if len(plans) > 1:
+            lines.append(str(p.get("team") or ""))
+        lines += found or ["no blocked-by link in the plan" if isinstance(graph, dict) else "no graph in the plan: the service is older"]
+    return lines[:max(height, 1)]
+
+
+def graph_of(path: Path, key: str, write: Callable[[str], object], width: int) -> int:
+    """`owlcode graph KEY`: print `graph_focus_lines` of the first team's plan in the state file that holds `key`, one time, and return 0.
+    A key that no plan holds prints one line and returns 1. The key is upper-cased first: Linear's identifiers are upper case."""
+    key = key.upper()
+    try:
+        found = json.loads(path.read_text())
+    except (OSError, ValueError):
+        write(f"no plan yet in {path}\n")
+        return 1
+    plans = [found, *[o for o in found.get("others") or [] if isinstance(o, dict)]] if isinstance(found, dict) else []
+    for p in plans:
+        if isinstance(p.get("graph"), dict) and (lines := graph_focus_lines(p["graph"], key, width)) is not None:
+            write("\n".join(lines) + "\n")
+            return 0
+    write(f"{key}: not in the plan (the round reads Todo, In Progress, In Review, Approved, Owner action and Decide)\n")
+    return 1
+
+
 def watch(path: Path, write: Callable[[str], None], size: Callable[[], tuple[int, int]], color: bool,
           sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time, once: bool = False,
-          commit: str = "") -> int:
+          commit: str = "", graph: bool = False) -> int:
     """Draw the plan of `path` each time the file or the screen changes, and each time the age changes: it reads only that
     file, never Linear or GitHub. Ctrl-C ends it. With `once` (`--watch --once`, `owlcode watch --once`) it prints the
-    plan one time, with no clear of the screen, and ends."""
+    plan one time, with no clear of the screen, and ends. With `graph` (`--watch --graph`) it draws `render_graph`, not the plan."""
     seen: int | None = -1
     plan: Mapping[str, Any] | None = None
     drawn: list[str] | None = None
@@ -2675,7 +2878,8 @@ def watch(path: Path, write: Callable[[str], None], size: Callable[[], tuple[int
                     mtime = seen
             seen = mtime
             width, height = size()
-            lines = render_all(plan, clock(), width, height, color, None, commit) if plan else [f"no plan yet in {path}"]
+            lines = ([f"no plan yet in {path}"] if not plan else render_graph(plan, width, height) if graph
+                     else render_all(plan, clock(), width, height, color, None, commit))
             if once:
                 write("\n".join(lines) + "\n")
                 return 0
@@ -6718,6 +6922,8 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
     parser.add_argument("--notify-test", action="store_true", help="send one test line to notify_command (owlcode notify-test)")
     parser.add_argument("--preflight", action="store_true", help="check the selected profile without starting any sessions")
     parser.add_argument("--watch", action="store_true", help="draw the plan of state_file in place each time it changes; Ctrl-C ends it (owlcode watch)")
+    parser.add_argument("--graph", action="store_true", help="with --watch: draw the tree of blocked-by links, not the plan (owlcode watch --graph)")
+    parser.add_argument("--graph-of", metavar="KEY", help="print what KEY waits on and unblocks, one time (owlcode graph KEY)")
     parser.add_argument("--log", type=Path, metavar="FILE",
                         help="append each line to FILE, opened again for each line, so a rotation loses none")
     args = parser.parse_args(argv)
@@ -6730,6 +6936,8 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
         return run_check(cfg, probes or real_probes(cfg))
     if args.notify_test:
         return notify_test(cfg)
+    if args.graph_of:
+        return graph_of(Path(cfg.state_file).expanduser(), args.graph_of, sys.stdout.write, shutil.get_terminal_size().columns)
     if args.watch:
         def terminal_size() -> tuple[int, int]:
             size = shutil.get_terminal_size()
@@ -6741,7 +6949,7 @@ def main(argv: Sequence[str] | None = None, reads: Reads | Mapping[str, Reads] |
 
         return watch(Path(cfg.state_file).expanduser(), write, terminal_size,
                      sys.stdout.isatty() and not os.environ.get("NO_COLOR"), sleep, once=args.once,
-                     commit=installed_commit_short())
+                     commit=installed_commit_short(), graph=args.graph)
     def setup() -> list[Check]:
         return preflight(cfg, probes.profile_key if probes else lambda: profile_key(cfg),
                          probes.model if probes else lambda model: pi_model_exists(cfg, model),
