@@ -2415,7 +2415,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
                deciding: Collection[str] = (), unclaimed: Collection[str] = (), no_session: Collection[str] = ()) -> dict[str, Any]:
     """The round as data: the counts, `pause` (a row for each profile with a stop: its retry's wait or its pause, with the key, cause and phase),
     three groups (OWL-262): `running` (the issues that hold a slot or are in review, and the starts of the round, each with
-    its kind for the view's mark; not an issue of `no_session`), `ready` (the issues in Todo with no open blocker that wait for a reason of `READY_WAITS`,
+    its kind for the view's mark; not an issue of `no_session`), `ready` (the issues in Todo with no open blocker that wait for a reason of `READY_WAITS`, or that no row shows (reason empty: a round with no start),
     in the order they start, `start_order`, each with that reason and its chain) and `blocked` (the issues in Todo with an open blocker, each with its
     mark: `stacks on KEY`, or its first open blocker and that blocker's state), the slots in use with why each counts
     (`Runner.held`), the other waits, the count of the issues in Todo that a skip label holds back (`hands_off`), the events, the draft stacks, and the open pull requests of canceled issues
@@ -2447,10 +2447,13 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     started = [e.key for e in events if e.kind in STARTS]
     holders = [k for k in running if k in by_key] + [k for k in started if k not in running]
     ranks = start_ranks(build_graph(issues, cfg, ()), cfg.max_runs)
-    ready = sorted((w for w in waits if w.key in by_key and by_key[w.key].get("state") == cfg.todo and w.reason.startswith(READY_WAITS)),
-                   key=lambda w: start_order(by_key[w.key], ranks))
-    other = [w for w in waits if w not in ready]
+    ready_waits = [w for w in waits if w.key in by_key and by_key[w.key].get("state") == cfg.todo and w.reason.startswith(READY_WAITS)]
+    other = [w for w in waits if w not in ready_waits]
     shown = set(holders) | {w.key for w in waits}
+    # A round that tries no start (the session list failed, every profile paused or halted) has no wait for the issues that can start:
+    # they are `ready` too, with no reason (OWL-265).
+    unlisted = {str(i["identifier"]) for i in issues if can_start(i, cfg) and not decision_open(i)} - shown - {str(y["key"]) for y in yours}
+    ready = sorted([*((w.key, w.reason) for w in ready_waits), *((k, "") for k in unlisted)], key=lambda r: start_order(by_key[r[0]], ranks))
     blocked: list[dict[str, Any]] = []
     for issue in sorted(issues, key=_order):
         key, after = str(issue["identifier"]), open_blockers(issue, cfg)
@@ -2471,7 +2474,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
         "no_session": [{"key": k, "reason": f"{cfg.in_progress}, no session works"} for k in sorted(no_session)],
         "yours": yours, "deciding": sorted(deciding), "prs": sorted(states, key=lambda p: p["number"]),
         "slots": [{"key": k, "reason": why} for k, why in slots.items()],
-        "running": runs, "ready": [{"key": w.key, "reason": w.reason, "chain": rank_of(by_key[w.key], ranks)[0]} for w in ready], "blocked": blocked,
+        "running": runs, "ready": [{"key": k, "reason": why, "chain": rank_of(by_key[k], ranks)[0]} for k, why in ready], "blocked": blocked,
         "other_waits": [{"key": w.key, "reason": w.reason} for w in other],
         "hands_off": hands_off, "graph": build_graph(issues, cfg, [r["key"] for r in runs]),
         "events": [{"event": e.kind, "key": e.key, **({"reason": e.reason} if e.reason else {}),
