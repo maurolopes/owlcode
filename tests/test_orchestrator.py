@@ -3568,6 +3568,7 @@ def test_the_plan_names_a_wait_for_a_slot_and_a_start_never_claimed(tmp_path: Pa
     plan, _ = runner.plan(todo, [], dry=True)
     assert {"key": "ABC-635", "pr": None, "reason": "no session claimed it after 2 starts"} in plan["yours"]
     assert "ABC-635" not in [w["key"] for w in plan["other_waits"]]
+    assert "ABC-635" not in [r["key"] for r in plan["ready"]]  # OWL-265: an issue in `yours` is not `ready` too
     # a wait for a slot is `ready`, with or without an Area; the text shows no reason for it: the round's line has the count
     for distinct in (True, False):
         issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-635", area="docs"), issue("ABC-636")]
