@@ -2000,6 +2000,17 @@ def test_an_idle_session_gets_no_wake_while_its_start_would_wait(tmp_path: Path)
     assert lines[0] == f"ABC-635 waits: {orch.TODO_WOKEN_WAIT}" and len(host.wakes) == 1 and host.starts == [], lines
 
 
+def test_a_woken_pick_is_not_ready_in_the_plan_of_its_wake(tmp_path: Path) -> None:
+    # OWL-265: the wake gives an event and no wait, and the woken key holds the slot, so it is no `ready` item
+    for dry in (False, True):
+        runner, host, _, _ = runner_of(tmp_path, max_runs=1)
+        host.spaces = [_space("ABC-635", "idle")]
+        host.wakeable = True
+        plan, events = runner.plan([issue("ABC-635", area="docs"), issue("ABC-7", priority="low", area="frontend")], [], dry)
+        assert [e.kind for e in events][:1] == ["would_wake" if dry else "woke"]
+        assert [r["key"] for r in plan["ready"]] == ["ABC-7"]
+
+
 def test_a_dry_round_says_it_would_wake_the_idle_session(tmp_path: Path) -> None:
     runner, host, _, _ = runner_of(tmp_path)
     host.spaces = [_space("ABC-635", "idle")]
@@ -2538,6 +2549,20 @@ def test_a_failed_session_list_starts_nothing_and_gives_one_event(tmp_path: Path
     decided = runner.start_decide([issue("ABC-7", area="backend"), issue("ABC-8", area="frontend")], [], dry=False)
     assert [(e.kind, e.key, e.reason) for e in decided.items] == [("start_failed", "", "RuntimeError")]
     assert decided.items[0].text == "no start this round: the session list failed: RuntimeError" and host.starts == []
+
+
+def test_a_round_with_no_start_lists_the_issues_that_can_start_as_ready(tmp_path: Path) -> None:
+    # OWL-265: with the session list failed no start is tried, so no wait names the issues: `ready` holds them with no reason
+    class NoList(FakeHost):
+        def workspaces(self) -> list[dict[str, Any]]:
+            raise RuntimeError("herdr workspace list failed")
+
+    runner = orch.Runner(fix_cfg(tmp_path), NoList(), None, Clock())
+    issues = [issue("ABC-7", area="backend"), issue("ABC-8", area="frontend", priority="low"),
+              issue("ABC-9", description="## Decision\nWhich one?"), issue("ABC-10", blocked=(("ABC-7", "Todo"),))]
+    plan, _ = runner.plan(issues, [], dry=False)
+    assert [(r["key"], r["reason"]) for r in plan["ready"]] == [("ABC-7", ""), ("ABC-8", "")]  # ABC-9 has an open choice, ABC-10 a blocker
+    assert [b["key"] for b in plan["blocked"]] == ["ABC-10"] and orch.ready_items(plan) == ["ABC-7", "ABC-8"]
 
 
 def test_start_round_reads_the_session_list_once(tmp_path: Path) -> None:
@@ -3554,6 +3579,7 @@ def test_the_plan_names_a_wait_for_a_slot_and_a_start_never_claimed(tmp_path: Pa
     plan, _ = runner.plan(todo, [], dry=True)
     assert {"key": "ABC-635", "pr": None, "reason": "no session claimed it after 2 starts"} in plan["yours"]
     assert "ABC-635" not in [w["key"] for w in plan["other_waits"]]
+    assert "ABC-635" not in [r["key"] for r in plan["ready"]]  # OWL-265: an issue in `yours` is not `ready` too
     # a wait for a slot is `ready`, with or without an Area; the text shows no reason for it: the round's line has the count
     for distinct in (True, False):
         issues = [issue("ABC-5", state="In Progress", area="backend"), issue("ABC-635", area="docs"), issue("ABC-636")]
@@ -4893,6 +4919,24 @@ def test_the_tree_puts_each_issue_under_the_blocker_whose_merge_unblocks_it(tmp_
     assert orch.render_graph({}, 100, 40) == ["no graph in the plan: the service is older"]
     assert orch.render_graph({"graph": {"nodes": [{"key": "ABC-1"}], "blocks": [], "related": []}}, 100, 40) == ["no blocked-by link  ABC-1"]
     assert orch.render_graph({"graph": {"nodes": [], "blocks": [], "related": []}}, 100, 40) == ["no issue in the plan"]
+
+
+def test_the_tree_of_several_teams_has_each_team_s_heading_and_keeps_the_screen_s_height(tmp_path: Path) -> None:
+    # OWL-265: a plan with `others` shows each team under its key and shares the height
+    def team(name: str, count: int) -> dict[str, Any]:
+        issues = [dict(chain_issue(n, (n - 1,) if n > 1 else ()), identifier=f"{name}-{n}",
+                       blocked_by=[{"key": f"{name}-{n - 1}", "state": "Todo"}] if n > 1 else []) for n in range(1, count + 1)]
+        return {"team": name, "graph": plan_of(tmp_path, issues, [])[0]["graph"]}
+
+    first, second, third = team("ABC", 30), team("DEF", 30), team("XYZ", 2)
+    plan = dict(first, others=[second, third])
+    lines = orch.render_graph(plan, 80, 30)
+    heads = [n for n, line in enumerate(lines) if line in ("ABC", "DEF", "XYZ")]
+    assert len(lines) <= 30 and [lines[n] for n in heads] == ["ABC", "DEF", "XYZ"] and heads[0] == 0
+    each = max(30 // 3 - 1, 3)  # the height shared by the 3 teams
+    assert heads[1] - heads[0] - 1 <= each and heads[2] - heads[1] - 1 <= each and lines[heads[2] + 1] == "XYZ-1 +1"
+    assert orch.render_graph(dict(plan, others=[{"team": "DEF"}, "x"]), 80, 30)[-2:] == ["DEF", "no graph in the plan: the service is older"]
+    assert len(orch.render_graph(plan, 80, 5)) <= 5
 
 
 def test_the_tree_keeps_the_screen_s_height_for_a_graph_of_60_issues(tmp_path: Path) -> None:
