@@ -2000,6 +2000,17 @@ def test_an_idle_session_gets_no_wake_while_its_start_would_wait(tmp_path: Path)
     assert lines[0] == f"ABC-635 waits: {orch.TODO_WOKEN_WAIT}" and len(host.wakes) == 1 and host.starts == [], lines
 
 
+def test_a_woken_pick_is_not_ready_in_the_plan_of_its_wake(tmp_path: Path) -> None:
+    # OWL-265: the wake gives an event and no wait, and the woken key holds the slot, so it is no `ready` item
+    for dry in (False, True):
+        runner, host, _, _ = runner_of(tmp_path, max_runs=1)
+        host.spaces = [_space("ABC-635", "idle")]
+        host.wakeable = True
+        plan, events = runner.plan([issue("ABC-635", area="docs"), issue("ABC-7", priority="low", area="frontend")], [], dry)
+        assert [e.kind for e in events][:1] == ["would_wake" if dry else "woke"]
+        assert [r["key"] for r in plan["ready"]] == ["ABC-7"]
+
+
 def test_a_dry_round_says_it_would_wake_the_idle_session(tmp_path: Path) -> None:
     runner, host, _, _ = runner_of(tmp_path)
     host.spaces = [_space("ABC-635", "idle")]

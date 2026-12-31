@@ -1780,6 +1780,7 @@ NO_SLOT = "no free slot"  # the view shows no mark for this wait: the round's li
 # The first words of `pick_starts`' reasons: an issue in Todo that waits for one of them is `ready`, and starts when it clears
 READY_WAITS = ("related to ", "area ", "no Area label", NO_SLOT)
 STARTS = ("started", "would_start")
+WAKES = ("woke", "would_wake")  # a woken pick holds its slot and has no wait: it is not `ready` (OWL-265)
 QUIET = ("would_start", "would_start_fix", "would_escalate", "would_wake", "would_start_decider", "no_wake")  # a dry run's events that repeat each round: the loop prints them when they change
 HEARTBEAT_SECONDS = 900  # a quiet loop prints one `no change since` line after this long
 # The time limits of a stale pull request. Constants, not config keys: an installed config needs no new key.
@@ -2452,7 +2453,7 @@ def build_plan(issues: Sequence[Mapping[str, Any]], prs: Sequence[Mapping[str, A
     shown = set(holders) | {w.key for w in waits}
     # A round that tries no start (the session list failed, every profile paused or halted) has no wait for the issues that can start:
     # they are `ready` too, with no reason (OWL-265).
-    unlisted = {str(i["identifier"]) for i in issues if can_start(i, cfg) and not decision_open(i)} - shown - {str(y["key"]) for y in yours}
+    unlisted = {str(i["identifier"]) for i in issues if can_start(i, cfg) and not decision_open(i)} - shown - {str(y["key"]) for y in yours} - {e.key for e in events if e.kind in WAKES}
     ready = sorted([*((w.key, w.reason) for w in ready_waits), *((k, "") for k in unlisted)], key=lambda r: start_order(by_key[r[0]], ranks))
     blocked: list[dict[str, Any]] = []
     for issue in sorted(issues, key=_order):
